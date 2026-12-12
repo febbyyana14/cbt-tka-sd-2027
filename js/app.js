@@ -66,6 +66,104 @@
     return m + ' mnt' + (rem ? ' ' + rem + ' dtk' : '');
   }
 
+  function buildAvatarSvg(bg, fg, kind) {
+    var inner = '';
+    if (kind === 'star') {
+      inner = '<polygon points="32,12 38,25 52,27 42,37 44,51 32,44 20,51 22,37 12,27 26,25" fill="' + fg + '"/>';
+    } else if (kind === 'book') {
+      inner = '<path d="M16 20c5-3 11-2 16 2 5-4 11-5 16-2v25c-5-3-11-2-16 2-5-4-11-5-16-2V20z" fill="' + fg + '"/><line x1="32" y1="22" x2="32" y2="47" stroke="' + bg + '" stroke-width="2.5"/>';
+    } else if (kind === 'grad') {
+      inner = '<polygon points="32,16 52,25 32,34 12,25" fill="' + fg + '"/><path d="M20 30v10c0 4 5 7 12 7s12-3 12-7V30l-12 5-12-5z" fill="' + fg + '" opacity="0.9"/><rect x="49" y="25" width="3" height="14" rx="1.5" fill="' + fg + '"/>';
+    } else if (kind === 'hijab') {
+      inner = '<path d="M15 49c1-13 6-26 17-26s16 13 17 26H15z" fill="' + fg + '"/><circle cx="32" cy="27" r="10" fill="#FDE68A"/><path d="M22 26c3-7 17-7 20 0-3-2-17-2-20 0z" fill="' + fg + '"/>';
+    } else if (kind === 'girl') {
+      inner = '<circle cx="20" cy="24" r="6" fill="' + fg + '"/><circle cx="44" cy="24" r="6" fill="' + fg + '"/><circle cx="32" cy="25" r="11" fill="#FDE68A"/><path d="M21 23c2-8 20-8 22 0-4-4-18-4-22 0z" fill="' + fg + '"/><path d="M17 52c2-10 8-14 15-14s13 4 15 14H17z" fill="' + fg + '"/>';
+    } else if (kind === 'glasses') {
+      inner = '<circle cx="32" cy="25" r="11" fill="#FDE68A"/><path d="M21 22c2-7 20-7 22 0-5-3-17-3-22 0z" fill="' + fg + '"/><circle cx="27" cy="26" r="4" fill="none" stroke="#1E293B" stroke-width="2"/><circle cx="37" cy="26" r="4" fill="none" stroke="#1E293B" stroke-width="2"/><line x1="31" y1="26" x2="33" y2="26" stroke="#1E293B" stroke-width="2"/><path d="M17 52c2-10 8-14 15-14s13 4 15 14H17z" fill="' + fg + '"/>';
+    } else {
+      inner = '<circle cx="32" cy="25" r="11" fill="#FDE68A"/><path d="M21 22c2-8 20-8 22 0-4-4-18-4-22 0z" fill="' + fg + '"/><path d="M17 52c2-10 8-14 15-14s13 4 15 14H17z" fill="' + fg + '"/>';
+    }
+    var svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="32" fill="' + bg + '"/>' + inner + '</svg>';
+    return 'data:image/svg+xml;utf8,' + encodeURIComponent(svg);
+  }
+
+  var AVATAR_PRESETS = [
+    { id: 'avatar:siswa-putra', label: 'Putra', src: buildAvatarSvg('#DBEAFE', '#1D4ED8', 'boy') },
+    { id: 'avatar:siswa-putri', label: 'Putri', src: buildAvatarSvg('#FCE7F3', '#BE185D', 'girl') },
+    { id: 'avatar:siswi-hijab', label: 'Hijab', src: buildAvatarSvg('#D1FAE5', '#047857', 'hijab') },
+    { id: 'avatar:siswa-pintar', label: 'Cerdas', src: buildAvatarSvg('#FEF3C7', '#B45309', 'glasses') },
+    { id: 'avatar:guru-pria', label: 'Pak Guru', src: buildAvatarSvg('#E0E7FF', '#3730A3', 'glasses') },
+    { id: 'avatar:guru-wanita', label: 'Bu Guru', src: buildAvatarSvg('#EDE9FE', '#6D28D9', 'girl') },
+    { id: 'avatar:guru-hijab', label: 'Bu Hijab', src: buildAvatarSvg('#CCFBF1', '#0F766E', 'hijab') },
+    { id: 'avatar:juara-toga', label: 'Juara', src: buildAvatarSvg('#FEF9C3', '#CA8A04', 'grad') },
+    { id: 'avatar:bintang', label: 'Bintang', src: buildAvatarSvg('#FFE4E6', '#E11D48', 'star') },
+    { id: 'avatar:buku', label: 'Literasi', src: buildAvatarSvg('#E0F2FE', '#0284C7', 'book') }
+  ];
+
+  function resolveAvatarSrc(val) {
+    var s = String(val || '').trim();
+    if (!s) return '';
+    if (s.indexOf('avatar:') === 0) {
+      var found = AVATAR_PRESETS.find(function (a) { return a.id === s; });
+      return found ? found.src : '';
+    }
+    return s;
+  }
+
+  function renderAvatarHtml(user, fallbackInitials) {
+    var src = resolveAvatarSrc(user && user.foto_profil_url);
+    if (src) return '<img src="' + esc(src) + '" alt="Avatar">';
+    return esc(fallbackInitials || 'U');
+  }
+
+  function resizePhotoForUpload(fileOrBlob, maxDim, squareCrop) {
+    return new Promise(function (resolve, reject) {
+      var reader = new FileReader();
+      reader.onerror = function () { reject(new Error('Gagal membaca file gambar.')); };
+      reader.onload = function () {
+        var img = new Image();
+        img.onerror = function () { reject(new Error('Format gambar tidak valid.')); };
+        img.onload = function () {
+          var canvas = document.createElement('canvas');
+          var w = img.width;
+          var h = img.height;
+          if (squareCrop) {
+            var side = Math.min(w, h);
+            var sx = Math.floor((w - side) / 2);
+            var sy = Math.floor((h - side) / 2);
+            canvas.width = maxDim;
+            canvas.height = maxDim;
+            canvas.getContext('2d').drawImage(img, sx, sy, side, side, 0, 0, maxDim, maxDim);
+          } else {
+            var scale = Math.min(1, maxDim / Math.max(w, h));
+            canvas.width = Math.max(1, Math.round(w * scale));
+            canvas.height = Math.max(1, Math.round(h * scale));
+            canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
+          }
+          var outType = squareCrop ? 'image/jpeg' : ((fileOrBlob.type === 'image/png') ? 'image/png' : 'image/jpeg');
+          resolve({
+            base64: canvas.toDataURL(outType, 0.86),
+            mimeType: outType,
+            filename: (fileOrBlob.name || ('img_' + Date.now() + (outType === 'image/png' ? '.png' : '.jpg')))
+          });
+        };
+        img.src = reader.result;
+      };
+      reader.readAsDataURL(fileOrBlob);
+    });
+  }
+
+  function formatSoalText(raw) {
+    var s = String(raw === undefined || raw === null ? '' : raw)
+      .replace(/<script[\s\S]*?<\/script>/gi, '')
+      .trim();
+    if (!s) return '';
+    if (!/<(br|p|div|ul|ol|li)\b/i.test(s)) {
+      s = s.replace(/\r?\n/g, '<br>');
+    }
+    return s;
+  }
+
   function toast(msg, type) {
     var cls = type === 'err' ? 'toast-err' : (type === 'warn' ? 'toast-warn' : (type === 'info' ? 'toast-info' : 'toast-ok'));
     var el = document.createElement('div');
@@ -507,7 +605,7 @@
                 (annCount > 0 ? '<span class="notif-dot">' + annCount + '</span>' : '') +
               '</button>' +
               '<div class="user-pill" data-route="profil">' +
-                '<div class="user-avatar">' + esc(initials) + '</div>' +
+                '<div class="user-avatar" id="topbarUserAvatar">' + renderAvatarHtml(user, initials) + '</div>' +
                 '<div class="user-meta"><strong>' + esc(user.username) + '</strong><small>' + esc(user.role) + '</small></div>' +
               '</div>' +
             '</div>' +
@@ -1105,7 +1203,7 @@
             '<div class="empty-state" style="padding:32px 16px">' +
               '<div class="empty-icon"><i data-lucide="book-open"></i></div>' +
               '<h3>Paket Ini Belum Memiliki Soal</h3>' +
-              '<p>Klik <b>+ Tambah Soal</b> untuk menulis soal satu per satu, atau klik <b>Import Soal</b> untuk mengunggah Excel, Word (beserta gambar), PDF, maupun file gambar soal.</p>' +
+              '<p>Klik <b>+ Tambah Soal</b> untuk menulis soal satu per satu, atau klik <b>Import Soal</b> untuk mengunggah template Excel soal (langsung mendukung unggah/tempel gambar).</p>' +
             '</div>';
           refreshIcons();
           return;
@@ -1143,9 +1241,10 @@
               '</div>' +
               actBtnsHtml +
             '</div>' +
-            (s.url_gambar_drive ? '<div class="mb-12"><img src="' + esc(s.url_gambar_drive) + '" class="img-thumb-preview" style="width:140px;height:auto;max-height:110px" data-zoom-s="' + esc(s.url_gambar_drive) + '" alt="Gambar Soal"></div>' : '') +
-            '<div style="font-size:14px">' + s.pertanyaan_html + '</div>' +
+            (s.url_gambar_drive ? '<div class="mb-12"><img src="' + esc(s.url_gambar_drive) + '" class="img-thumb-preview" style="width:160px;height:auto;max-height:120px" data-zoom-s="' + esc(s.url_gambar_drive) + '" alt="Gambar Soal"></div>' : '') +
+            '<div class="soal-text-body">' + formatSoalText(s.pertanyaan_html) + '</div>' +
             opsiHtml +
+            (s.pembahasan ? '<div class="text-sm text-muted mt-12" style="padding-top:8px;border-top:1px dashed var(--border-color)"><b>Pembahasan:</b> ' + esc(s.pembahasan) + '</div>' : '') +
           '</div>';
         }).join('');
 
@@ -1396,62 +1495,126 @@
           '<div class="field"><label>Topik / Materi</label><input class="input" id="sfTopik" value="' + esc(s.topik_kd) + '" placeholder="Mis. Ide Pokok / Pecahan"></div>' +
           '<div class="field"><label>Bobot Skor</label><input class="input" id="sfBobot" type="number" min="1" value="' + esc(s.bobot_skor || 1) + '"></div>' +
         '</div>' +
-        '<div class="field"><label>Pertanyaan (Opsional jika soal berupa gambar)</label><textarea class="textarea" id="sfTanya">' + esc(s.pertanyaan_html) + '</textarea></div>' +
-        '<div class="field"><label>Gambar Soal (Unggah gambar atau tempel link Google Drive)</label>' +
-          '<div class="row"><input class="input" id="sfGambarUrl" value="' + esc(s.url_gambar_drive) + '" placeholder="URL gambar otomatis terisi saat unggah" style="flex:1">' +
-          '<input type="file" id="sfGambarFile" accept="image/*" style="max-width:210px"></div>' +
-          '<div id="sfGambarPrev" class="mt-12">' + (s.url_gambar_drive ? '<img src="' + esc(s.url_gambar_drive) + '" style="max-height:110px;border-radius:10px;border:1px solid var(--border-color)">' : '') + '</div>' +
+        '<div class="field"><label>Pertanyaan (Bisa pakai Enter untuk paragraf baru)</label><textarea class="textarea" id="sfTanya" rows="4" placeholder="Ketik soal di sini...">' + esc(s.pertanyaan_html) + '</textarea></div>' +
+        '<div class="field"><label>Gambar Soal (Opsional — Pilih File atau tekan Ctrl+V Tempel Screenshot)</label>' +
+          '<div class="row" style="gap:8px;flex-wrap:wrap">' +
+            '<label class="btn btn-sm" style="cursor:pointer"><i data-lucide="image-plus"></i> Unggah Gambar<input type="file" id="sfGambarFile" accept="image/*" hidden></label>' +
+            '<span class="text-sm text-muted">atau langsung tekan <code>Ctrl + V</code> di jendela ini</span>' +
+            '<button type="button" class="btn btn-danger btn-sm ' + (s.url_gambar_drive ? '' : 'hidden') + '" id="sfDelImg">Hapus Gambar</button>' +
+          '</div>' +
+          '<input type="hidden" id="sfGambarUrl" value="' + esc(s.url_gambar_drive) + '">' +
+          '<div id="sfGambarPrev" class="mt-12">' + (s.url_gambar_drive ? '<img src="' + esc(s.url_gambar_drive) + '" style="max-height:130px;border-radius:10px;border:1px solid var(--border-color)">' : '') + '</div>' +
         '</div>' +
         '<div class="grid-2">' +
-          '<div class="field"><label>Opsi A</label><input class="input" id="sfA" value="' + esc(s.opsi_a) + '"></div>' +
-          '<div class="field"><label>Opsi B</label><input class="input" id="sfB" value="' + esc(s.opsi_b) + '"></div>' +
-          '<div class="field"><label>Opsi C</label><input class="input" id="sfC" value="' + esc(s.opsi_c) + '"></div>' +
-          '<div class="field"><label>Opsi D</label><input class="input" id="sfD" value="' + esc(s.opsi_d) + '"></div>' +
+          '<div class="field"><label>Opsi A (Tanpa huruf "A.")</label><input class="input" id="sfA" value="' + esc(s.opsi_a) + '"></div>' +
+          '<div class="field"><label>Opsi B (Tanpa huruf "B.")</label><input class="input" id="sfB" value="' + esc(s.opsi_b) + '"></div>' +
+          '<div class="field"><label>Opsi C (Tanpa huruf "C.")</label><input class="input" id="sfC" value="' + esc(s.opsi_c) + '"></div>' +
+          '<div class="field"><label>Opsi D (Tanpa huruf "D.")</label><input class="input" id="sfD" value="' + esc(s.opsi_d) + '"></div>' +
         '</div>' +
         '<div class="grid-2">' +
           '<div class="field"><label>Kunci Jawaban (Mis. B, atau A,C untuk PG Kompleks)</label><input class="input" id="sfKunci" value="' + esc(s.kunci_jawaban) + '" required></div>' +
           '<div class="field"><label>Pembahasan (Opsional)</label><input class="input" id="sfBahas" value="' + esc(s.pembahasan) + '"></div>' +
         '</div>' +
-        '<button class="btn btn-primary" type="submit" style="width:100%">Simpan Soal</button>' +
+        '<div class="row between mb-12" style="gap:8px">' +
+          '<button type="button" class="btn btn-sm" id="btnPrevSingleSoal"><i data-lucide="eye"></i> Cek Tampilan Rapi</button>' +
+          '<button class="btn btn-primary" type="submit" style="flex:1">Simpan Soal</button>' +
+        '</div>' +
+        '<div id="sfLivePreview"></div>' +
       '</form>',
       null,
       true
     );
 
-    document.getElementById('sfGambarFile').onchange = async function (ev) {
-      var file = ev.target.files[0];
-      if (!file) return;
-      var reader = new FileReader();
-      reader.onload = async function () {
-        toast('Mengunggah gambar ke Google Drive...', 'info');
-        var res = await ApiClient.call('uploadMediaSoal', { filename: file.name, mimeType: file.type, base64: reader.result });
-        if (res.success) {
+    async function uploadSoalImageFile(fileOrBlob) {
+      toast('Memproses & mengunggah gambar ke Google Drive...', 'info');
+      try {
+        var compressed = await resizePhotoForUpload(fileOrBlob, 1200, false);
+        var res = await ApiClient.call('uploadMediaSoal', {
+          filename: compressed.filename,
+          mimeType: compressed.mimeType,
+          base64: compressed.base64
+        });
+        if (res.success && res.data && res.data.url) {
           document.getElementById('sfGambarUrl').value = res.data.url;
-          document.getElementById('sfGambarPrev').innerHTML = '<img src="' + esc(res.data.url) + '" style="max-height:110px;border-radius:10px;border:1px solid var(--border-color)">';
+          document.getElementById('sfGambarPrev').innerHTML = '<img src="' + esc(res.data.url) + '" style="max-height:130px;border-radius:10px;border:1px solid var(--border-color)">';
+          document.getElementById('sfDelImg').classList.remove('hidden');
           toast('Gambar berhasil diunggah!');
-        } else toast(res.message, 'err');
-      };
-      reader.readAsDataURL(file);
+        } else {
+          toast(res.message || 'Gagal mengunggah gambar.', 'err');
+        }
+      } catch (err) {
+        toast(err.message, 'err');
+      }
+    }
+
+    document.getElementById('sfGambarFile').onchange = function (ev) {
+      var file = ev.target.files[0];
+      if (file) uploadSoalImageFile(file);
     };
+    document.getElementById('sfDelImg').onclick = function () {
+      document.getElementById('sfGambarUrl').value = '';
+      document.getElementById('sfGambarPrev').innerHTML = '';
+      document.getElementById('sfDelImg').classList.add('hidden');
+    };
+    document.getElementById('sfTipe').onchange = function () {
+      if (this.value === 'Benar_Salah') {
+        if (!document.getElementById('sfA').value.trim()) document.getElementById('sfA').value = 'Benar';
+        if (!document.getElementById('sfB').value.trim()) document.getElementById('sfB').value = 'Salah';
+      }
+    };
+    document.getElementById('btnPrevSingleSoal').onclick = function () {
+      var tp = document.getElementById('sfTipe').value;
+      var qTxt = document.getElementById('sfTanya').value;
+      var gUrl = document.getElementById('sfGambarUrl').value;
+      var ops = [
+        { k: 'A', v: FileImporter.cleanOptionText(document.getElementById('sfA').value, 'A') },
+        { k: 'B', v: FileImporter.cleanOptionText(document.getElementById('sfB').value, 'B') },
+        { k: 'C', v: FileImporter.cleanOptionText(document.getElementById('sfC').value, 'C') },
+        { k: 'D', v: FileImporter.cleanOptionText(document.getElementById('sfD').value, 'D') }
+      ].filter(function (o) { return o.v !== ''; });
+      document.getElementById('sfLivePreview').innerHTML =
+        '<div class="soal-card-item mt-12">' +
+          '<div class="text-sm text-muted mb-12"><b>Pratinjau Tampilan di Layar Siswa:</b></div>' +
+          (gUrl ? '<div class="mb-12"><img src="' + esc(gUrl) + '" style="max-height:160px;border-radius:10px;border:1px solid var(--border-color)"></div>' : '') +
+          '<div class="soal-text-body">' + formatSoalText(qTxt) + '</div>' +
+          (tp !== 'Isian_Singkat' ? '<div class="opsi-grid-mini">' + ops.map(function (o) { return '<div class="opsi-mini"><b>' + o.k + '.</b> ' + esc(o.v) + '</div>'; }).join('') + '</div>' : '') +
+        '</div>';
+    };
+
+    var mb = document.getElementById('modalBody');
+    if (mb) {
+      mb.onpaste = function (ev) {
+        var items = (ev.clipboardData && ev.clipboardData.items) || [];
+        for (var i = 0; i < items.length; i++) {
+          if (items[i].type && items[i].type.indexOf('image/') === 0) {
+            ev.preventDefault();
+            var blob = items[i].getAsFile();
+            if (blob) uploadSoalImageFile(blob);
+            return;
+          }
+        }
+      };
+    }
 
     document.getElementById('soalForm').onsubmit = async function (e) {
       e.preventDefault();
+      var tipe = document.getElementById('sfTipe').value;
       var payload = {
         id_soal: s.id_soal,
         targetPaketId: (!s.id_soal && targetPaket) ? targetPaket.id_paket : '',
         mapel: targetPaket ? targetPaket.mapel : s.mapel,
         kategori_paket: targetPaket ? targetPaket.nama_paket : (s.kategori_paket || 'Umum'),
-        tipe_soal: document.getElementById('sfTipe').value,
-        topik_kd: document.getElementById('sfTopik').value,
-        bobot_skor: Number(document.getElementById('sfBobot').value || 1),
-        pertanyaan_html: document.getElementById('sfTanya').value,
+        tipe_soal: tipe,
+        topik_kd: document.getElementById('sfTopik').value.trim() || 'Umum',
+        bobot_skor: Math.max(1, Number(document.getElementById('sfBobot').value || 1)),
+        pertanyaan_html: FileImporter.cleanMultilineText(document.getElementById('sfTanya').value),
         url_gambar_drive: document.getElementById('sfGambarUrl').value,
-        opsi_a: document.getElementById('sfA').value,
-        opsi_b: document.getElementById('sfB').value,
-        opsi_c: document.getElementById('sfC').value,
-        opsi_d: document.getElementById('sfD').value,
-        kunci_jawaban: document.getElementById('sfKunci').value.trim(),
-        pembahasan: document.getElementById('sfBahas').value
+        opsi_a: FileImporter.cleanOptionText(document.getElementById('sfA').value, 'A'),
+        opsi_b: FileImporter.cleanOptionText(document.getElementById('sfB').value, 'B'),
+        opsi_c: FileImporter.cleanOptionText(document.getElementById('sfC').value, 'C'),
+        opsi_d: FileImporter.cleanOptionText(document.getElementById('sfD').value, 'D'),
+        kunci_jawaban: FileImporter.normalizeKunciSoal(document.getElementById('sfKunci').value, tipe),
+        pembahasan: FileImporter.cleanMultilineText(document.getElementById('sfBahas').value)
       };
       var res = await ApiClient.call('saveSoal', payload);
       if (!res.success) { toast(res.message, 'err'); return; }
@@ -1464,26 +1627,24 @@
 
   function openBulkImportSoalModal(targetPaket) {
     var parsedRows = [];
+    var activePasteIdx = -1;
+    var previewCardIdx = -1;
     var defMapel = targetPaket ? targetPaket.mapel : 'Bahasa Indonesia';
     var defKat = targetPaket ? targetPaket.nama_paket : 'Umum';
 
     openModal(
-      'Import Soal ke: ' + defKat,
-      '<div class="row between mb-12">' +
-        '<span class="badge badge-info" style="padding:8px 12px;border-radius:10px">Tujuan: <b>' + esc(defKat) + '</b> (' + esc(defMapel) + ')</span>' +
-        '<button class="btn btn-sm" id="btnDlTplSoal" type="button"><i data-lucide="download"></i> Unduh Template Excel</button>' +
+      'Import Soal Excel → ' + defKat,
+      '<div class="row between mb-12" style="gap:8px;flex-wrap:wrap">' +
+        '<span class="badge badge-info" style="padding:8px 12px;border-radius:10px">Paket Tujuan: <b>' + esc(defKat) + '</b> (' + esc(defMapel) + ')</span>' +
+        '<button class="btn btn-primary btn-sm" id="btnDlTplSoal" type="button"><i data-lucide="download"></i> Unduh Template Excel (.xlsx)</button>' +
       '</div>' +
-      '<div class="grid-2 mb-16">' +
-        '<div class="dropzone" style="padding:14px">' +
-          '<p style="margin:0 0 6px"><b>1. File Dokumen Soal</b></p>' +
-          '<p class="text-sm text-muted" style="margin:0 0 8px">Excel (<code>.xlsx/.csv</code>), Word (<code>.docx</code> beserta gambar!), atau PDF</p>' +
-          '<input type="file" id="impSoalFile" accept=".xlsx,.xls,.csv,.docx,.pdf" style="max-width:100%">' +
-        '</div>' +
-        '<div class="dropzone" style="padding:14px">' +
-          '<p style="margin:0 0 6px"><b>2. Banyak Gambar Soal Sekaligus</b></p>' +
-          '<p class="text-sm text-muted" style="margin:0 0 8px">Pilih banyak foto/screenshot soal (<code>.jpg/.png/.webp</code>)</p>' +
-          '<input type="file" id="impImgFiles" accept="image/*" multiple style="max-width:100%">' +
-        '</div>' +
+      '<div class="text-sm text-muted mb-12" style="padding:10px 12px;border-radius:10px;background:var(--bg-subtle)">' +
+        '<b>Format Rapi Excel:</b> Kolom <code>Tipe_Soal</code> | <code>Topik_Materi</code> | <code>Pertanyaan</code> | <code>Opsi_A</code>..<code>Opsi_D</code> | <code>Kunci_Jawaban</code> | <code>Bobot</code> | <code>Pembahasan</code>. ' +
+        'Di tabel pratinjau nanti, Anda dapat langsung klik <b>Unggah Gambar</b> atau klik baris lalu tekan <b>Ctrl + V</b> untuk menempel screenshot soal.' +
+      '</div>' +
+      '<div class="dropzone mb-16" style="padding:16px">' +
+        '<p style="margin:0 0 6px"><b>Pilih File Excel Soal (<code>.xlsx</code>, <code>.xls</code>, atau <code>.csv</code>)</b></p>' +
+        '<input type="file" id="impSoalFile" accept=".xlsx,.xls,.csv" style="max-width:100%">' +
       '</div>' +
       '<div id="impPreviewArea"></div>',
       '<button class="btn" onclick="document.getElementById(\'modalCloseBtn\').click()">Tutup</button>' +
@@ -1491,7 +1652,9 @@
       true
     );
 
-    document.getElementById('btnDlTplSoal').onclick = FileImporter.downloadTemplateSoal;
+    document.getElementById('btnDlTplSoal').onclick = function () {
+      FileImporter.downloadTemplateSoal(defMapel, defKat);
+    };
 
     document.getElementById('impSoalFile').onchange = async function (ev) {
       var file = ev.target.files[0];
@@ -1500,25 +1663,44 @@
       area.innerHTML = '<div class="skeleton" style="height:120px"></div>';
       try {
         parsedRows = await FileImporter.parseSoalFile(file, defMapel, defKat);
-        parsedRows.forEach(function (r) { r.data.mapel = defMapel; r.data.kategori_paket = defKat; });
+        parsedRows.forEach(function (r, i) {
+          r.data.mapel = defMapel;
+          r.data.kategori_paket = defKat;
+          parsedRows[i] = FileImporter.validateSoalRow(r.data, i);
+        });
+        activePasteIdx = parsedRows.length ? 0 : -1;
+        previewCardIdx = -1;
         drawPreview();
       } catch (err) {
         area.innerHTML = '<div class="badge badge-bad">' + esc(err.message) + '</div>';
       }
     };
 
-    document.getElementById('impImgFiles').onchange = async function (ev) {
-      var files = ev.target.files;
-      if (!files || !files.length) return;
-      var area = document.getElementById('impPreviewArea');
-      area.innerHTML = '<div class="skeleton" style="height:120px"></div>';
-      try {
-        parsedRows = await FileImporter.parseImageFiles(files, defMapel, defKat);
-        drawPreview();
-      } catch (err) {
-        area.innerHTML = '<div class="badge badge-bad">' + esc(err.message) + '</div>';
-      }
-    };
+    var mb = document.getElementById('modalBody');
+    if (mb) {
+      mb.onpaste = async function (ev) {
+        if (activePasteIdx < 0 || !parsedRows[activePasteIdx]) return;
+        var items = (ev.clipboardData && ev.clipboardData.items) || [];
+        for (var i = 0; i < items.length; i++) {
+          if (items[i].type && items[i].type.indexOf('image/') === 0) {
+            ev.preventDefault();
+            var blob = items[i].getAsFile();
+            if (blob) {
+              var comp = await resizePhotoForUpload(blob, 1200, false);
+              parsedRows[activePasteIdx].data._imageBase64 = comp.base64;
+              parsedRows[activePasteIdx].data._imageMime = comp.mimeType;
+              parsedRows[activePasteIdx].data._imageName = comp.filename;
+              if (!parsedRows[activePasteIdx].data.pertanyaan_html) {
+                parsedRows[activePasteIdx].data.pertanyaan_html = 'Perhatikan gambar soal berikut!';
+              }
+              revalidate(activePasteIdx);
+              toast('Gambar ditempel ke soal #' + (activePasteIdx + 1) + '!');
+            }
+            return;
+          }
+        }
+      };
+    }
 
     function drawPreview() {
       var area = document.getElementById('impPreviewArea');
@@ -1527,38 +1709,103 @@
       document.getElementById('btnSaveBatchSoal').disabled = validCount === 0;
 
       area.innerHTML =
-        '<div class="row between mb-12"><span class="badge badge-ok">Siap Disimpan: ' + validCount + '</span><span class="badge badge-bad">Perlu Kunci / Perbaikan: ' + (parsedRows.length - validCount) + '</span></div>' +
-        '<div class="tbl-wrap" style="max-height:330px"><table class="tbl"><thead><tr><th>#</th><th>Status</th><th>Gambar</th><th>Pertanyaan</th><th>Tipe</th><th>Kunci Jawaban</th></tr></thead><tbody>' +
+        '<div class="row between mb-12" style="gap:8px;flex-wrap:wrap">' +
+          '<div class="row" style="gap:8px"><span class="badge badge-ok">Siap Disimpan: ' + validCount + '</span><span class="badge badge-bad">Perlu Perbaikan: ' + (parsedRows.length - validCount) + '</span></div>' +
+          '<span class="text-sm text-muted">Klik baris lalu tekan <code>Ctrl + V</code> untuk tempel gambar • Klik <b>Kartu</b> untuk pratinjau tampilan siswa</span>' +
+        '</div>' +
+        '<div class="tbl-wrap" style="max-height:380px"><table class="tbl"><thead><tr><th>#</th><th>Status</th><th>Gambar</th><th>Pertanyaan &amp; Opsi</th><th>Tipe &amp; Kunci</th><th>Kartu</th></tr></thead><tbody>' +
         parsedRows.map(function (r, idx) {
-          var imgSrc = r.data._imageBase64 || r.data.url_gambar_drive;
-          var keyBtns = (r.data.tipe_soal === 'PG' || r.data.tipe_soal === 'Benar_Salah')
-            ? '<div class="key-pill-group">' +
-                (r.data.tipe_soal === 'Benar_Salah' ? ['A', 'B'] : ['A', 'B', 'C', 'D']).map(function (k) {
-                  return '<button type="button" class="key-pill ' + (r.data.kunci_jawaban === k ? 'selected' : '') + '" data-imp-kpill="' + idx + '" data-kval="' + k + '">' + k + '</button>';
-                }).join('') +
-              '</div>'
-            : '<input class="input" style="height:30px;width:82px" data-imp-k="' + idx + '" value="' + esc(r.data.kunci_jawaban) + '" placeholder="A,C / teks">';
+          var d = r.data;
+          var imgSrc = d._imageBase64 || d.url_gambar_drive;
+          var isMulti = d.tipe_soal === 'PG_Kompleks';
+          var kunciArr = String(d.kunci_jawaban || '').split(',').filter(Boolean);
+          var keyHtml = '';
+          if (d.tipe_soal === 'Isian_Singkat') {
+            keyHtml = '<input class="input" style="height:30px;width:105px" data-imp-k="' + idx + '" value="' + esc(d.kunci_jawaban) + '" placeholder="Jawaban">';
+          } else {
+            var letters = d.tipe_soal === 'Benar_Salah' ? ['A', 'B'] : ['A', 'B', 'C', 'D'];
+            keyHtml = '<div class="key-pill-group">' + letters.map(function (k) {
+              var on = isMulti ? (kunciArr.indexOf(k) > -1) : (d.kunci_jawaban === k);
+              return '<button type="button" class="key-pill ' + (on ? 'selected' : '') + '" data-imp-kpill="' + idx + '" data-kval="' + k + '">' + k + '</button>';
+            }).join('') + '</div>';
+          }
 
-          return '<tr style="background:' + (r.valid ? '' : 'var(--bad-bg)') + '">' +
-            '<td>' + r.rowNum + '</td>' +
-            '<td>' + (r.valid ? '<span class="badge badge-ok">Valid</span>' : '<span class="badge badge-bad">' + esc(r.errors.join(', ')) + '</span>') + '</td>' +
-            '<td>' +
-              (imgSrc ? '<img src="' + esc(imgSrc) + '" class="img-thumb-preview" style="margin-bottom:4px" data-zoom-imp="' + idx + '">' : '') +
-              '<label class="btn btn-sm" style="height:26px;font-size:11px;padding:0 8px">' + (imgSrc ? 'Ganti' : '+ Gambar') + '<input type="file" accept="image/*" hidden data-imp-img="' + idx + '"></label>' +
-            '</td>' +
-            '<td><input class="input" style="height:32px;min-width:190px" data-imp-q="' + idx + '" value="' + esc(r.data.pertanyaan_html) + '"></td>' +
-            '<td><select class="select" style="height:32px;width:120px" data-imp-t="' + idx + '">' +
-              ['PG', 'PG_Kompleks', 'Benar_Salah', 'Isian_Singkat'].map(function (tp) {
-                return '<option value="' + tp + '" ' + (r.data.tipe_soal === tp ? 'selected' : '') + '>' + tp + '</option>';
+          var opsEditHtml = d.tipe_soal === 'Isian_Singkat' ? '' : (
+            '<div class="grid-2" style="gap:4px;margin-top:6px">' +
+              ['A', 'B', 'C', 'D'].slice(0, d.tipe_soal === 'Benar_Salah' ? 2 : 4).map(function (ltr) {
+                var val = d['opsi_' + ltr.toLowerCase()] || '';
+                return '<input class="input" style="height:28px;font-size:12px" data-imp-opt="' + idx + '" data-opt-ltr="' + ltr + '" value="' + esc(val) + '" placeholder="Opsi ' + ltr + '">';
               }).join('') +
-            '</select></td>' +
-            '<td>' + keyBtns + '</td>' +
-          '</tr>';
+            '</div>'
+          );
+
+          var rowCls = (idx === activePasteIdx ? 'imp-row-active ' : '');
+          var cardPreviewHtml = (previewCardIdx === idx)
+            ? '<tr><td colspan="6" style="background:var(--bg-surface)"><div class="soal-card-item">' +
+                '<div class="row between mb-12"><span class="badge badge-info">Pratinjau Siswa — Soal #' + r.rowNum + ' (' + esc(d.tipe_soal.replace('_', ' ')) + ')</span><button type="button" class="btn btn-sm" data-imp-prev="' + idx + '">Tutup Pratinjau</button></div>' +
+                (imgSrc ? '<div class="mb-12"><img src="' + esc(imgSrc) + '" style="max-height:150px;border-radius:10px;border:1px solid var(--border-color)"></div>' : '') +
+                '<div class="soal-text-body">' + formatSoalText(d.pertanyaan_html) + '</div>' +
+                (d.tipe_soal !== 'Isian_Singkat'
+                  ? '<div class="opsi-grid-mini">' + ['A', 'B', 'C', 'D'].map(function (ltr) {
+                      var ov = d['opsi_' + ltr.toLowerCase()];
+                      if (!ov) return '';
+                      var isK = kunciArr.indexOf(ltr) > -1;
+                      return '<div class="opsi-mini ' + (isK ? 'is-key' : '') + '"><b>' + ltr + '.</b> ' + esc(ov) + (isK ? ' ✓' : '') + '</div>';
+                    }).join('') + '</div>'
+                  : '<div class="mt-12"><span class="badge badge-ok">Kunci Isian: ' + esc(d.kunci_jawaban) + '</span></div>') +
+                (d.pembahasan ? '<div class="text-sm text-muted mt-12"><b>Pembahasan:</b> ' + esc(d.pembahasan) + '</div>' : '') +
+              '</div></td></tr>'
+            : '';
+
+          return '<tr class="' + rowCls + '" data-imp-row="' + idx + '" style="background:' + (r.valid ? '' : 'var(--bad-bg)') + '">' +
+            '<td><b>' + r.rowNum + '</b></td>' +
+            '<td style="min-width:120px">' + (r.valid ? '<span class="badge badge-ok">Rapi &amp; Valid</span>' : '<span class="badge badge-bad" style="white-space:normal">' + esc(r.errors.join('; ')) + '</span>') + '</td>' +
+            '<td style="min-width:95px">' +
+              (imgSrc ? '<div><img src="' + esc(imgSrc) + '" class="img-thumb-preview" style="margin-bottom:4px" data-zoom-imp="' + idx + '"></div>' : '') +
+              '<div class="row" style="gap:4px">' +
+                '<label class="btn btn-sm" style="height:26px;font-size:11px;padding:0 8px">' + (imgSrc ? 'Ganti' : '+ Gambar') + '<input type="file" accept="image/*" hidden data-imp-img="' + idx + '"></label>' +
+                (imgSrc ? '<button type="button" class="btn btn-danger btn-sm" style="height:26px;font-size:11px;padding:0 6px" data-imp-delimg="' + idx + '">×</button>' : '') +
+              '</div>' +
+            '</td>' +
+            '<td style="min-width:270px">' +
+              '<textarea class="textarea" rows="2" style="min-height:56px;font-size:12.5px" data-imp-q="' + idx + '">' + esc(d.pertanyaan_html) + '</textarea>' +
+              opsEditHtml +
+              '<input class="input" style="height:26px;font-size:11.5px;margin-top:4px" data-imp-bh="' + idx + '" value="' + esc(d.pembahasan) + '" placeholder="Pembahasan (opsional)">' +
+            '</td>' +
+            '<td style="min-width:130px">' +
+              '<select class="select mb-12" style="height:30px;font-size:12px" data-imp-t="' + idx + '">' +
+                ['PG', 'PG_Kompleks', 'Benar_Salah', 'Isian_Singkat'].map(function (tp) {
+                  return '<option value="' + tp + '" ' + (d.tipe_soal === tp ? 'selected' : '') + '>' + tp + '</option>';
+                }).join('') +
+              '</select>' +
+              keyHtml +
+            '</td>' +
+            '<td><button type="button" class="btn btn-sm" data-imp-prev="' + idx + '">Kartu</button></td>' +
+          '</tr>' + cardPreviewHtml;
         }).join('') +
         '</tbody></table></div>';
 
+      area.querySelectorAll('[data-imp-row]').forEach(function (tr) {
+        tr.onclick = function () {
+          var nextIdx = Number(tr.getAttribute('data-imp-row'));
+          if (activePasteIdx !== nextIdx) {
+            activePasteIdx = nextIdx;
+            area.querySelectorAll('[data-imp-row]').forEach(function (el) { el.classList.remove('imp-row-active'); });
+            tr.classList.add('imp-row-active');
+          }
+        };
+      });
+      area.querySelectorAll('[data-imp-prev]').forEach(function (btn) {
+        btn.onclick = function (ev) {
+          ev.stopPropagation();
+          var i = Number(btn.getAttribute('data-imp-prev'));
+          previewCardIdx = (previewCardIdx === i) ? -1 : i;
+          drawPreview();
+        };
+      });
       area.querySelectorAll('[data-zoom-imp]').forEach(function (img) {
-        img.onclick = function () {
+        img.onclick = function (ev) {
+          ev.stopPropagation();
           var row = parsedRows[Number(img.getAttribute('data-zoom-imp'))].data;
           openImageLightbox(row._imageBase64 || row.url_gambar_drive, 'Pratinjau Gambar Soal #' + (Number(img.getAttribute('data-zoom-imp')) + 1));
         };
@@ -1567,18 +1814,42 @@
         inp.onchange = async function (ev) {
           var f = ev.target.files[0]; if (!f) return;
           var i = Number(inp.getAttribute('data-imp-img'));
-          parsedRows[i].data._imageBase64 = await FileImporter.readFileAsDataUrl(f);
-          parsedRows[i].data._imageMime = f.type || 'image/png';
-          parsedRows[i].data._imageName = f.name;
+          var comp = await resizePhotoForUpload(f, 1200, false);
+          parsedRows[i].data._imageBase64 = comp.base64;
+          parsedRows[i].data._imageMime = comp.mimeType;
+          parsedRows[i].data._imageName = comp.filename;
           if (!parsedRows[i].data.pertanyaan_html) parsedRows[i].data.pertanyaan_html = 'Perhatikan gambar soal berikut!';
+          revalidate(i);
+        };
+      });
+      area.querySelectorAll('[data-imp-delimg]').forEach(function (btn) {
+        btn.onclick = function (ev) {
+          ev.stopPropagation();
+          var i = Number(btn.getAttribute('data-imp-delimg'));
+          parsedRows[i].data._imageBase64 = '';
+          parsedRows[i].data.url_gambar_drive = '';
           revalidate(i);
         };
       });
       area.querySelectorAll('[data-imp-q]').forEach(function (inp) {
         inp.onchange = function () {
           var i = Number(inp.getAttribute('data-imp-q'));
-          parsedRows[i].data.pertanyaan_html = inp.value;
+          parsedRows[i].data.pertanyaan_html = FileImporter.cleanMultilineText(inp.value);
           revalidate(i);
+        };
+      });
+      area.querySelectorAll('[data-imp-opt]').forEach(function (inp) {
+        inp.onchange = function () {
+          var i = Number(inp.getAttribute('data-imp-opt'));
+          var ltr = inp.getAttribute('data-opt-ltr');
+          parsedRows[i].data['opsi_' + ltr.toLowerCase()] = FileImporter.cleanOptionText(inp.value, ltr);
+          revalidate(i);
+        };
+      });
+      area.querySelectorAll('[data-imp-bh]').forEach(function (inp) {
+        inp.onchange = function () {
+          var i = Number(inp.getAttribute('data-imp-bh'));
+          parsedRows[i].data.pembahasan = FileImporter.cleanMultilineText(inp.value);
         };
       });
       area.querySelectorAll('[data-imp-t]').forEach(function (sel) {
@@ -1591,17 +1862,27 @@
       area.querySelectorAll('[data-imp-k]').forEach(function (inp) {
         inp.onchange = function () {
           var i = Number(inp.getAttribute('data-imp-k'));
-          parsedRows[i].data.kunci_jawaban = inp.value.trim().toUpperCase();
+          parsedRows[i].data.kunci_jawaban = inp.value.trim();
           revalidate(i);
         };
       });
       area.querySelectorAll('[data-imp-kpill]').forEach(function (btn) {
-        btn.onclick = function () {
+        btn.onclick = function (ev) {
+          ev.stopPropagation();
           var i = Number(btn.getAttribute('data-imp-kpill'));
-          parsedRows[i].data.kunci_jawaban = btn.getAttribute('data-kval');
+          var k = btn.getAttribute('data-kval');
+          if (parsedRows[i].data.tipe_soal === 'PG_Kompleks') {
+            var cur = String(parsedRows[i].data.kunci_jawaban || '').split(',').filter(Boolean);
+            var pos = cur.indexOf(k);
+            if (pos > -1) cur.splice(pos, 1); else cur.push(k);
+            parsedRows[i].data.kunci_jawaban = cur.sort().join(',');
+          } else {
+            parsedRows[i].data.kunci_jawaban = k;
+          }
           revalidate(i);
         };
       });
+      refreshIcons();
     }
 
     function revalidate(i) {
@@ -2236,7 +2517,7 @@
               '<span class="badge badge-info">' + esc(q.tipe_soal.replace('_', ' ')) + '</span>' +
             '</div>' +
             (q.url_gambar_drive ? '<div class="mb-16"><img src="' + esc(q.url_gambar_drive) + '" alt="Gambar Soal" style="max-width:100%;max-height:300px;border-radius:12px;border:1px solid var(--border-color)"></div>' : '') +
-            '<div style="font-size:' + ex.fontSize + 'px;margin-bottom:20px;line-height:1.65">' + q.pertanyaan_html + '</div>' +
+            '<div class="soal-text-body" style="font-size:' + ex.fontSize + 'px;margin-bottom:20px">' + formatSoalText(q.pertanyaan_html) + '</div>' +
             '<div>' + optionsHtml + '</div>' +
             '<div class="row between mt-12" style="padding-top:16px;border-top:1px solid var(--border-color)">' +
               '<button class="btn" id="btnPrevQ" ' + (ex.idx === 0 ? 'disabled' : '') + '>← Sebelumnya</button>' +
@@ -2646,8 +2927,7 @@
         '</div>' +
         '<div class="mb-12"><label><input type="checkbox" id="svWajibTok" ' + (s.wajib_token ? 'checked' : '') + '> Wajibkan Token untuk Mengisi Survei</label></div>' +
         '<div class="field"><label>Hak Akses Melihat Hasil Analisis Survei (Selain Super Admin)</label>' +
-          '<div class="row"><label><input type="checkbox" class="sv-role-chk" value="Guru" ' + (rolesArr.indexOf('Guru') > -1 ? 'checked' : '') + '> Guru</label>' +
-          '<label><input type="checkbox" class="sv-role-chk" value="Proktor" ' + (rolesArr.indexOf('Proktor') > -1 ? 'checked' : '') + '> Proktor</label></div>' +
+          '<div class="row"><label><input type="checkbox" class="sv-role-chk" value="Guru" ' + (rolesArr.indexOf('Guru') > -1 ? 'checked' : '') + '> Guru / Kepala Sekolah</label></div>' +
         '</div>' +
         '<button class="btn btn-primary" type="submit" style="width:100%">Simpan Pengaturan Survei</button>' +
       '</form>',
@@ -2676,30 +2956,57 @@
   }
 
   async function openSurveiQuestionsModal(idSurvei) {
-    openModal('Pertanyaan Survei & Impor Massal', '<div class="skeleton" style="height:180px"></div>', null, true);
+    openModal('Pertanyaan Survei & Impor Excel', '<div class="skeleton" style="height:180px"></div>', null, true);
     var res = await ApiClient.call('getSurveiQuestions', { id_survei: idSurvei });
     var qs = res.success ? res.data : [];
+
+    function opsiToText(q) {
+      var m = q.opsi_atau_skala || {};
+      if (Array.isArray(m.labels) && m.labels.length) return m.labels.join('|');
+      if (Array.isArray(m.options) && m.options.length) return m.options.join('|');
+      return m.placeholder || '';
+    }
+
+    function textToMeta(tipe, raw) {
+      var arr = String(raw || '').split('|').map(function (x) { return x.trim(); }).filter(Boolean);
+      if (tipe === 'Skala_Penilaian') {
+        return { min: 1, max: arr.length || 4, labels: arr.length ? arr : ['Sangat Tidak Setuju', 'Tidak Setuju', 'Setuju', 'Sangat Setuju'] };
+      }
+      if (tipe === 'Isian') {
+        return { placeholder: String(raw || 'Tulis jawaban Anda...').trim() };
+      }
+      return { options: arr.length ? arr : ['Pilihan 1', 'Pilihan 2'] };
+    }
 
     function renderQBody() {
       var mb = document.getElementById('modalBody');
       mb.innerHTML =
-        '<div class="row between mb-12">' +
-          '<button class="btn btn-sm" id="btnDlTplSv"><i data-lucide="download"></i> Template Excel Survei</button>' +
-          '<div class="row"><input type="file" id="svImpFile" accept=".xlsx,.xls,.csv,.docx,.pdf" style="max-width:240px">' +
-          '<button class="btn btn-navy btn-sm" id="btnAddSvQ">+ Tambah Manual</button></div>' +
+        '<div class="row between mb-12" style="gap:8px;flex-wrap:wrap">' +
+          '<button class="btn btn-primary btn-sm" id="btnDlTplSv" type="button"><i data-lucide="download"></i> Unduh Template Excel Survei (.xlsx)</button>' +
+          '<div class="row" style="gap:8px">' +
+            '<label class="btn btn-sm" style="cursor:pointer"><i data-lucide="upload"></i> Impor File Excel<input type="file" id="svImpFile" accept=".xlsx,.xls,.csv" hidden></label>' +
+            '<button class="btn btn-navy btn-sm" id="btnAddSvQ" type="button">+ Tambah Manual</button>' +
+          '</div>' +
         '</div>' +
-        '<div id="svQList">' +
+        '<div class="text-sm text-muted mb-16" style="padding:10px 12px;border-radius:10px;background:var(--bg-subtle)">' +
+          '<b>Format Excel Survei:</b> Kolom <code>No</code> | <code>Dimensi_Aspek</code> | <code>Tipe_Pertanyaan</code> (<code>Skala_Penilaian</code>, <code>PG</code>, <code>PG_Kompleks</code>, <code>Isian</code>) | <code>Pertanyaan</code> | <code>Opsi_Pilihan</code> (pisahkan dgn tanda <code>|</code>) | <code>Wajib_Isi</code> (<code>TRUE</code>/<code>FALSE</code>).' +
+        '</div>' +
+        '<div id="svQList" style="max-height:360px;overflow:auto">' +
           qs.map(function (q, idx) {
             return '<div class="card mb-12" style="padding:12px">' +
-              '<div class="row between mb-12"><b>#' + (idx + 1) + ' • ' + esc(q.dimensi_aspek) + '</b><span class="badge badge-purple">' + esc(q.tipe_pertanyaan) + '</span></div>' +
-              '<input class="input mb-12" data-svq-txt="' + idx + '" value="' + esc(q.teks_pertanyaan) + '">' +
-              '<div class="row"><select class="select" style="max-width:190px" data-svq-tp="' + idx + '">' +
-                ['Skala_Penilaian', 'PG', 'PG_Kompleks', 'Isian'].map(function (tp) { return '<option ' + (q.tipe_pertanyaan === tp ? 'selected' : '') + '>' + tp + '</option>'; }).join('') +
-              '</select><button class="btn btn-danger btn-sm" data-svq-del="' + idx + '">Hapus</button></div>' +
+              '<div class="row between mb-12"><b style="font-size:13px">#' + (idx + 1) + '</b><button class="btn btn-danger btn-sm" data-svq-del="' + idx + '" type="button">Hapus</button></div>' +
+              '<div class="grid-2 mb-12">' +
+                '<div class="field" style="margin-bottom:0"><label>Dimensi / Aspek</label><input class="input" data-svq-dim="' + idx + '" value="' + esc(q.dimensi_aspek) + '"></div>' +
+                '<div class="field" style="margin-bottom:0"><label>Tipe Pertanyaan</label><select class="select" data-svq-tp="' + idx + '">' +
+                  ['Skala_Penilaian', 'PG', 'PG_Kompleks', 'Isian'].map(function (tp) { return '<option ' + (q.tipe_pertanyaan === tp ? 'selected' : '') + '>' + tp + '</option>'; }).join('') +
+                '</select></div>' +
+              '</div>' +
+              '<div class="field" style="margin-bottom:8px"><label>Pertanyaan</label><input class="input" data-svq-txt="' + idx + '" value="' + esc(q.teks_pertanyaan) + '"></div>' +
+              '<div class="field" style="margin-bottom:0"><label>' + (q.tipe_pertanyaan === 'Isian' ? 'Petunjuk Isian (Placeholder)' : 'Opsi / Skala (Pisahkan dengan tanda |)') + '</label><input class="input" data-svq-opt="' + idx + '" value="' + esc(opsiToText(q)) + '"></div>' +
             '</div>';
           }).join('') +
         '</div>' +
-        '<button class="btn btn-primary mt-12" id="btnSaveAllSvQ" style="width:100%">Simpan Semua Pertanyaan Survei</button>';
+        '<button class="btn btn-primary mt-12" id="btnSaveAllSvQ" style="width:100%" type="button">Simpan Semua Pertanyaan Survei</button>';
 
       document.getElementById('btnDlTplSv').onclick = FileImporter.downloadTemplateSurvei;
       document.getElementById('btnAddSvQ').onclick = function () {
@@ -2710,13 +3017,29 @@
         var f = ev.target.files[0]; if (!f) return;
         try {
           var parsed = await FileImporter.parseSurveiFile(f);
-          parsed.filter(function (x) { return x.valid; }).forEach(function (x) { qs.push(x.data); });
-          toast('Ditambahkan ' + parsed.length + ' pertanyaan ke daftar pratinjau.');
+          var validRows = parsed.filter(function (x) { return x.valid; });
+          var invalidRows = parsed.filter(function (x) { return !x.valid; });
+          validRows.forEach(function (x) { qs.push(x.data); });
+          toast('Berhasil menambahkan ' + validRows.length + ' pertanyaan Excel.' + (invalidRows.length ? ' (' + invalidRows.length + ' baris dilewati karena tidak lengkap)' : ''));
           renderQBody();
         } catch (err) { toast(err.message, 'err'); }
       };
+      mb.querySelectorAll('[data-svq-dim]').forEach(function (inp) { inp.onchange = function () { qs[Number(inp.getAttribute('data-svq-dim'))].dimensi_aspek = inp.value; }; });
       mb.querySelectorAll('[data-svq-txt]').forEach(function (inp) { inp.onchange = function () { qs[Number(inp.getAttribute('data-svq-txt'))].teks_pertanyaan = inp.value; }; });
-      mb.querySelectorAll('[data-svq-tp]').forEach(function (sel) { sel.onchange = function () { qs[Number(sel.getAttribute('data-svq-tp'))].tipe_pertanyaan = sel.value; }; });
+      mb.querySelectorAll('[data-svq-tp]').forEach(function (sel) {
+        sel.onchange = function () {
+          var i = Number(sel.getAttribute('data-svq-tp'));
+          qs[i].tipe_pertanyaan = sel.value;
+          qs[i].opsi_atau_skala = textToMeta(sel.value, opsiToText(qs[i]));
+          renderQBody();
+        };
+      });
+      mb.querySelectorAll('[data-svq-opt]').forEach(function (inp) {
+        inp.onchange = function () {
+          var i = Number(inp.getAttribute('data-svq-opt'));
+          qs[i].opsi_atau_skala = textToMeta(qs[i].tipe_pertanyaan, inp.value);
+        };
+      });
       mb.querySelectorAll('[data-svq-del]').forEach(function (b) { b.onclick = function () { qs.splice(Number(b.getAttribute('data-svq-del')), 1); renderQBody(); }; });
       document.getElementById('btnSaveAllSvQ').onclick = async function () {
         var r = await ApiClient.call('saveSurveiQuestionsBatch', { id_survei: idSurvei, questions: qs, replaceAll: true });
@@ -3417,7 +3740,7 @@
           '<div class="field"><label>Judul</label><input class="input" id="anJudul" required></div>' +
           '<div class="grid-2">' +
             '<div class="field"><label>Jenis</label><select class="select" id="anJenis"><option value="Pengumuman">Pengumuman</option><option value="Jadwal_Ujian">Jadwal Ujian</option><option value="Pengingat_Survei">Pengingat Survei</option></select></div>' +
-            '<div class="field"><label>Target Peran</label><select class="select" id="anTarget"><option value="Semua">Semua Pengguna' + (!isSuper ? ' Sekolah Ini' : '') + '</option><option value="Siswa">Siswa</option>' + (isSuper ? '<option value="Guru">Guru</option>' : '') + '<option value="Proktor">Proktor</option></select></div>' +
+            '<div class="field"><label>Target Peran</label><select class="select" id="anTarget"><option value="Semua">Semua Pengguna' + (!isSuper ? ' Sekolah Ini' : '') + '</option><option value="Siswa">Siswa</option>' + (isSuper ? '<option value="Guru">Guru</option>' : '') + '</select></div>' +
           '</div>' +
           '<div class="field"><label>Isi Pesan</label><textarea class="textarea" id="anIsi" required></textarea></div>' +
           '<button class="btn btn-primary" type="submit" style="width:100%">Terbitkan</button>' +
@@ -3568,16 +3891,45 @@
   // ============================================
   function renderProfilPage(c) {
     var u = state.boot.user;
+    var initials = String(u.nama || 'U').split(' ').map(function (w) { return w[0]; }).slice(0, 2).join('').toUpperCase();
+    var curFoto = String(u.foto_profil_url || '');
+
     c.innerHTML =
       '<div class="grid-2">' +
-        '<div class="card"><h3 class="mb-12">Profil Akun Anda</h3>' +
-          '<p><b>Nama:</b> ' + esc(u.nama) + '</p>' +
-          '<p><b>Username / NISN:</b> <code>' + esc(u.username) + '</code></p>' +
-          '<p><b>Peran:</b> <span class="badge badge-info">' + esc(u.role) + '</span></p>' +
-          '<p><b>Sekolah / Unit:</b> ' + esc(u.nama_sekolah || (u.id_sekolah === 'PUSAT' ? 'Admin Pusat' : (u.id_sekolah || '-'))) + (u.id_sekolah ? ' (<code>' + esc(u.id_sekolah) + '</code>)' : '') + '</p>' +
-          (u.kelas_rombel ? '<p><b>Kelas:</b> ' + esc(u.kelas_rombel) + '</p>' : '') +
+        '<div style="display:grid;gap:18px">' +
+          '<div class="card">' +
+            '<h3 class="mb-16">Foto Profil &amp; Pilihan Avatar</h3>' +
+            '<div class="row mb-16" style="gap:16px">' +
+              '<div class="profile-avatar-lg" id="profAvatarPrev">' + renderAvatarHtml(u, initials) + '</div>' +
+              '<div>' +
+                '<div style="font-weight:700;font-size:16px">' + esc(u.nama) + '</div>' +
+                '<div class="text-sm text-muted mb-12">' + esc(u.role) + ' • <code>' + esc(u.username) + '</code></div>' +
+                '<div class="row" style="gap:8px">' +
+                  '<label class="btn btn-primary btn-sm" style="cursor:pointer"><i data-lucide="upload"></i> Unggah Foto<input type="file" id="profFotoInp" accept="image/*" hidden></label>' +
+                  (curFoto ? '<button type="button" class="btn btn-sm" id="btnResetAvatar">Pakai Inisial</button>' : '') +
+                '</div>' +
+              '</div>' +
+            '</div>' +
+            '<div class="text-sm text-muted mb-12"><b>Atau pilih salah satu avatar siap pakai (klik langsung ganti):</b></div>' +
+            '<div class="avatar-gallery">' +
+              AVATAR_PRESETS.map(function (av) {
+                var sel = curFoto === av.id ? 'selected' : '';
+                return '<button type="button" class="avatar-opt ' + sel + '" data-pick-av="' + esc(av.id) + '">' +
+                  '<img src="' + esc(av.src) + '" alt="' + esc(av.label) + '">' +
+                  '<span>' + esc(av.label) + '</span>' +
+                '</button>';
+              }).join('') +
+            '</div>' +
+          '</div>' +
+          '<div class="card"><h3 class="mb-12">Informasi Akun</h3>' +
+            '<p><b>Nama:</b> ' + esc(u.nama) + '</p>' +
+            '<p><b>Username / NISN:</b> <code>' + esc(u.username) + '</code></p>' +
+            '<p><b>Peran:</b> <span class="badge badge-info">' + esc(u.role) + '</span></p>' +
+            '<p><b>Sekolah / Unit:</b> ' + esc(u.nama_sekolah || (u.id_sekolah === 'PUSAT' ? 'Admin Pusat' : (u.id_sekolah || '-'))) + (u.id_sekolah ? ' (<code>' + esc(u.id_sekolah) + '</code>)' : '') + '</p>' +
+            (u.kelas_rombel ? '<p><b>Kelas:</b> ' + esc(u.kelas_rombel) + '</p>' : '') +
+          '</div>' +
         '</div>' +
-        '<div class="card"><h3 class="mb-12">Ubah Kata Sandi Mandiri</h3>' +
+        '<div class="card" style="height:fit-content"><h3 class="mb-12">Ubah Kata Sandi Mandiri</h3>' +
           '<form id="ownPassForm">' +
             renderPasswordField('opOld', 'Kata Sandi Saat Ini', 'Masukkan sandi saat ini', 'required') +
             renderPasswordField('opNew1', 'Kata Sandi Baru (min. 6 karakter)', 'Minimal 6 karakter', 'minlength="6" required') +
@@ -3588,6 +3940,41 @@
       '</div>';
 
     bindPasswordToggles(c);
+    refreshIcons();
+
+    async function applyAvatarChange(payload) {
+      toast('Menyimpan foto profil...', 'info');
+      var res = await ApiClient.call('updateOwnProfileAvatar', payload);
+      if (!res.success) { toast(res.message || 'Gagal memperbarui foto profil.', 'err'); return; }
+      state.boot.user.foto_profil_url = (res.data && res.data.foto_profil_url) || '';
+      ApiClient.setBootCache(state.boot);
+      toast('Foto profil diperbarui!');
+      renderAppShell();
+    }
+
+    c.querySelectorAll('[data-pick-av]').forEach(function (btn) {
+      btn.onclick = function () {
+        applyAvatarChange({ mode: 'avatar', avatar_id: btn.getAttribute('data-pick-av') });
+      };
+    });
+
+    var resetBtn = document.getElementById('btnResetAvatar');
+    if (resetBtn) {
+      resetBtn.onclick = function () {
+        applyAvatarChange({ mode: 'reset' });
+      };
+    }
+
+    document.getElementById('profFotoInp').onchange = async function (ev) {
+      var file = ev.target.files[0];
+      if (!file) return;
+      try {
+        var cropped = await resizePhotoForUpload(file, 256, true);
+        await applyAvatarChange({ mode: 'upload', mimeType: cropped.mimeType, base64: cropped.base64 });
+      } catch (err) {
+        toast(err.message, 'err');
+      }
+    };
 
     document.getElementById('ownPassForm').onsubmit = async function (e) {
       e.preventDefault();
@@ -3645,7 +4032,7 @@
         stepCard(4, 'Kerjakan Ulang &amp; Lihat Hasil Nilai', 'Setelah klik <b>Selesai &amp; Kumpulkan</b>, jika Guru mengizinkan latihan ulang maka tombol <b>Kerjakan Ulang</b> akan tersedia. Cek riwayat nilai di menu <b>Hasil Nilai</b> dan isi <b>Survei Lingkungan</b>.', 'laporan', 'Lihat Hasil Nilai');
     } else {
       bodyHtml =
-        stepCard(1, 'Susun Paket Try Out &amp; Prediksi TKA Pusat', 'Buka menu <b>Paket &amp; Soal Ujian</b>, klik <b>+ Buat Paket Baru</b> (Try Out 1–3 / Prediksi TKA 1–5), lalu input manual atau impor massal soal (Excel, Word .docx beserta gambar, PDF, atau file gambar).', 'paket_ujian', 'Kelola Paket Pusat') +
+        stepCard(1, 'Susun Paket Try Out &amp; Prediksi TKA Pusat', 'Buka menu <b>Paket &amp; Soal Ujian</b>, klik <b>+ Buat Paket Baru</b> (Try Out 1–3 / Prediksi TKA 1–5), lalu input manual atau impor massal soal menggunakan <b>Template Excel (.xlsx)</b> lengkap dengan unggah atau tempel gambar (<code>Ctrl + V</code>).', 'paket_ujian', 'Kelola Paket Pusat') +
         stepCard(2, 'Daftarkan Sekolah Pembeli &amp; Akun Guru', 'Buka <b>Pengaturan &amp; Branding &rarr; B. Akun &amp; Keamanan</b> lalu tambah akun <b>Guru</b> dengan nama sekolahnya. Setiap sekolah otomatis terisolasi (siswa dan jadwal hanya terlihat di sekolah tersebut).', 'pengaturan', 'Kelola Akun') +
         stepCard(3, 'Pantau Sekolah Nasional, Survei &amp; Backup', 'Gunakan <b>Monitoring Ujian</b> untuk memantau sesi per sekolah atau nasional, kelola <b>Survei Lingkungan Belajar</b>, dan lakukan pencadangan berkala di tab <b>F. Backup &amp; Pemulihan</b>.', 'proktor', 'Monitoring Nasional');
     }

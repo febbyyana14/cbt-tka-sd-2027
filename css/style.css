@@ -399,6 +399,14 @@ button, input, select, textarea { font-family: inherit; }
   font-size: 13px;
   display: grid;
   place-items: center;
+  overflow: hidden;
+  flex-shrink: 0;
+}
+.user-avatar img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
 }
 .user-meta strong { display: block; font-size: 12.5px; line-height: 1.2; }
 .user-meta small { display: block; font-size: 11px; color: var(--text-muted); }
@@ -1085,3 +1093,73 @@ button, input, select, textarea { font-family: inherit; }
 .text-muted { color: var(--text-muted); }
 .text-sm { font-size: 12.5px; }
 .hidden { display: none !important; }
+
+/* Profil Avatar Gallery & Unggah Foto */
+.profile-avatar-lg {
+  width: 84px;
+  height: 84px;
+  border-radius: 50%;
+  background: var(--brand-accent);
+  color: #FFFFFF;
+  font-size: 28px;
+  font-weight: 800;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  border: 3px solid var(--border-color);
+  flex-shrink: 0;
+}
+.profile-avatar-lg img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.avatar-gallery {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(60px, 1fr));
+  gap: 10px;
+}
+.avatar-opt {
+  padding: 6px;
+  border-radius: 12px;
+  border: 2px solid var(--border-color);
+  background: var(--bg-subtle);
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  transition: transform 0.12s ease, border-color 0.12s ease;
+}
+.avatar-opt:hover {
+  border-color: var(--brand-accent);
+  transform: translateY(-1px);
+}
+.avatar-opt.selected {
+  border-color: var(--brand-accent);
+  background: var(--kpi-blue-bg);
+  box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.16);
+}
+.avatar-opt img {
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  display: block;
+}
+.avatar-opt span {
+  font-size: 10.5px;
+  color: var(--text-secondary);
+  font-weight: 600;
+  text-align: center;
+  line-height: 1.15;
+}
+.soal-text-body {
+  font-size: 14.5px;
+  line-height: 1.7;
+  color: var(--text-primary);
+}
+.imp-row-active {
+  outline: 2px solid var(--brand-accent);
+  background: var(--kpi-blue-bg) !important;
+}

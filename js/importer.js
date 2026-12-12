@@ -1,6 +1,6 @@
 /**
- * importer.js — Parser & Validator Client-Side untuk Excel (.xlsx), Word (.docx), dan PDF (.pdf).
- * Menghasilkan daftar draf siap pratinjau + penandaan error baris sebelum disimpan batch ke Google Sheets.
+ * importer.js — Parser, Validator & Generator Template Excel (.xlsx) untuk Soal TKA, Survei Lingkungan, dan Pengguna.
+ * Menghasilkan draf rapi, tervalidasi ketat, dan siap pratinjau sebelum disimpan batch ke Google Sheets.
  */
 window.FileImporter = (function () {
   function extOf(filename) {
@@ -17,164 +17,113 @@ window.FileImporter = (function () {
     return s;
   }
 
-  async function extractRawTextFromDocx(file) {
-    if (!window.mammoth) throw new Error('Pustaka Mammoth.js belum siap.');
-    var buf = await file.arrayBuffer();
-    var res = await window.mammoth.extractRawText({ arrayBuffer: buf });
-    return res.value || '';
+  function cleanMultilineText(val) {
+    return String(val === undefined || val === null ? '' : val)
+      .replace(/\r\n/g, '\n')
+      .replace(/\r/g, '\n')
+      .split('\n')
+      .map(function (line) { return line.replace(/[ \t]+$/g, ''); })
+      .join('\n')
+      .replace(/\n{3,}/g, '\n\n')
+      .trim();
   }
 
-  async function extractDocxWithImages(file) {
-    if (!window.mammoth) throw new Error('Pustaka Mammoth.js belum siap.');
-    var buf = await file.arrayBuffer();
-    var images = [];
-    var options = {
-      convertImage: window.mammoth.images.imgElement(function (image) {
-        return image.read('base64').then(function (b64) {
-          var idx = images.length;
-          images.push({
-            base64: 'data:' + (image.contentType || 'image/png') + ';base64,' + b64,
-            mimeType: image.contentType || 'image/png',
-            filename: 'word_img_' + (idx + 1) + '.png'
-          });
-          return { src: 'IMG_TOKEN_' + idx };
-        });
-      })
-    };
-    var res = await window.mammoth.convertToHtml({ arrayBuffer: buf }, options);
-    var div = document.createElement('div');
-    div.innerHTML = res.value || '';
-    div.querySelectorAll('img').forEach(function (img) {
-      var src = img.getAttribute('src') || '';
-      var marker = document.createTextNode('\n[[' + src + ']]\n');
-      img.parentNode.replaceChild(marker, img);
-    });
-    div.querySelectorAll('p, li, tr, br, h1, h2, h3, h4').forEach(function (el) {
-      el.appendChild(document.createTextNode('\n'));
-    });
-    return { text: div.textContent || '', images: images };
-  }
-
-  async function extractRawTextFromPdf(file) {
-    if (!window.pdfjsLib) throw new Error('Pustaka PDF.js belum siap.');
-    window.pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
-    var buf = await file.arrayBuffer();
-    var pdf = await window.pdfjsLib.getDocument({ data: buf }).promise;
-    var pages = [];
-    for (var p = 1; p <= pdf.numPages; p++) {
-      var page = await pdf.getPage(p);
-      var tc = await page.getTextContent();
-      var lines = [];
-      var curLine = '';
-      var lastY = null;
-      tc.items.forEach(function (it) {
-        var y = (it.transform && it.transform.length >= 6) ? it.transform[5] : null;
-        if (lastY !== null && y !== null && Math.abs(y - lastY) > 2) {
-          if (curLine.trim()) lines.push(curLine.trim());
-          curLine = '';
-        }
-        curLine += it.str + (it.hasEOL ? '\n' : ' ');
-        if (y !== null) lastY = y;
-      });
-      if (curLine.trim()) lines.push(curLine.trim());
-      pages.push(lines.join('\n'));
+  function cleanOptionText(val, letter) {
+    var s = cleanMultilineText(val).replace(/\n+/g, ' ');
+    if (letter) {
+      var re = new RegExp('^' + letter + '[\\.\\)\\:]\\s+', 'i');
+      s = s.replace(re, '');
     }
-    return pages.join('\n');
+    return s.trim();
   }
 
   function normalizeTipeSoal(raw) {
     var s = String(raw || 'PG').trim().toUpperCase();
-    if (s.indexOf('KOMPLEKS') > -1 || s === 'MCMA') return 'PG_Kompleks';
-    if (s.indexOf('BENAR') > -1 || s === 'BS') return 'Benar_Salah';
-    if (s.indexOf('ISIAN') > -1) return 'Isian_Singkat';
+    if (s.indexOf('KOMPLEKS') > -1 || s === 'MCMA' || s.indexOf('MULTI') > -1) return 'PG_Kompleks';
+    if (s.indexOf('BENAR') > -1 || s === 'BS' || s === 'B/S') return 'Benar_Salah';
+    if (s.indexOf('ISIAN') > -1 || s.indexOf('SINGKAT') > -1) return 'Isian_Singkat';
     return 'PG';
+  }
+
+  function normalizeKunciSoal(raw, tipe) {
+    var s = cleanMultilineText(raw);
+    if (!s) return '';
+    if (tipe === 'Isian_Singkat') return s;
+    var up = s.toUpperCase();
+    if (tipe === 'Benar_Salah') {
+      if (up === 'BENAR' || up === 'TRUE' || up === 'YA') return 'A';
+      if (up === 'SALAH' || up === 'FALSE' || up === 'TIDAK') return 'B';
+      return up.replace(/[^A-Z]/g, '').slice(0, 1);
+    }
+    if (tipe === 'PG_Kompleks') {
+      var seen = {};
+      var tokens = up.split(/[,;\s\/]+/).map(function (t) {
+        return t.replace(/[^A-D]/g, '');
+      }).filter(function (t) {
+        if (!t || seen[t]) return false;
+        seen[t] = true;
+        return true;
+      }).sort();
+      return tokens.join(',');
+    }
+    return up.replace(/[^A-D]/g, '').slice(0, 1);
   }
 
   function validateSoalRow(row, idx) {
     var errs = [];
     var hasImg = !!(String(row.url_gambar_drive || '').trim() || String(row._imageBase64 || '').trim());
+    var tipe = normalizeTipeSoal(row.tipe_soal);
+    row.tipe_soal = tipe;
+
+    if (tipe === 'Benar_Salah') {
+      if (!String(row.opsi_a || '').trim()) row.opsi_a = 'Benar';
+      if (!String(row.opsi_b || '').trim()) row.opsi_b = 'Salah';
+    }
+
+    row.kunci_jawaban = normalizeKunciSoal(row.kunci_jawaban, tipe);
+
     if (!String(row.pertanyaan_html || '').trim() && !hasImg) errs.push('Pertanyaan / gambar kosong');
     if (!String(row.kunci_jawaban || '').trim()) errs.push('Kunci jawaban kosong');
-    if (row.tipe_soal === 'PG' || row.tipe_soal === 'PG_Kompleks') {
-      if (!String(row.opsi_a || '').trim() || !String(row.opsi_b || '').trim()) {
-        errs.push('Minimal opsi A dan B harus terisi');
-      }
-    }
     if (['Bahasa Indonesia', 'Matematika'].indexOf(row.mapel) === -1) {
       errs.push('Mapel harus Bahasa Indonesia atau Matematika');
     }
+
+    var optMap = {
+      A: String(row.opsi_a || '').trim(),
+      B: String(row.opsi_b || '').trim(),
+      C: String(row.opsi_c || '').trim(),
+      D: String(row.opsi_d || '').trim()
+    };
+
+    if (tipe === 'PG') {
+      if (!optMap.A || !optMap.B) errs.push('Minimal opsi A dan B harus terisi');
+      if (row.kunci_jawaban && ['A', 'B', 'C', 'D'].indexOf(row.kunci_jawaban) === -1) {
+        errs.push('Kunci PG harus A, B, C, atau D');
+      } else if (row.kunci_jawaban && !optMap[row.kunci_jawaban]) {
+        errs.push('Opsi ' + row.kunci_jawaban + ' kosong tetapi dipilih sebagai kunci');
+      }
+    } else if (tipe === 'PG_Kompleks') {
+      if (!optMap.A || !optMap.B) errs.push('Minimal opsi A dan B harus terisi');
+      var ks = String(row.kunci_jawaban || '').split(',').filter(Boolean);
+      if (row.kunci_jawaban && !ks.length) {
+        errs.push('Format kunci PG Kompleks harus huruf A–D dipisah koma (mis. A,C)');
+      } else {
+        ks.forEach(function (k) {
+          if (!optMap[k]) errs.push('Opsi ' + k + ' kosong tetapi tercantum di kunci');
+        });
+      }
+    } else if (tipe === 'Benar_Salah') {
+      if (row.kunci_jawaban && row.kunci_jawaban !== 'A' && row.kunci_jawaban !== 'B') {
+        errs.push('Kunci Benar/Salah harus A (Benar) atau B (Salah)');
+      }
+    }
+
     return {
       rowNum: idx + 1,
       valid: errs.length === 0,
       errors: errs,
       data: row
     };
-  }
-
-  /**
-   * Parsing teks terstruktur dari Word (.docx) atau PDF (.pdf) berpola:
-   * 1. [Mapel: Bahasa Indonesia] [Tipe: PG] [Topik: Ide Pokok] [Kategori: Try Out Bahasa Indonesia 1]
-   * Pertanyaan... (dan gambar bila ada di Word)
-   * A. ... B. ... C. ... D. ...
-   * Kunci: B
-   * Pembahasan: ...
-   */
-  function parseTextBlocksToSoal(text, defaultMapel, defaultKategori, docxImages) {
-    var normalized = String(text || '').replace(/\r/g, '\n');
-    var blocks = normalized.split(/(?:^|\n)\s*(?=\d{1,3}[\.\)]\s+)/g).map(function (b) { return b.trim(); }).filter(Boolean);
-    var rows = [];
-    docxImages = docxImages || [];
-
-    blocks.forEach(function (blk) {
-      var mapelMatch = blk.match(/\[Mapel:\s*([^\]]+)\]/i);
-      var tipeMatch = blk.match(/\[Tipe:\s*([^\]]+)\]/i);
-      var topikMatch = blk.match(/\[Topik:\s*([^\]]+)\]/i);
-      var katMatch = blk.match(/\[(?:Kategori|Paket|TryOut):\s*([^\]]+)\]/i);
-      var kunciMatch = blk.match(/(?:Kunci|Jawaban)\s*:\s*([^\n]+)/i);
-      var bahasMatch = blk.match(/Pembahasan\s*:\s*([^\n]+)/i);
-      var imgMatch = blk.match(/\[\[IMG_TOKEN_(\d+)\]\]/);
-
-      var optA = (blk.match(/(?:^|\s)A[\.\)]\s*([^\n]+?)(?=\s+B[\.\)]|\n|$)/i) || [])[1] || '';
-      var optB = (blk.match(/(?:^|\s)B[\.\)]\s*([^\n]+?)(?=\s+C[\.\)]|\n|$)/i) || [])[1] || '';
-      var optC = (blk.match(/(?:^|\s)C[\.\)]\s*([^\n]+?)(?=\s+D[\.\)]|\n|$)/i) || [])[1] || '';
-      var optD = (blk.match(/(?:^|\s)D[\.\)]\s*([^\n]+?)(?=\s+(?:Kunci|Jawaban|Pembahasan)\s*:|\n|$)/i) || [])[1] || '';
-
-      var qClean = blk
-        .replace(/^\d{1,3}[\.\)]\s*/, '')
-        .replace(/\[(?:Mapel|Tipe|Topik|Kategori|Paket|TryOut):[^\]]+\]/gi, '')
-        .replace(/\[\[IMG_TOKEN_\d+\]\]/g, '')
-        .replace(/(?:^|\s)[A-D][\.\)]\s*[^\n]+/gi, '')
-        .replace(/(?:Kunci|Jawaban)\s*:[^\n]+/gi, '')
-        .replace(/Pembahasan\s*:[^\n]+/gi, '')
-        .trim();
-
-      var imgObj = (imgMatch && docxImages[Number(imgMatch[1])]) ? docxImages[Number(imgMatch[1])] : null;
-      if (!qClean && !optA && !imgObj) return;
-      var mapelRaw = mapelMatch ? mapelMatch[1].trim() : (defaultMapel || 'Bahasa Indonesia');
-      var mapel = /matematika/i.test(mapelRaw) ? 'Matematika' : 'Bahasa Indonesia';
-
-      rows.push({
-        mapel: mapel,
-        kategori_paket: katMatch ? katMatch[1].trim() : (defaultKategori || 'Umum'),
-        topik_kd: topikMatch ? topikMatch[1].trim() : 'Umum',
-        tingkat_kesulitan: 'Sedang',
-        tipe_soal: normalizeTipeSoal(tipeMatch ? tipeMatch[1] : 'PG'),
-        pertanyaan_html: qClean || (imgObj ? 'Perhatikan gambar soal berikut!' : ''),
-        url_gambar_drive: '',
-        _imageBase64: imgObj ? imgObj.base64 : '',
-        _imageMime: imgObj ? imgObj.mimeType : '',
-        _imageName: imgObj ? imgObj.filename : '',
-        opsi_a: optA.trim(),
-        opsi_b: optB.trim(),
-        opsi_c: optC.trim(),
-        opsi_d: optD.trim(),
-        kunci_jawaban: kunciMatch ? kunciMatch[1].trim().toUpperCase() : '',
-        bobot_skor: 1,
-        pembahasan: bahasMatch ? bahasMatch[1].trim() : ''
-      });
-    });
-
-    return rows;
   }
 
   function readFileAsDataUrl(file) {
@@ -186,133 +135,128 @@ window.FileImporter = (function () {
     });
   }
 
-  async function parseImageFiles(files, defaultMapel, defaultKategori) {
-    var arr = Array.from(files || []).sort(function (a, b) {
-      return a.name.localeCompare(b.name, undefined, { numeric: true });
-    });
-    var rows = [];
-    for (var i = 0; i < arr.length; i++) {
-      var f = arr[i];
-      var dataUrl = await readFileAsDataUrl(f);
-      rows.push({
-        mapel: defaultMapel || 'Bahasa Indonesia',
-        kategori_paket: defaultKategori || 'Umum',
-        topik_kd: 'Soal Gambar',
-        tingkat_kesulitan: 'Sedang',
-        tipe_soal: 'PG',
-        pertanyaan_html: 'Perhatikan gambar soal berikut! (' + f.name.replace(/\.[^.]+$/, '') + ')',
-        url_gambar_drive: '',
-        _imageBase64: dataUrl,
-        _imageMime: f.type || 'image/png',
-        _imageName: f.name,
-        opsi_a: 'Pilihan A',
-        opsi_b: 'Pilihan B',
-        opsi_c: 'Pilihan C',
-        opsi_d: 'Pilihan D',
-        kunci_jawaban: '',
-        bobot_skor: 1,
-        pembahasan: ''
-      });
+  function pickMainSheet(wb) {
+    var names = wb.SheetNames || [];
+    for (var i = 0; i < names.length; i++) {
+      if (!/panduan|petunjuk|guide/i.test(names[i])) return wb.Sheets[names[i]];
     }
-    return rows.map(validateSoalRow);
+    return wb.Sheets[names[0]];
   }
 
   async function parseSoalFile(file, defaultMapel, defaultKategori) {
     var ext = extOf(file.name);
-    var rawRows = [];
-
-    if (ext === 'xlsx' || ext === 'xls' || ext === 'csv') {
-      if (!window.XLSX) throw new Error('Pustaka SheetJS belum siap.');
-      var buf = await file.arrayBuffer();
-      var wb = window.XLSX.read(buf, { type: 'array' });
-      var sheet = wb.Sheets[wb.SheetNames[0]];
-      var json = window.XLSX.utils.sheet_to_json(sheet, { defval: '' });
-      rawRows = json.map(function (r) {
-        var mapelVal = String(r.mapel || r.Mapel || defaultMapel || 'Bahasa Indonesia').trim();
-        var imgUrl = normalizeDriveUrl(r.url_gambar_drive || r.Gambar || r.gambar || '');
-        var qTxt = String(r.pertanyaan_html || r.pertanyaan || r.Pertanyaan || r.Soal || '');
-        return {
-          mapel: /matematika/i.test(mapelVal) ? 'Matematika' : (/bahasa/i.test(mapelVal) ? 'Bahasa Indonesia' : mapelVal),
-          kategori_paket: String(r.kategori_paket || r.Kategori || r.Paket || r.TryOut || defaultKategori || 'Umum').trim(),
-          topik_kd: String(r.topik_kd || r.Topik || r.KD || 'Umum'),
-          tingkat_kesulitan: String(r.tingkat_kesulitan || r.Kesulitan || 'Sedang'),
-          tipe_soal: normalizeTipeSoal(r.tipe_soal || r.Tipe || 'PG'),
-          pertanyaan_html: qTxt || (imgUrl ? 'Perhatikan gambar soal berikut!' : ''),
-          url_gambar_drive: imgUrl,
-          opsi_a: String(r.opsi_a || r.Opsi_A || r.A || ''),
-          opsi_b: String(r.opsi_b || r.Opsi_B || r.B || ''),
-          opsi_c: String(r.opsi_c || r.Opsi_C || r.C || ''),
-          opsi_d: String(r.opsi_d || r.Opsi_D || r.D || ''),
-          kunci_jawaban: String(r.kunci_jawaban || r.Kunci || '').trim().toUpperCase(),
-          bobot_skor: Number(r.bobot_skor || r.Bobot || 1),
-          pembahasan: String(r.pembahasan || r.Pembahasan || '')
-        };
-      });
-    } else if (ext === 'docx') {
-      var docRes = await extractDocxWithImages(file);
-      rawRows = parseTextBlocksToSoal(docRes.text, defaultMapel, defaultKategori, docRes.images);
-    } else if (ext === 'pdf') {
-      var pdfText = await extractRawTextFromPdf(file);
-      rawRows = parseTextBlocksToSoal(pdfText, defaultMapel, defaultKategori, []);
-    } else if (['png', 'jpg', 'jpeg', 'webp'].indexOf(ext) > -1) {
-      return parseImageFiles([file], defaultMapel, defaultKategori);
-    } else {
-      throw new Error('Format file tidak didukung. Gunakan .xlsx, .docx, .pdf, atau gambar (.jpg/.png)');
+    if (['xlsx', 'xls', 'csv'].indexOf(ext) === -1) {
+      throw new Error('Gunakan file Excel (.xlsx, .xls, atau .csv) sesuai Template Excel Soal.');
     }
+    if (!window.XLSX) throw new Error('Pustaka SheetJS belum siap. Muat ulang halaman.');
 
+    var buf = await file.arrayBuffer();
+    var wb = window.XLSX.read(buf, { type: 'array' });
+    var sheet = pickMainSheet(wb);
+    var json = window.XLSX.utils.sheet_to_json(sheet, { defval: '' });
+
+    var rawRows = [];
+    json.forEach(function (r) {
+      var mapelVal = String(r.mapel || r.Mapel || r.Mata_Pelajaran || defaultMapel || 'Bahasa Indonesia').trim();
+      var imgUrl = normalizeDriveUrl(r.Link_Gambar_Opsional || r.Link_Gambar || r.url_gambar_drive || r.Gambar || r.gambar || '');
+      var qTxt = cleanMultilineText(r.Pertanyaan || r.pertanyaan || r.pertanyaan_html || r.Soal || r.soal || '');
+      var tipe = normalizeTipeSoal(r.Tipe_Soal || r.tipe_soal || r.Tipe || r.tipe || 'PG');
+      var oA = cleanOptionText(r.Opsi_A || r.opsi_a || r.A || '', 'A');
+      var oB = cleanOptionText(r.Opsi_B || r.opsi_b || r.B || '', 'B');
+      var oC = cleanOptionText(r.Opsi_C || r.opsi_c || r.C || '', 'C');
+      var oD = cleanOptionText(r.Opsi_D || r.opsi_d || r.D || '', 'D');
+      var kunciRaw = String(r.Kunci_Jawaban !== undefined ? r.Kunci_Jawaban : (r.kunci_jawaban !== undefined ? r.kunci_jawaban : (r.Kunci !== undefined ? r.Kunci : (r.kunci || ''))));
+
+      // Lewati baris yang seluruh kolom utamanya kosong
+      if (!qTxt && !imgUrl && !oA && !oB && !kunciRaw.trim()) return;
+
+      if (tipe === 'Benar_Salah') {
+        if (!oA) oA = 'Benar';
+        if (!oB) oB = 'Salah';
+      }
+
+      rawRows.push({
+        mapel: /matematika/i.test(mapelVal) ? 'Matematika' : (/bahasa/i.test(mapelVal) ? 'Bahasa Indonesia' : mapelVal),
+        kategori_paket: String(r.kategori_paket || r.Kategori || r.Paket || r.TryOut || defaultKategori || 'Umum').trim(),
+        topik_kd: cleanMultilineText(r.Topik_Materi || r.topik_kd || r.Topik || r.KD || r.Materi || 'Umum') || 'Umum',
+        tingkat_kesulitan: cleanMultilineText(r.Tingkat_Kesulitan || r.tingkat_kesulitan || r.Kesulitan || 'Sedang') || 'Sedang',
+        tipe_soal: tipe,
+        pertanyaan_html: qTxt || (imgUrl ? 'Perhatikan gambar soal berikut!' : ''),
+        url_gambar_drive: imgUrl,
+        opsi_a: oA,
+        opsi_b: oB,
+        opsi_c: oC,
+        opsi_d: oD,
+        kunci_jawaban: normalizeKunciSoal(kunciRaw, tipe),
+        bobot_skor: Math.max(1, Number(r.Bobot || r.bobot_skor || r.Skor || 1) || 1),
+        pembahasan: cleanMultilineText(r.Pembahasan || r.pembahasan || '')
+      });
+    });
+
+    if (!rawRows.length) {
+      throw new Error('Tidak ditemukan baris soal di sheet utama file Excel tersebut.');
+    }
     return rawRows.map(validateSoalRow);
   }
 
+  function normalizeTipeSurvei(raw) {
+    var s = String(raw || 'Skala_Penilaian').trim().toUpperCase();
+    if (s.indexOf('KOMPLEKS') > -1 || s.indexOf('MULTI') > -1) return 'PG_Kompleks';
+    if (s === 'PG' || s.indexOf('PILIHAN') > -1) return 'PG';
+    if (s.indexOf('ISIAN') > -1 || s.indexOf('TEKS') > -1 || s.indexOf('ESAI') > -1) return 'Isian';
+    return 'Skala_Penilaian';
+  }
+
   /**
-   * Parser impor massal pertanyaan Survei Lingkungan Belajar (Excel, Word, PDF).
+   * Parser impor massal pertanyaan Survei Lingkungan Belajar (khusus Excel .xlsx / .xls / .csv).
    */
   async function parseSurveiFile(file) {
     var ext = extOf(file.name);
+    if (['xlsx', 'xls', 'csv'].indexOf(ext) === -1) {
+      throw new Error('Gunakan file Excel (.xlsx, .xls, atau .csv) sesuai Template Excel Survei.');
+    }
+    if (!window.XLSX) throw new Error('Pustaka SheetJS belum siap.');
+
+    var buf = await file.arrayBuffer();
+    var wb = window.XLSX.read(buf, { type: 'array' });
+    var sheet = pickMainSheet(wb);
+    var json = window.XLSX.utils.sheet_to_json(sheet, { defval: '' });
     var list = [];
 
-    if (ext === 'xlsx' || ext === 'xls' || ext === 'csv') {
-      if (!window.XLSX) throw new Error('Pustaka SheetJS belum siap.');
-      var buf = await file.arrayBuffer();
-      var wb = window.XLSX.read(buf, { type: 'array' });
-      var json = window.XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { defval: '' });
-      list = json.map(function (r, idx) {
-        var tipe = String(r.tipe_pertanyaan || r.Tipe || 'Skala_Penilaian').trim();
-        var opsiRaw = String(r.opsi || r.Opsi || '').trim();
-        var meta = tipe === 'Skala_Penilaian'
-          ? { min: 1, max: 4, labels: opsiRaw ? opsiRaw.split('|') : ['Sangat Tidak Setuju', 'Tidak Setuju', 'Setuju', 'Sangat Setuju'] }
-          : (tipe === 'Isian' ? { placeholder: opsiRaw || 'Tulis jawaban Anda...' } : { options: opsiRaw ? opsiRaw.split('|').map(function (x) { return x.trim(); }) : ['Opsi 1', 'Opsi 2'] });
+    json.forEach(function (r, idx) {
+      var teks = cleanMultilineText(r.Pertanyaan || r.teks_pertanyaan || r.pertanyaan || '');
+      var dim = cleanMultilineText(r.Dimensi_Aspek || r.dimensi_aspek || r.Dimensi || 'Iklim Belajar') || 'Iklim Belajar';
+      var tipe = normalizeTipeSurvei(r.Tipe_Pertanyaan || r.tipe_pertanyaan || r.Tipe || 'Skala_Penilaian');
+      var opsiRaw = String(r.Opsi_Pilihan !== undefined ? r.Opsi_Pilihan : (r.opsi !== undefined ? r.opsi : (r.Opsi || ''))).trim();
+      if (!teks && !opsiRaw) return;
 
-        return {
-          nomor_urut: Number(r.nomor_urut || r.No || (idx + 1)),
-          dimensi_aspek: String(r.dimensi_aspek || r.Dimensi || 'Iklim Belajar'),
-          tipe_pertanyaan: tipe,
-          teks_pertanyaan: String(r.teks_pertanyaan || r.Pertanyaan || '').trim(),
-          opsi_atau_skala: meta,
-          wajib_isi: String(r.wajib_isi || 'true').toLowerCase() !== 'false'
-        };
+      var optArr = opsiRaw ? opsiRaw.split('|').map(function (x) { return x.trim(); }).filter(Boolean) : [];
+      var meta = tipe === 'Skala_Penilaian'
+        ? { min: 1, max: optArr.length || 4, labels: optArr.length ? optArr : ['Sangat Tidak Setuju', 'Tidak Setuju', 'Setuju', 'Sangat Setuju'] }
+        : (tipe === 'Isian'
+            ? { placeholder: opsiRaw || 'Tulis jawaban Anda...' }
+            : { options: optArr });
+
+      var wajibRaw = r.Wajib_Isi !== undefined ? r.Wajib_Isi : (r.wajib_isi !== undefined ? r.wajib_isi : 'true');
+      list.push({
+        nomor_urut: Number(r.No || r.nomor_urut || (list.length + 1)) || (list.length + 1),
+        dimensi_aspek: dim,
+        tipe_pertanyaan: tipe,
+        teks_pertanyaan: teks,
+        opsi_atau_skala: meta,
+        wajib_isi: String(wajibRaw).trim().toLowerCase() !== 'false' && String(wajibRaw).trim().toLowerCase() !== 'tidak'
       });
-    } else {
-      var rawText = ext === 'docx' ? await extractRawTextFromDocx(file) : await extractRawTextFromPdf(file);
-      var lines = rawText.split('\n').map(function (l) { return l.trim(); }).filter(Boolean);
-      lines.forEach(function (line, idx) {
-        var cleaned = line.replace(/^\d+[\.\)]\s*/, '');
-        if (cleaned.length < 6) return;
-        list.push({
-          nomor_urut: idx + 1,
-          dimensi_aspek: 'Lingkungan Belajar',
-          tipe_pertanyaan: 'Skala_Penilaian',
-          teks_pertanyaan: cleaned,
-          opsi_atau_skala: { min: 1, max: 4, labels: ['Sangat Tidak Setuju', 'Tidak Setuju', 'Setuju', 'Sangat Setuju'] },
-          wajib_isi: true
-        });
-      });
+    });
+
+    if (!list.length) {
+      throw new Error('Tidak ditemukan pertanyaan survei pada file Excel tersebut.');
     }
 
     return list.map(function (q, idx) {
       var errs = [];
       if (!q.teks_pertanyaan) errs.push('Teks pertanyaan kosong');
-      if (['PG', 'PG_Kompleks', 'Skala_Penilaian', 'Isian'].indexOf(q.tipe_pertanyaan) === -1) {
-        errs.push('Tipe harus PG / PG_Kompleks / Skala_Penilaian / Isian');
+      if ((q.tipe_pertanyaan === 'PG' || q.tipe_pertanyaan === 'PG_Kompleks') && (!q.opsi_atau_skala.options || q.opsi_atau_skala.options.length < 2)) {
+        errs.push('Minimal 2 opsi pilihan (pisahkan dengan |)');
       }
       return { rowNum: idx + 1, valid: errs.length === 0, errors: errs, data: q };
     });
@@ -322,7 +266,7 @@ window.FileImporter = (function () {
     if (!window.XLSX) throw new Error('Pustaka SheetJS belum siap.');
     var buf = await file.arrayBuffer();
     var wb = window.XLSX.read(buf, { type: 'array' });
-    var json = window.XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { defval: '' });
+    var json = window.XLSX.utils.sheet_to_json(pickMainSheet(wb), { defval: '' });
     return json.map(function (r) {
       return {
         username_nisn: String(r.username_nisn || r.NISN || r.Username || '').trim(),
@@ -335,44 +279,137 @@ window.FileImporter = (function () {
     }).filter(function (u) { return u.username_nisn && u.nama_lengkap; });
   }
 
-  function downloadTemplateSoal() {
+  function downloadTemplateSoal(mapel, kategoriPaket) {
     if (!window.XLSX) return;
-    var rows = [
-      {
-        mapel: 'Bahasa Indonesia', kategori_paket: 'Try Out Bahasa Indonesia 1', topik_kd: 'Ide Pokok', tingkat_kesulitan: 'Mudah', tipe_soal: 'PG',
-        pertanyaan_html: 'Contoh soal literasi Bahasa Indonesia...', url_gambar_drive: '', opsi_a: 'Pilihan A', opsi_b: 'Pilihan B',
-        opsi_c: 'Pilihan C', opsi_d: 'Pilihan D', kunci_jawaban: 'B', bobot_skor: 1, pembahasan: 'Penjelasan jawaban B'
-      },
-      {
-        mapel: 'Matematika', kategori_paket: 'Prediksi TKA Matematika 1', topik_kd: 'Bilangan Bulat', tingkat_kesulitan: 'Sedang', tipe_soal: 'PG',
-        pertanyaan_html: 'Berapakah hasil 15 x 4 + 10?', url_gambar_drive: '', opsi_a: '60', opsi_b: '70',
-        opsi_c: '75', opsi_d: '80', kunci_jawaban: 'B', bobot_skor: 1, pembahasan: '15 x 4 = 60, + 10 = 70'
-      }
+    var isMtk = /matematika/i.test(String(mapel || ''));
+    var rows = isMtk
+      ? [
+          {
+            No: 1, Tipe_Soal: 'PG', Topik_Materi: 'Operasi Hitung Bilangan', Tingkat_Kesulitan: 'Mudah',
+            Pertanyaan: 'Ibu membeli 3 kotak pensil. Setiap kotak berisi 12 pensil.\nJika 8 pensil diberikan kepada adik, sisa pensil Ibu adalah...',
+            Opsi_A: '24 pensil', Opsi_B: '28 pensil', Opsi_C: '30 pensil', Opsi_D: '36 pensil',
+            Kunci_Jawaban: 'B', Bobot: 1, Pembahasan: 'Total pensil = 3 x 12 = 36. Sisa = 36 - 8 = 28 pensil.', Link_Gambar_Opsional: ''
+          },
+          {
+            No: 2, Tipe_Soal: 'PG_Kompleks', Topik_Materi: 'Bangun Datar', Tingkat_Kesulitan: 'Sedang',
+            Pertanyaan: 'Perhatikan sifat-sifat bangun datar Persegi dengan sisi 10 cm.\nPilih DUA pernyataan yang benar di bawah ini!',
+            Opsi_A: 'Keliling persegi adalah 40 cm', Opsi_B: 'Luas persegi adalah 40 cm2', Opsi_C: 'Luas persegi adalah 100 cm2', Opsi_D: 'Memiliki 3 buah sisi sama panjang',
+            Kunci_Jawaban: 'A,C', Bobot: 2, Pembahasan: 'Keliling = 4 x 10 = 40 cm dan Luas = 10 x 10 = 100 cm2.', Link_Gambar_Opsional: ''
+          },
+          {
+            No: 3, Tipe_Soal: 'Benar_Salah', Topik_Materi: 'Pecahan & Desimal', Tingkat_Kesulitan: 'Mudah',
+            Pertanyaan: 'Pernyataan: Nilai pecahan 3/4 sama dengan 75% atau 0,75.\nTentukan apakah pernyataan tersebut Benar atau Salah!',
+            Opsi_A: 'Benar', Opsi_B: 'Salah', Opsi_C: '', Opsi_D: '',
+            Kunci_Jawaban: 'A', Bobot: 1, Pembahasan: '3 dibagi 4 = 0,75 = 75/100 = 75%.', Link_Gambar_Opsional: ''
+          },
+          {
+            No: 4, Tipe_Soal: 'Isian_Singkat', Topik_Materi: 'Rata-rata Data', Tingkat_Kesulitan: 'Sedang',
+            Pertanyaan: 'Nilai ulangan Matematika Rina adalah 80, 90, 85, dan 85.\nBerapakah nilai rata-rata Rina? (Tulis angka saja)',
+            Opsi_A: '', Opsi_B: '', Opsi_C: '', Opsi_D: '',
+            Kunci_Jawaban: '85', Bobot: 2, Pembahasan: 'Jumlah = 340 dibagi 4 ulangan = 85.', Link_Gambar_Opsional: ''
+          }
+        ]
+      : [
+          {
+            No: 1, Tipe_Soal: 'PG', Topik_Materi: 'Ide Pokok Paragraf', Tingkat_Kesulitan: 'Mudah',
+            Pertanyaan: 'Bacalah paragraf berikut dengan saksama!\n"Setiap pagi sebelum pelajaran dimulai, siswa kelas 6 membaca buku cerita di pojok baca. Kebiasaan selama 15 menit ini melatih kelancaran membaca dan memperkaya kosakata siswa."\n\nIde pokok paragraf tersebut adalah...',
+            Opsi_A: 'Bel masuk sekolah berbunyi pagi hari', Opsi_B: 'Manfaat kegiatan membaca 15 menit sebelum pelajaran', Opsi_C: 'Siswa kelas 6 wajib membeli buku cerita baru', Opsi_D: 'Pojok baca kelas harus selalu dikunci',
+            Kunci_Jawaban: 'B', Bobot: 1, Pembahasan: 'Kalimat utama membahas dampak positif kebiasaan membaca 15 menit sebelum pelajaran.', Link_Gambar_Opsional: ''
+          },
+          {
+            No: 2, Tipe_Soal: 'PG_Kompleks', Topik_Materi: 'Kalimat Efektif', Tingkat_Kesulitan: 'Sedang',
+            Pertanyaan: 'Pilih DUA kalimat yang sudah ditulis secara efektif dan sesuai kaidah bahasa Indonesia baku!',
+            Opsi_A: 'Para murid-murid sedang berbaris di lapangan.', Opsi_B: 'Peserta didik kelas 6 mengikuti simulasi dengan tertib.', Opsi_C: 'Agar supaya lulus ujian, kita harus rajin belajar.', Opsi_D: 'Ibu guru membagikan lembar pembahasan setelah ujian usai.',
+            Kunci_Jawaban: 'B,D', Bobot: 2, Pembahasan: 'Kalimat A dan C tidak efektif karena pemborosan kata ("para murid-murid" dan "agar supaya").', Link_Gambar_Opsional: ''
+          },
+          {
+            No: 3, Tipe_Soal: 'Benar_Salah', Topik_Materi: 'Ciri-ciri Pantun', Tingkat_Kesulitan: 'Mudah',
+            Pertanyaan: 'Pernyataan: Pada pantun bersajak a-b-a-b, baris ke-1 dan ke-2 disebut sampiran, sedangkan baris ke-3 dan ke-4 merupakan isi pantun.\nApakah pernyataan ini Benar atau Salah?',
+            Opsi_A: 'Benar', Opsi_B: 'Salah', Opsi_C: '', Opsi_D: '',
+            Kunci_Jawaban: 'A', Bobot: 1, Pembahasan: 'Struktur baku pantun terdiri atas 2 baris sampiran dan 2 baris isi.', Link_Gambar_Opsional: ''
+          },
+          {
+            No: 4, Tipe_Soal: 'Isian_Singkat', Topik_Materi: 'Sinonim & Makna Kata', Tingkat_Kesulitan: 'Mudah',
+            Pertanyaan: 'Anton berlatih soal matematika dengan tekun agar meraih nilai terbaik.\nKata yang bermakna sama (sinonim) dengan kata "gigih" pada teks di atas adalah... (tulis satu kata)',
+            Opsi_A: '', Opsi_B: '', Opsi_C: '', Opsi_D: '',
+            Kunci_Jawaban: 'tekun', Bobot: 1, Pembahasan: 'Gigih memiliki persamaan arti dengan tekun atau rajin berusaha.', Link_Gambar_Opsional: ''
+          }
+        ];
+
+    var guideRows = [
+      { Kolom: 'Tipe_Soal', Aturan_Pengisian: 'Isi persis salah satu: PG | PG_Kompleks | Benar_Salah | Isian_Singkat' },
+      { Kolom: 'Pertanyaan', Aturan_Pengisian: 'Gunakan Alt + Enter di Excel untuk membuat baris baru/paragraf agar teks bacaan tampil rapi di layar siswa.' },
+      { Kolom: 'Opsi_A s/d Opsi_D', Aturan_Pengisian: 'Isi teks jawaban saja TANPA menulis awalan "A. " atau "B. ". Untuk Benar_Salah isi Opsi_A=Benar, Opsi_B=Salah. Untuk Isian_Singkat kosongkan.' },
+      { Kolom: 'Kunci_Jawaban', Aturan_Pengisian: 'PG: A/B/C/D | PG_Kompleks: pisah koma mis. A,C | Benar_Salah: A (Benar) atau B (Salah) | Isian_Singkat: tulis kata/angka jawaban.' },
+      { Kolom: 'Link_Gambar_Opsional', Aturan_Pengisian: 'Boleh dikosongkan dulu di Excel! Setelah Excel diunggah, di tabel Pratinjau Anda bisa langsung klik "+ Gambar" atau tekan Ctrl+V untuk menempel screenshot.' }
     ];
+
     var ws = window.XLSX.utils.json_to_sheet(rows);
+    ws['!cols'] = [
+      { wch: 5 }, { wch: 15 }, { wch: 24 }, { wch: 16 },
+      { wch: 52 }, { wch: 26 }, { wch: 26 }, { wch: 26 }, { wch: 26 },
+      { wch: 14 }, { wch: 8 }, { wch: 38 }, { wch: 24 }
+    ];
+    var wsGuide = window.XLSX.utils.json_to_sheet(guideRows);
+    wsGuide['!cols'] = [{ wch: 22 }, { wch: 95 }];
+
     var wb = window.XLSX.utils.book_new();
-    window.XLSX.utils.book_append_sheet(wb, ws, 'Template_Soal_TKA');
-    window.XLSX.writeFile(wb, 'Template_Import_Bank_Soal_TKA_SD_2027.xlsx');
+    window.XLSX.utils.book_append_sheet(wb, ws, 'Soal_TKA');
+    window.XLSX.utils.book_append_sheet(wb, wsGuide, 'Panduan_Pengisian');
+    var label = String(kategoriPaket || (isMtk ? 'Matematika' : 'Bahasa_Indonesia')).replace(/[^A-Za-z0-9]+/g, '_');
+    window.XLSX.writeFile(wb, 'Template_Soal_' + label + '.xlsx');
   }
 
   function downloadTemplateSurvei() {
     if (!window.XLSX) return;
     var rows = [
-      { nomor_urut: 1, dimensi_aspek: 'Iklim Keamanan', tipe_pertanyaan: 'Skala_Penilaian', teks_pertanyaan: 'Saya merasa nyaman belajar di kelas.', opsi: 'Sangat Tidak Setuju|Tidak Setuju|Setuju|Sangat Setuju', wajib_isi: 'true' },
-      { nomor_urut: 2, dimensi_aspek: 'Fasilitas', tipe_pertanyaan: 'PG', teks_pertanyaan: 'Apakah komputer ujian berfungsi baik?', opsi: 'Sangat Baik|Baik|Cukup|Kurang', wajib_isi: 'true' }
+      {
+        No: 1, Dimensi_Aspek: 'Iklim Keamanan Sekolah', Tipe_Pertanyaan: 'Skala_Penilaian',
+        Pertanyaan: 'Saya merasa aman, nyaman, dan dihargai selama berada di sekolah.',
+        Opsi_Pilihan: 'Sangat Tidak Setuju|Tidak Setuju|Setuju|Sangat Setuju', Wajib_Isi: 'TRUE'
+      },
+      {
+        No: 2, Dimensi_Aspek: 'Fasilitas Belajar', Tipe_Pertanyaan: 'PG',
+        Pertanyaan: 'Bagaimana kondisi perangkat komputer atau HP saat digunakan untuk simulasi TKA?',
+        Opsi_Pilihan: 'Sangat Baik|Baik|Cukup|Perlu Perbaikan', Wajib_Isi: 'TRUE'
+      },
+      {
+        No: 3, Dimensi_Aspek: 'Dukungan Pembelajaran', Tipe_Pertanyaan: 'PG_Kompleks',
+        Pertanyaan: 'Kegiatan belajar apa saja yang paling membantu Anda memahami materi? (Pilih boleh lebih dari satu)',
+        Opsi_Pilihan: 'Tryout CBT berkala|Diskusi kelompok kelas|Literasi pagi 15 menit|Pembahasan soal bersama guru', Wajib_Isi: 'TRUE'
+      },
+      {
+        No: 4, Dimensi_Aspek: 'Saran & Masukan', Tipe_Pertanyaan: 'Isian',
+        Pertanyaan: 'Tuliskan harapan atau saran Anda agar suasana belajar di sekolah semakin menyenangkan:',
+        Opsi_Pilihan: 'Tulis saran Anda di sini...', Wajib_Isi: 'FALSE'
+      }
     ];
+    var guideRows = [
+      { Kolom: 'Tipe_Pertanyaan', Aturan_Pengisian: 'Isi salah satu: Skala_Penilaian | PG | PG_Kompleks | Isian' },
+      { Kolom: 'Opsi_Pilihan', Aturan_Pengisian: 'Pisahkan tiap pilihan jawaban dengan garis tegak (|), misal: Sangat Baik|Baik|Cukup|Kurang. Untuk Isian tulis teks placeholder.' },
+      { Kolom: 'Wajib_Isi', Aturan_Pengisian: 'Isi TRUE jika responden wajib menjawab, atau FALSE jika boleh dikosongkan.' }
+    ];
+
     var ws = window.XLSX.utils.json_to_sheet(rows);
+    ws['!cols'] = [{ wch: 5 }, { wch: 24 }, { wch: 18 }, { wch: 54 }, { wch: 48 }, { wch: 10 }];
+    var wsGuide = window.XLSX.utils.json_to_sheet(guideRows);
+    wsGuide['!cols'] = [{ wch: 20 }, { wch: 90 }];
+
     var wb = window.XLSX.utils.book_new();
-    window.XLSX.utils.book_append_sheet(wb, ws, 'Template_Survei');
-    window.XLSX.writeFile(wb, 'Template_Import_Survei_Lingkungan_2027.xlsx');
+    window.XLSX.utils.book_append_sheet(wb, ws, 'Pertanyaan_Survei');
+    window.XLSX.utils.book_append_sheet(wb, wsGuide, 'Panduan_Pengisian');
+    window.XLSX.writeFile(wb, 'Template_Survei_Lingkungan_2027.xlsx');
   }
 
   return {
     parseSoalFile: parseSoalFile,
-    parseImageFiles: parseImageFiles,
     parseSurveiFile: parseSurveiFile,
     parseUsersExcel: parseUsersExcel,
     validateSoalRow: validateSoalRow,
+    cleanMultilineText: cleanMultilineText,
+    cleanOptionText: cleanOptionText,
+    normalizeTipeSoal: normalizeTipeSoal,
+    normalizeKunciSoal: normalizeKunciSoal,
     readFileAsDataUrl: readFileAsDataUrl,
     downloadTemplateSoal: downloadTemplateSoal,
     downloadTemplateSurvei: downloadTemplateSurvei
