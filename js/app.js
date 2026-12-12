@@ -3581,7 +3581,7 @@
     });
 
     var tabs = [];
-    if (role === 'Siswa' || isAdmin || fillableSurveis.length) {
+    if (!isAdmin && (role === 'Siswa' || fillableSurveis.length)) {
       tabs.push({ id: 'daftar', label: 'Daftar & Isi Survei' });
     }
     if (isAdmin) tabs.push({ id: 'kelola', label: 'Kelola & Impor Survei' });
@@ -3589,7 +3589,7 @@
     tabs.push({ id: 'analisis', label: 'Rapor Pendidikan & Rekap' });
 
     if (!tabs.some(function (t) { return t.id === state.subTab.survei; })) {
-      state.subTab.survei = (role === 'Guru' && !fillableSurveis.length) ? 'monitoring' : tabs[0].id;
+      state.subTab.survei = isAdmin ? 'kelola' : ((role === 'Guru' && !fillableSurveis.length) ? 'monitoring' : tabs[0].id);
     }
 
     c.innerHTML =
@@ -4047,14 +4047,33 @@
 
   function renderSurveiAdminManage(body, surveis) {
     body.innerHTML =
-      '<div class="card mb-16"><div class="row between"><div><h3 style="margin:0">Kelola Paket Survei Lingkungan Belajar (Pusat)</h3><p class="text-sm text-muted" style="margin:2px 0 0">Susun hingga 50+ butir pertanyaan berindikator Rapor Pendidikan SD per paket survei.</p></div><button class="btn btn-primary" id="btnNewSurvei"><i data-lucide="plus"></i> Buat Survei Baru</button></div></div>' +
-      '<div class="card"><div class="tbl-wrap"><table class="tbl"><thead><tr><th>Judul Survei</th><th>Responden</th><th>Durasi</th><th>Kerahasiaan</th><th>Status</th><th>Aksi</th></tr></thead><tbody>' +
-      surveis.map(function (sv) {
+      '<div class="card mb-16">' +
+        '<div class="row between" style="gap:12px;flex-wrap:wrap">' +
+          '<div>' +
+            '<h3 style="margin:0">Kelola Paket Survei Lingkungan Belajar (Pusat)</h3>' +
+            '<p class="text-sm text-muted" style="margin:3px 0 0">Susun hingga 50+ butir pertanyaan Rapor Pendidikan SD. Survei berjalan <b>tanpa token</b>—atur akses cukup lewat Status &amp; Periode.</p>' +
+          '</div>' +
+          '<div class="row" style="gap:8px;flex-wrap:wrap">' +
+            (surveis.length > 1
+              ? '<select class="select" id="svImpTargetSel" style="max-width:230px;height:32px;font-size:12.5px" title="Paket survei tujuan impor">' +
+                  surveis.map(function (sv) { return '<option value="' + esc(sv.id_survei) + '">Tujuan: ' + esc(sv.judul_survei) + '</option>'; }).join('') +
+                '</select>'
+              : '') +
+            '<button class="btn btn-sm" id="btnSurveiTopTpl" type="button"><i data-lucide="download"></i> Template 50 Soal (.xlsx)</button>' +
+            (surveis.length
+              ? '<label class="btn btn-navy btn-sm" style="cursor:pointer"><i data-lucide="upload"></i> Impor Soal Excel<input type="file" id="svTopImpFile" accept=".xlsx,.xls,.csv" hidden></label>'
+              : '<button class="btn btn-navy btn-sm" id="btnSurveiTopImpWarn" type="button"><i data-lucide="upload"></i> Impor Soal Excel</button>') +
+            '<button class="btn btn-primary btn-sm" id="btnNewSurvei" type="button"><i data-lucide="plus"></i> Buat Survei Baru</button>' +
+          '</div>' +
+        '</div>' +
+      '</div>' +
+      '<div class="card"><div class="tbl-wrap"><table class="tbl"><thead><tr><th>Judul Survei</th><th>Responden</th><th>Durasi</th><th>Akses &amp; Kerahasiaan</th><th>Status</th><th>Aksi</th></tr></thead><tbody>' +
+      (surveis.length ? surveis.map(function (sv) {
         return '<tr>' +
           '<td><b>' + esc(sv.judul_survei) + '</b><div class="text-sm text-muted">' + (sv.jumlah_pertanyaan || 0) + ' butir pertanyaan</div></td>' +
           '<td>' + esc(sv.kelompok_responden) + '</td>' +
           '<td>' + (sv.durasi_menit || 45) + ' mnt</td>' +
-          '<td><span class="badge badge-info">' + esc(sv.mode_rahasia || 'Anonim') + '</span></td>' +
+          '<td><div class="row" style="gap:4px;flex-wrap:wrap"><span class="badge badge-info">' + esc(sv.mode_rahasia || 'Anonim') + '</span><span class="badge badge-draft">Tanpa Token</span></div></td>' +
           '<td><span class="badge ' + (sv.status_survei === 'Aktif' ? 'badge-ok' : 'badge-draft') + '">' + esc(sv.status_survei) + '</span></td>' +
           '<td><div class="row" style="gap:6px;flex-wrap:wrap">' +
             '<button class="btn btn-sm" data-sv-edit="' + esc(sv.id_survei) + '">Pengaturan</button>' +
@@ -4063,10 +4082,34 @@
             '<button class="btn btn-danger btn-sm" data-sv-del="' + esc(sv.id_survei) + '">Hapus</button>' +
           '</div></td>' +
         '</tr>';
-      }).join('') +
+      }).join('') : '<tr><td colspan="6"><div class="empty-state" style="padding:24px"><p>Belum ada paket survei. Klik <b>+ Buat Survei Baru</b> terlebih dahulu sebelum mengimpor soal.</p></div></td></tr>') +
       '</tbody></table></div></div>';
 
+    document.getElementById('btnSurveiTopTpl').onclick = FileImporter.downloadTemplateSurvei;
     document.getElementById('btnNewSurvei').onclick = function () { openSurveiConfigModal(null); };
+    var warnImpBtn = document.getElementById('btnSurveiTopImpWarn');
+    if (warnImpBtn) {
+      warnImpBtn.onclick = function () {
+        toast('Buat paket survei terlebih dahulu sebelum mengimpor pertanyaan Excel.', 'info');
+        openSurveiConfigModal(null);
+      };
+    }
+    var topImpEl = document.getElementById('svTopImpFile');
+    if (topImpEl) {
+      topImpEl.onchange = async function (ev) {
+        var f = ev.target.files[0];
+        ev.target.value = '';
+        if (!f) return;
+        try {
+          var imp = await readValidSurveiImport(f);
+          var selEl = document.getElementById('svImpTargetSel');
+          var targetId = selEl ? selEl.value : surveis[0].id_survei;
+          openSurveiQuestionsModal(targetId, imp);
+        } catch (err) {
+          toast(err.message, 'err');
+        }
+      };
+    }
     body.querySelectorAll('[data-sv-edit]').forEach(function (b) {
       b.onclick = function () {
         var found = surveis.find(function (x) { return x.id_survei === b.getAttribute('data-sv-edit'); });
@@ -4121,9 +4164,8 @@
           '<div class="field"><label>Periode Mulai</label><input class="input" id="svMulai" type="datetime-local" value="' + esc(s.periode_mulai) + '"></div>' +
           '<div class="field"><label>Periode Selesai</label><input class="input" id="svSelesai" type="datetime-local" value="' + esc(s.periode_selesai) + '"></div>' +
         '</div>' +
-        '<div class="field"><label>Token Survei (Opsional)</label><input class="input" id="svToken" value="' + esc(s.token_survei) + '" style="text-transform:uppercase;font-weight:700"></div>' +
+        '<div class="badge badge-info mb-12" style="padding:8px 12px;border-radius:10px;white-space:normal;display:flex">Survei Lingkungan berjalan <b>Tanpa Token</b> agar mudah diisi sekolah. Pembukaan akses diatur melalui <b>Status Survei</b> dan <b>Periode</b>.</div>' +
         '<div class="row mb-12" style="gap:14px;flex-wrap:wrap">' +
-          '<label><input type="checkbox" id="svWajibTok" ' + (s.wajib_token ? 'checked' : '') + '> Wajibkan Token Masuk</label>' +
           '<label><input type="checkbox" id="svAcakQ" ' + (s.acak_pertanyaan ? 'checked' : '') + '> Acak Urutan Butir</label>' +
         '</div>' +
         '<div class="field"><label>Hak Akses Melihat Hasil Analisis &amp; Rapor Pendidikan (Selain Super Admin)</label>' +
@@ -4147,8 +4189,8 @@
         periode_mulai: document.getElementById('svMulai').value,
         periode_selesai: document.getElementById('svSelesai').value,
         mode_rahasia: document.getElementById('svRahasia').value,
-        token_survei: document.getElementById('svToken').value.trim().toUpperCase(),
-        wajib_token: document.getElementById('svWajibTok').checked,
+        token_survei: '',
+        wajib_token: false,
         acak_pertanyaan: document.getElementById('svAcakQ').checked,
         akses_hasil_roles: roles
       });
@@ -4157,10 +4199,35 @@
     };
   }
 
-  async function openSurveiQuestionsModal(idSurvei) {
+  async function readValidSurveiImport(file) {
+    var parsed = await FileImporter.parseSurveiFile(file);
+    var validRows = parsed.filter(function (x) { return x.valid; }).map(function (x) { return x.data; });
+    var invalidCount = parsed.length - validRows.length;
+    if (!validRows.length) {
+      throw new Error('Tidak ada baris pertanyaan survei yang valid pada file tersebut.');
+    }
+    return { validRows: validRows, invalidCount: invalidCount };
+  }
+
+  async function openSurveiQuestionsModal(idSurvei, preloadedImport) {
     openModal('Kelola Pertanyaan & Impor 50 Soal Rapor Pendidikan', '<div class="skeleton" style="height:180px"></div>', null, true);
     var res = await ApiClient.call('getSurveiQuestions', { id_survei: idSurvei });
     var qs = res.success ? res.data : [];
+
+    function mergeParsedSurveiRows(validRows, invalidCount) {
+      if (!validRows || !validRows.length) return;
+      if (qs.length > 0 && confirm('Survei sudah berisi ' + qs.length + ' pertanyaan.\nKlik OK untuk MENGGANTI seluruh isi dengan ' + validRows.length + ' pertanyaan dari Excel, atau klik Cancel untuk MENAMBAHKAN di bawahnya.')) {
+        qs = validRows;
+      } else {
+        validRows.forEach(function (item) { qs.push(item); });
+      }
+      qs.forEach(function (item, idx2) { item.nomor_urut = idx2 + 1; });
+      toast('Berhasil memuat ' + validRows.length + ' pertanyaan Excel.' + (invalidCount ? ' (' + invalidCount + ' baris tidak valid dilewati)' : ''));
+    }
+
+    if (preloadedImport && preloadedImport.validRows && preloadedImport.validRows.length) {
+      mergeParsedSurveiRows(preloadedImport.validRows, preloadedImport.invalidCount || 0);
+    }
 
     function opsiToText(q) {
       var m = q.opsi_atau_skala || {};
@@ -4241,20 +4308,16 @@
         renderQBody();
       };
       document.getElementById('svImpFile').onchange = async function (ev) {
-        var f = ev.target.files[0]; if (!f) return;
+        var f = ev.target.files[0];
+        ev.target.value = '';
+        if (!f) return;
         try {
-          var parsed = await FileImporter.parseSurveiFile(f);
-          var validRows = parsed.filter(function (x) { return x.valid; }).map(function (x) { return x.data; });
-          var invalidRows = parsed.filter(function (x) { return !x.valid; });
-          if (qs.length > 0 && confirm('Survei sudah berisi ' + qs.length + ' pertanyaan.\nKlik OK untuk MENGGANTI seluruh isi dengan ' + validRows.length + ' pertanyaan dari Excel, atau klik Cancel untuk MENAMBAHKAN di bawahnya.')) {
-            qs = validRows;
-          } else {
-            validRows.forEach(function (item) { qs.push(item); });
-          }
-          qs.forEach(function (item, idx2) { item.nomor_urut = idx2 + 1; });
-          toast('Berhasil memuat ' + validRows.length + ' pertanyaan Excel.' + (invalidRows.length ? ' (' + invalidRows.length + ' baris tidak valid dilewati)' : ''));
+          var imp = await readValidSurveiImport(f);
+          mergeParsedSurveiRows(imp.validRows, imp.invalidCount);
           renderQBody();
-        } catch (err) { toast(err.message, 'err'); }
+        } catch (err) {
+          toast(err.message, 'err');
+        }
       };
       mb.querySelectorAll('[data-svq-dim]').forEach(function (inp) { inp.onchange = function () { qs[Number(inp.getAttribute('data-svq-dim'))].dimensi_aspek = inp.value; }; });
       mb.querySelectorAll('[data-svq-txt]').forEach(function (inp) {
