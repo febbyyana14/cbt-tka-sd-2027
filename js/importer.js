@@ -891,7 +891,7 @@ window.FileImporter = (function () {
       var teks = cleanMultilineText(r.Pertanyaan || r.teks_pertanyaan || r.pertanyaan || '');
       if (!teks) return;
       var dim = cleanMultilineText(
-        r.Indikator_Rapor || r.Dimensi_Aspek || r.dimensi_aspek || r.Indikator || r.Dimensi || 'D.1 Kualitas Pembelajaran'
+        r.Indikator_Rapor || r.Dimensi_Karakter || r.Dimensi_Aspek || r.dimensi_aspek || r.Indikator || r.Dimensi || 'D.1 Kualitas Pembelajaran'
       ) || 'D.1 Kualitas Pembelajaran';
       var tipe = normalizeTipeSurvei(r.Tipe_Pertanyaan || r.tipe_pertanyaan || r.Tipe || 'Skala_Penilaian');
       var arah = normalizeArahSkor(r.Arah_Skor || r.arah_skor || r.Polaritas || 'Positif');
@@ -1185,8 +1185,20 @@ window.FileImporter = (function () {
     window.XLSX.writeFile(wb, 'Template_Excel_Soal_' + label + '.xlsx');
   }
 
-  function downloadTemplateSurvei() {
+  function writeSurveiTemplateWorkbook(rows, guideRows, sheetTitle, guideTitle, fileName) {
     if (!window.XLSX) return;
+    var ws = window.XLSX.utils.json_to_sheet(rows);
+    ws['!cols'] = [{ wch: 5 }, { wch: 30 }, { wch: 18 }, { wch: 11 }, { wch: 56 }, { wch: 34 }, { wch: 10 }];
+    var wsGuide = window.XLSX.utils.json_to_sheet(guideRows);
+    wsGuide['!cols'] = [{ wch: 24 }, { wch: 102 }];
+
+    var wb = window.XLSX.utils.book_new();
+    window.XLSX.utils.book_append_sheet(wb, ws, sheetTitle);
+    window.XLSX.utils.book_append_sheet(wb, wsGuide, guideTitle);
+    window.XLSX.writeFile(wb, fileName);
+  }
+
+  function downloadTemplateSurvei() {
     var rows = [
       {
         No: 1, Indikator_Rapor: 'D.1 Kualitas Pembelajaran', Tipe_Pertanyaan: 'Skala_Penilaian', Arah_Skor: 'Positif',
@@ -1241,49 +1253,124 @@ window.FileImporter = (function () {
       }
     ];
 
-    // Sediakan slot bernomor hingga No. 50 terpetakan merata per Indikator Rapor Pendidikan
-    var blueprint50 = [
-      'D.1 Kualitas Pembelajaran', 'D.1 Kualitas Pembelajaran', 'D.1 Kualitas Pembelajaran', 'D.1 Kualitas Pembelajaran', 'D.1 Kualitas Pembelajaran', 'D.1 Kualitas Pembelajaran', 'D.1 Kualitas Pembelajaran', 'D.1 Kualitas Pembelajaran', 'D.1 Kualitas Pembelajaran',
-      'D.2 Refleksi Pembelajaran', 'D.2 Refleksi Pembelajaran', 'D.2 Refleksi Pembelajaran', 'D.2 Refleksi Pembelajaran', 'D.2 Refleksi Pembelajaran',
-      'D.3 Dukungan Sekolah', 'D.3 Dukungan Sekolah', 'D.3 Dukungan Sekolah', 'D.3 Dukungan Sekolah', 'D.3 Dukungan Sekolah',
-      'D.4 Iklim Keamanan Sekolah', 'D.4 Iklim Keamanan Sekolah', 'D.4 Iklim Keamanan Sekolah', 'D.4 Iklim Keamanan Sekolah', 'D.4 Iklim Keamanan Sekolah', 'D.4 Iklim Keamanan Sekolah', 'D.4 Iklim Keamanan Sekolah',
-      'D.6 Iklim Kesetaraan Gender', 'D.6 Iklim Kesetaraan Gender', 'D.6 Iklim Kesetaraan Gender', 'D.6 Iklim Kesetaraan Gender',
-      'D.8 Iklim Kebinekaan', 'D.8 Iklim Kebinekaan', 'D.8 Iklim Kebinekaan', 'D.8 Iklim Kebinekaan',
-      'D.10 Iklim Inklusivitas', 'D.10 Iklim Inklusivitas', 'D.10 Iklim Inklusivitas',
-      'Kesiapan & Kebiasaan TKA', 'Kesiapan & Kebiasaan TKA', 'Saran & Masukan'
+    var extraIndikators = [
+      'D.1 Kualitas Pembelajaran', 'D.2 Refleksi Pembelajaran', 'D.3 Dukungan Sekolah',
+      'D.4 Iklim Keamanan Sekolah', 'D.6 Iklim Kesetaraan Gender', 'D.8 Iklim Kebinekaan',
+      'D.10 Iklim Inklusivitas', 'Kesiapan & Kebiasaan TKA'
     ];
-    for (var n = 11; n <= 50; n++) {
-      var ind = blueprint50[n - 11] || 'D.1 Kualitas Pembelajaran';
-      var isIsian = (n === 50);
+    for (var n = 11; n <= 18; n++) {
       rows.push({
         No: n,
-        Indikator_Rapor: ind,
-        Tipe_Pertanyaan: isIsian ? 'Isian' : 'Skala_Penilaian',
+        Indikator_Rapor: extraIndikators[(n - 11) % extraIndikators.length],
+        Tipe_Pertanyaan: 'Skala_Penilaian',
         Arah_Skor: 'Positif',
         Pertanyaan: '',
         Opsi_Pilihan: '',
-        Wajib_Isi: isIsian ? 'FALSE' : 'TRUE'
+        Wajib_Isi: 'TRUE'
       });
     }
 
     var guideRows = [
-      { Kolom: 'Kapasitas 50 Soal', Aturan_Pengisian: 'Baris No. 1–10 adalah contoh siap pakai; baris No. 11–50 sudah disiapkan pemetaan Indikator Rapor Pendidikan. Baris yang kolom "Pertanyaan"-nya masih kosong otomatis dilewati saat impor.' },
-      { Kolom: 'Indikator_Rapor', Aturan_Pengisian: 'Gunakan kode resmi Rapor Pendidikan SD agar analisis akurat: D.1 Kualitas Pembelajaran | D.2 Refleksi Pembelajaran | D.3 Dukungan Sekolah | D.4 Iklim Keamanan Sekolah | D.6 Iklim Kesetaraan Gender | D.8 Iklim Kebinekaan | D.10 Iklim Inklusivitas | Kesiapan & Kebiasaan TKA | Saran & Masukan' },
+      { Kolom: 'Jumlah Butir Fleksibel', Aturan_Pengisian: 'Baris No. 1–10 adalah contoh siap pakai. Anda bebas menambah atau mengurangi jumlah baris sesuai kebutuhan sekolah; baris dengan kolom Pertanyaan kosong otomatis dilewati saat impor.' },
+      { Kolom: 'Indikator_Rapor', Aturan_Pengisian: 'Gunakan indikator Rapor Pendidikan SD: D.1 Kualitas Pembelajaran | D.2 Refleksi Pembelajaran | D.3 Dukungan Sekolah | D.4 Iklim Keamanan Sekolah | D.6 Iklim Kesetaraan Gender | D.8 Iklim Kebinekaan | D.10 Iklim Inklusivitas | Kesiapan & Kebiasaan TKA | Saran & Masukan' },
       { Kolom: 'Tipe_Pertanyaan', Aturan_Pengisian: 'Isi salah satu: Skala_Penilaian | PG | PG_Kompleks | Isian' },
       { Kolom: 'Arah_Skor', Aturan_Pengisian: 'Positif (jawaban Setuju/Selalu bernilai tinggi) atau Negatif (pernyataan masalah/bullying, jawaban Sering/Selalu otomatis dibalik agar skor tidak keliru).' },
-      { Kolom: 'Opsi_Pilihan', Aturan_Pengisian: 'Untuk Skala_Penilaian boleh dikosongkan (otomatis Setuju 1–4), cukup ketik SETUJU, cukup ketik FREKUENSI (Tidak Pernah..Selalu), atau tulis label custom dipisah tanda |. Untuk PG/PG_Kompleks wajib minimal 2 opsi dipisah |.' },
-      { Kolom: 'Wajib_Isi', Aturan_Pengisian: 'Isi TRUE jika responden wajib mengisi, atau FALSE jika opsional (misal saran akhir).' }
+      { Kolom: 'Opsi_Pilihan', Aturan_Pengisian: 'Untuk Skala_Penilaian boleh dikosongkan (otomatis Setuju 1–4), ketik SETUJU, ketik FREKUENSI (Tidak Pernah..Selalu), atau tulis label custom dipisah |. Untuk PG/PG_Kompleks wajib minimal 2 opsi dipisah |.' },
+      { Kolom: 'Wajib_Isi', Aturan_Pengisian: 'Isi TRUE jika responden wajib mengisi, atau FALSE jika opsional.' }
     ];
 
-    var ws = window.XLSX.utils.json_to_sheet(rows);
-    ws['!cols'] = [{ wch: 5 }, { wch: 28 }, { wch: 18 }, { wch: 11 }, { wch: 56 }, { wch: 34 }, { wch: 10 }];
-    var wsGuide = window.XLSX.utils.json_to_sheet(guideRows);
-    wsGuide['!cols'] = [{ wch: 22 }, { wch: 104 }];
+    writeSurveiTemplateWorkbook(
+      rows,
+      guideRows,
+      'Survei_Lingkungan',
+      'Panduan_Pengisian',
+      'Template_Survei_Lingkungan_Belajar_2027.xlsx'
+    );
+  }
 
-    var wb = window.XLSX.utils.book_new();
-    window.XLSX.utils.book_append_sheet(wb, ws, 'Pertanyaan_Survei');
-    window.XLSX.utils.book_append_sheet(wb, wsGuide, 'Panduan_50_Soal_Rapor');
-    window.XLSX.writeFile(wb, 'Template_Survei_50_Soal_Rapor_Pendidikan_2027.xlsx');
+  function downloadTemplateSurveiKarakter() {
+    var rows = [
+      {
+        No: 1, Indikator_Rapor: 'K.1 Beriman & Berakhlak Mulia', Tipe_Pertanyaan: 'Skala_Penilaian', Arah_Skor: 'Positif',
+        Pertanyaan: 'Saya terbiasa berdoa sebelum belajar dan bersikap jujur saat mengerjakan tugas maupun ulangan.',
+        Opsi_Pilihan: 'FREKUENSI', Wajib_Isi: 'TRUE'
+      },
+      {
+        No: 2, Indikator_Rapor: 'K.2 Berkebinekaan Global', Tipe_Pertanyaan: 'Skala_Penilaian', Arah_Skor: 'Positif',
+        Pertanyaan: 'Saya mau berteman dan bekerja sama dengan teman dari suku, agama, atau latar belakang apa pun.',
+        Opsi_Pilihan: 'SETUJU', Wajib_Isi: 'TRUE'
+      },
+      {
+        No: 3, Indikator_Rapor: 'K.3 Gotong Royong', Tipe_Pertanyaan: 'PG', Arah_Skor: 'Positif',
+        Pertanyaan: 'Studi Kasus: Saat kelompokmu mendapat tugas membersihkan kelas, satu teman tidak hadir karena sakit. Sikap terbaikmu adalah...',
+        Opsi_Pilihan: 'Membagi tugas bersama teman lain dengan ikhlas|Membiarkan bagian teman yang sakit tidak dikerjakan|Menyuruh satu anak saja mengerjakan semuanya|Menunggu sampai semua anggota lengkap baru bekerja',
+        Wajib_Isi: 'TRUE'
+      },
+      {
+        No: 4, Indikator_Rapor: 'K.4 Mandiri', Tipe_Pertanyaan: 'Skala_Penilaian', Arah_Skor: 'Positif',
+        Pertanyaan: 'Saya menyiapkan perlengkapan sekolah dan mengatur jadwal belajar saya tanpa selalu disuruh orang tua.',
+        Opsi_Pilihan: 'FREKUENSI', Wajib_Isi: 'TRUE'
+      },
+      {
+        No: 5, Indikator_Rapor: 'K.4 Mandiri', Tipe_Pertanyaan: 'Skala_Penilaian', Arah_Skor: 'Negatif',
+        Pertanyaan: 'Saya sering tergoda meniru atau bertanya jawaban kepada teman saat menghadapi soal latihan yang sulit.',
+        Opsi_Pilihan: 'FREKUENSI', Wajib_Isi: 'TRUE'
+      },
+      {
+        No: 6, Indikator_Rapor: 'K.5 Bernalar Kritis', Tipe_Pertanyaan: 'Skala_Penilaian', Arah_Skor: 'Positif',
+        Pertanyaan: 'Sebelum memilih jawaban soal cerita, saya membaca informasi hingga tuntas dan memeriksa kembali langkah hitungannya.',
+        Opsi_Pilihan: 'FREKUENSI', Wajib_Isi: 'TRUE'
+      },
+      {
+        No: 7, Indikator_Rapor: 'K.6 Kreatif', Tipe_Pertanyaan: 'Skala_Penilaian', Arah_Skor: 'Positif',
+        Pertanyaan: 'Ketika satu cara menyelesaikan soal belum berhasil, saya mencoba mencari ide atau cara lain yang masuk akal.',
+        Opsi_Pilihan: 'SETUJU', Wajib_Isi: 'TRUE'
+      },
+      {
+        No: 8, Indikator_Rapor: 'K.3 Gotong Royong', Tipe_Pertanyaan: 'PG_Kompleks', Arah_Skor: 'Positif',
+        Pertanyaan: 'Kebiasaan mana saja yang biasa kamu lakukan bersama teman di sekolah? (Pilih boleh lebih dari satu)',
+        Opsi_Pilihan: 'Membantu teman yang tertinggal pelajaran|Menghargai pendapat teman saat diskusi|Berbagi alat tulis saat teman lupa membawa|Menjaga kebersihan kelas bersama',
+        Wajib_Isi: 'TRUE'
+      },
+      {
+        No: 9, Indikator_Rapor: 'Saran & Masukan', Tipe_Pertanyaan: 'Isian', Arah_Skor: 'Positif',
+        Pertanyaan: 'Tuliskan satu kebiasaan baik yang ingin kamu tingkatkan agar siap menghadapi TKA:',
+        Opsi_Pilihan: 'Tulis jawaban jujur Anda di sini...', Wajib_Isi: 'FALSE'
+      }
+    ];
+
+    var dimKarakter = [
+      'K.1 Beriman & Berakhlak Mulia', 'K.2 Berkebinekaan Global', 'K.3 Gotong Royong',
+      'K.4 Mandiri', 'K.5 Bernalar Kritis', 'K.6 Kreatif'
+    ];
+    for (var n = 10; n <= 17; n++) {
+      rows.push({
+        No: n,
+        Indikator_Rapor: dimKarakter[(n - 10) % dimKarakter.length],
+        Tipe_Pertanyaan: 'Skala_Penilaian',
+        Arah_Skor: 'Positif',
+        Pertanyaan: '',
+        Opsi_Pilihan: '',
+        Wajib_Isi: 'TRUE'
+      });
+    }
+
+    var guideRows = [
+      { Kolom: 'Jumlah Butir Fleksibel', Aturan_Pengisian: 'Baris No. 1–9 adalah contoh siap pakai untuk 6 Dimensi Karakter. Tambahkan atau kurangi baris sesuka Anda; baris dengan kolom Pertanyaan kosong otomatis dilewati.' },
+      { Kolom: 'Indikator_Rapor', Aturan_Pengisian: 'Gunakan kode dimensi Survei Karakter SD: K.1 Beriman & Berakhlak Mulia | K.2 Berkebinekaan Global | K.3 Gotong Royong | K.4 Mandiri | K.5 Bernalar Kritis | K.6 Kreatif | Saran & Masukan' },
+      { Kolom: 'Tipe_Pertanyaan', Aturan_Pengisian: 'Gunakan Skala_Penilaian (pernyataan sikap/kebiasaan), PG (studi kasus situasi anak SD), PG_Kompleks (pilih lebih dari satu), atau Isian.' },
+      { Kolom: 'Arah_Skor', Aturan_Pengisian: 'Positif (kebiasaan baik) atau Negatif (kebiasaan yang perlu dikurangi, misalnya menyontek/menunda belajar — skor otomatis dibalik oleh sistem).' },
+      { Kolom: 'Opsi_Pilihan', Aturan_Pengisian: 'Untuk Skala_Penilaian boleh kosong (otomatis Setuju 1–4), ketik SETUJU, ketik FREKUENSI, atau tulis 4 label sendiri dipisah tanda |.' },
+      { Kolom: 'Wajib_Isi', Aturan_Pengisian: 'Isi TRUE jika wajib dijawab, atau FALSE jika opsional.' }
+    ];
+
+    writeSurveiTemplateWorkbook(
+      rows,
+      guideRows,
+      'Survei_Karakter',
+      'Panduan_Pengisian',
+      'Template_Survei_Karakter_2027.xlsx'
+    );
   }
 
   return {
@@ -1298,6 +1385,7 @@ window.FileImporter = (function () {
     readFileAsDataUrl: readFileAsDataUrl,
     downloadTemplateSoal: downloadTemplateSoal,
     downloadTemplateSoalDocx: downloadTemplateSoalDocx,
-    downloadTemplateSurvei: downloadTemplateSurvei
+    downloadTemplateSurvei: downloadTemplateSurvei,
+    downloadTemplateSurveiKarakter: downloadTemplateSurveiKarakter
   };
 })();

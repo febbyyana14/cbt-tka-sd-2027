@@ -533,7 +533,7 @@
     if (role === 'Siswa') {
       items.push({ id: 'ujian_siswa', label: 'Ujian TKA', icon: 'file-edit', group: 'Ujian & Evaluasi' });
     }
-    items.push({ id: 'survei', label: 'Survei Lingkungan', icon: 'clipboard-check', group: 'Ujian & Evaluasi' });
+    items.push({ id: 'survei', label: 'Survei & Karakter', icon: 'clipboard-check', group: 'Ujian & Evaluasi' });
     if (role === 'Super Admin' || role === 'Guru' || role === 'Siswa') {
       items.push({ id: 'laporan', label: role === 'Siswa' ? 'Hasil Nilai' : 'Rekap & Grafik', icon: 'bar-chart-3', group: 'Ujian & Evaluasi' });
     }
@@ -840,7 +840,7 @@
         '<div class="kpi-grid">' +
           '<div class="kpi-card kpi-blue kpi-clickable" data-kpi-go="ujian_siswa" tabindex="0" role="button"><div class="kpi-icon"><i data-lucide="book-open"></i></div><div class="kpi-body"><div class="kpi-val">' + pakets.length + '</div><div class="kpi-lbl">Paket Ujian TKA</div><div class="kpi-sub">' + doneExams + ' paket selesai</div></div><span class="kpi-go-arrow"><i data-lucide="chevron-right"></i></span></div>' +
           '<div class="kpi-card kpi-green kpi-clickable" data-kpi-go="ujian_siswa" tabindex="0" role="button"><div class="kpi-icon"><i data-lucide="check-circle-2"></i></div><div class="kpi-body"><div class="kpi-val">' + doneExams + '</div><div class="kpi-lbl">Ujian Selesai</div><div class="kpi-sub">Jawaban tersimpan otomatis</div></div><span class="kpi-go-arrow"><i data-lucide="chevron-right"></i></span></div>' +
-          '<div class="kpi-card kpi-purple kpi-clickable" data-kpi-go="survei" tabindex="0" role="button"><div class="kpi-icon"><i data-lucide="clipboard-check"></i></div><div class="kpi-body"><div class="kpi-val">' + doneSurveys + '/' + surveis.length + '</div><div class="kpi-lbl">Survei Lingkungan</div><div class="kpi-sub">Rahasia &amp; terisolasi</div></div><span class="kpi-go-arrow"><i data-lucide="chevron-right"></i></span></div>' +
+          '<div class="kpi-card kpi-purple kpi-clickable" data-kpi-go="survei" tabindex="0" role="button"><div class="kpi-icon"><i data-lucide="clipboard-check"></i></div><div class="kpi-body"><div class="kpi-val">' + doneSurveys + '/' + surveis.length + '</div><div class="kpi-lbl">Survei &amp; Karakter</div><div class="kpi-sub">Rahasia &amp; tanpa token</div></div><span class="kpi-go-arrow"><i data-lucide="chevron-right"></i></span></div>' +
           '<div class="kpi-card kpi-amber kpi-clickable" data-kpi-go="laporan" tabindex="0" role="button"><div class="kpi-icon"><i data-lucide="award"></i></div><div class="kpi-body"><div class="kpi-val">' + esc(avgScore) + '</div><div class="kpi-lbl">Rata-rata Nilai</div><div class="kpi-sub">Sesuai kebijakan sekolah</div></div><span class="kpi-go-arrow"><i data-lucide="chevron-right"></i></span></div>' +
         '</div>' +
         '<div class="grid-dash">' +
@@ -969,7 +969,7 @@
 
     var surveiDashHtml =
       '<div class="dash-section-box dash-section-survei">' +
-        '<div class="dash-section-head"><span class="text-sm" style="font-weight:700">Survei Lingkungan Belajar</span><button class="btn btn-sm" type="button" data-goto="survei" style="height:26px;font-size:11.5px;padding:0 10px">Lihat Semua</button></div>' +
+        '<div class="dash-section-head"><span class="text-sm" style="font-weight:700">Survei Karakter &amp; Lingkungan</span><button class="btn btn-sm" type="button" data-goto="survei" style="height:26px;font-size:11.5px;padding:0 10px">Lihat Semua</button></div>' +
         (sortedSurveis.length
           ? sortedSurveis.slice(0, 2).map(function (sv) {
               var svCls = sv.status_survei === 'Aktif' ? 'badge-purple' : 'badge-draft';
@@ -1442,8 +1442,9 @@
     }).join('');
     var surveyRows = eligibleSurveys.map(function (sv) {
       var isDone = sv.status_respon_saya === 'Selesai';
+      var svKind = /karakter/i.test(sv.judul_survei) ? 'Survei Karakter CBT' : 'Sulingjar CBT';
       return '<div class="dash-list-row">' +
-        '<div style="min-width:0;flex:1"><strong>' + esc(sv.judul_survei) + '</strong><div class="text-sm text-muted">Sulingjar CBT • ' + (sv.jumlah_pertanyaan || 0) + ' butir • ' + (sv.durasi_menit || 45) + ' mnt • Progres ' + sv.progres_saya + '%</div></div>' +
+        '<div style="min-width:0;flex:1"><strong>' + esc(sv.judul_survei) + '</strong><div class="text-sm text-muted">' + svKind + ' • ' + (sv.jumlah_pertanyaan || 0) + ' butir • ' + (sv.durasi_menit || 45) + ' mnt • Progres ' + sv.progres_saya + '%</div></div>' +
         (isDone ? '<span class="badge badge-ok">Selesai</span>' : '<button class="btn btn-primary btn-sm" data-start-survey="' + esc(sv.id_survei) + '">' + (sv.progres_saya > 0 ? 'Lanjutkan' : 'Mulai Survei') + '</button>') +
       '</div>';
     }).join('');
@@ -1451,7 +1452,7 @@
       ? '<div class="dash-section-box dash-section-exam"><div class="dash-section-head"><span class="text-sm" style="font-weight:700">Paket Ujian TKA</span><span class="badge badge-info" style="font-size:10.5px">' + pakets.length + ' Paket</span></div>' + examRows + '</div>'
       : '') +
       (eligibleSurveys.length
-        ? '<div class="dash-section-box dash-section-survei"><div class="dash-section-head"><span class="text-sm" style="font-weight:700">Survei Lingkungan Belajar</span><span class="badge badge-purple" style="font-size:10.5px">' + eligibleSurveys.length + ' Survei</span></div>' + surveyRows + '</div>'
+        ? '<div class="dash-section-box dash-section-survei"><div class="dash-section-head"><span class="text-sm" style="font-weight:700">Survei Karakter &amp; Lingkungan</span><span class="badge badge-purple" style="font-size:10.5px">' + eligibleSurveys.length + ' Survei</span></div>' + surveyRows + '</div>'
         : '');
   }
 
@@ -3557,9 +3558,15 @@
   }
 
   // ============================================
-  // HALAMAN 7: MODUL SURVEI LINGKUNGAN BELAJAR (CBT RESMI & RAPOR PENDIDIKAN)
+  // HALAMAN 7: MODUL SURVEI KARAKTER & LINGKUNGAN BELAJAR (CBT & RAPOR PENDIDIKAN)
   // ============================================
   var RAPOR_INDIKATOR_LIST = [
+    'K.1 Beriman & Berakhlak Mulia',
+    'K.2 Berkebinekaan Global',
+    'K.3 Gotong Royong',
+    'K.4 Mandiri',
+    'K.5 Bernalar Kritis',
+    'K.6 Kreatif',
     'D.1 Kualitas Pembelajaran',
     'D.2 Refleksi Pembelajaran',
     'D.3 Dukungan Sekolah',
@@ -3568,7 +3575,6 @@
     'D.8 Iklim Kebinekaan',
     'D.10 Iklim Inklusivitas',
     'Kesiapan & Kebiasaan TKA',
-    'Kualitas Paket Soal TKA',
     'Saran & Masukan'
   ];
 
@@ -3586,7 +3592,7 @@
     }
     if (isAdmin) tabs.push({ id: 'kelola', label: 'Kelola & Impor Survei' });
     if (isAdmin || role === 'Guru') tabs.push({ id: 'monitoring', label: 'Monitoring Responden' });
-    tabs.push({ id: 'analisis', label: 'Rapor Pendidikan & Rekap' });
+    tabs.push({ id: 'analisis', label: 'Analisis Karakter & Rapor' });
 
     if (!tabs.some(function (t) { return t.id === state.subTab.survei; })) {
       state.subTab.survei = isAdmin ? 'kelola' : ((role === 'Guru' && !fillableSurveis.length) ? 'monitoring' : tabs[0].id);
@@ -3595,8 +3601,8 @@
     c.innerHTML =
       '<div class="card mb-20" style="border-left:4px solid var(--brand-accent)">' +
         '<div class="row between">' +
-          '<div><h3 style="font-size:18px">Survei Lingkungan Belajar (Simulasi CBT Sulingjar &amp; Rapor Pendidikan)</h3><p class="text-sm text-muted" style="margin:2px 0 0">Alur pengerjaan formal seperti TKA/ANBK sesungguhnya dengan pemetaan Indikator Rapor Pendidikan SD (D.1–D.10) serta penyimpanan terisolasi.</p></div>' +
-          '<span class="badge badge-info">Rapor Pendidikan • Terisolasi</span>' +
+          '<div><h3 style="font-size:18px">Survei Karakter &amp; Lingkungan Belajar (Simulasi CBT TKA SD)</h3><p class="text-sm text-muted" style="margin:2px 0 0">Simulasi Survei Karakter (6 Dimensi Profil Pelajar) &amp; Survei Lingkungan Belajar (Indikator Rapor Pendidikan D.1–D.10) secara formal, tanpa token, dan terisolasi.</p></div>' +
+          '<span class="badge badge-info">Karakter &amp; Sulingjar • Terisolasi</span>' +
         '</div>' +
       '</div>' +
       '<div class="tabs">' +
@@ -3627,9 +3633,9 @@
             '<div class="prog-track mb-16"><div class="prog-fill" style="width:' + (sv.progres_saya || 0) + '%"></div></div>' +
             (isDone
               ? '<button class="btn btn-sm" disabled>Sudah Diselesaikan</button>'
-              : '<button class="btn btn-primary" data-start-survey="' + esc(sv.id_survei) + '">' + (sv.progres_saya > 0 ? 'Lanjutkan Sulingjar CBT' : 'Mulai Sulingjar CBT') + '</button>') +
+              : '<button class="btn btn-primary" data-start-survey="' + esc(sv.id_survei) + '">' + (sv.progres_saya > 0 ? 'Lanjutkan Survei CBT' : 'Mulai Survei CBT') + '</button>') +
           '</div>';
-        }).join('') : '<div class="card empty-state"><p>Belum ada survei aktif untuk kelompok responden Anda. Untuk melihat status siswa atau hasil Rapor Pendidikan, buka tab <b>Monitoring</b> atau <b>Rapor Pendidikan &amp; Rekap</b>.</p></div>') +
+        }).join('') : '<div class="card empty-state"><p>Belum ada survei aktif untuk kelompok responden Anda. Untuk melihat status siswa atau hasil analisis, buka tab <b>Monitoring Responden</b> atau <b>Analisis Karakter &amp; Rapor</b>.</p></div>') +
       '</div>';
 
       body.querySelectorAll('[data-start-survey]').forEach(function (b) {
@@ -3654,9 +3660,9 @@
     }
 
     openModal(
-      'Konfirmasi Data Peserta — Survei Lingkungan Belajar',
+      'Konfirmasi Data Peserta — Simulasi Survei CBT',
       '<div class="badge badge-info mb-16" style="padding:10px 14px;border-radius:10px;white-space:normal;display:flex">' +
-        'Tampilan pengerjaan dibuat menyerupai pelaksanaan <b>TKA / ANBK Sulingjar sesungguhnya</b>. Tidak ada jawaban benar atau salah; identitas Anda dijaga sesuai mode kerahasiaan.' +
+        'Tampilan pengerjaan dibuat menyerupai pelaksanaan <b>Survei Karakter &amp; Sulingjar TKA sesungguhnya</b>. Tidak ada jawaban benar atau salah; identitas Anda dijaga sesuai mode kerahasiaan.' +
       '</div>' +
       '<div class="card mb-16" style="background:var(--bg-subtle);padding:14px">' +
         '<div class="grid-2" style="gap:10px;font-size:13.5px">' +
@@ -4050,8 +4056,8 @@
       '<div class="card mb-16">' +
         '<div class="row between" style="gap:12px;flex-wrap:wrap">' +
           '<div>' +
-            '<h3 style="margin:0">Kelola Paket Survei Lingkungan Belajar (Pusat)</h3>' +
-            '<p class="text-sm text-muted" style="margin:3px 0 0">Susun hingga 50+ butir pertanyaan Rapor Pendidikan SD. Survei berjalan <b>tanpa token</b>—atur akses cukup lewat Status &amp; Periode.</p>' +
+            '<h3 style="margin:0">Kelola Paket Survei Karakter &amp; Lingkungan Belajar</h3>' +
+            '<p class="text-sm text-muted" style="margin:3px 0 0">Susun butir Survei Karakter (<code>K.1–K.6</code>) maupun Survei Lingkungan Belajar (<code>D.1–D.10</code>) sesuai jumlah yang dibutuhkan—tanpa token.</p>' +
           '</div>' +
           '<div class="row" style="gap:8px;flex-wrap:wrap">' +
             (surveis.length > 1
@@ -4059,7 +4065,8 @@
                   surveis.map(function (sv) { return '<option value="' + esc(sv.id_survei) + '">Tujuan: ' + esc(sv.judul_survei) + '</option>'; }).join('') +
                 '</select>'
               : '') +
-            '<button class="btn btn-sm" id="btnSurveiTopTpl" type="button"><i data-lucide="download"></i> Template 50 Soal (.xlsx)</button>' +
+            '<button class="btn btn-sm" id="btnSurveiTopTplKarakter" type="button"><i data-lucide="download"></i> Template Survei Karakter</button>' +
+            '<button class="btn btn-sm" id="btnSurveiTopTpl" type="button"><i data-lucide="download"></i> Template Survei Lingkungan</button>' +
             (surveis.length
               ? '<label class="btn btn-navy btn-sm" style="cursor:pointer"><i data-lucide="upload"></i> Impor Soal Excel<input type="file" id="svTopImpFile" accept=".xlsx,.xls,.csv" hidden></label>'
               : '<button class="btn btn-navy btn-sm" id="btnSurveiTopImpWarn" type="button"><i data-lucide="upload"></i> Impor Soal Excel</button>') +
@@ -4085,6 +4092,7 @@
       }).join('') : '<tr><td colspan="6"><div class="empty-state" style="padding:24px"><p>Belum ada paket survei. Klik <b>+ Buat Survei Baru</b> terlebih dahulu sebelum mengimpor soal.</p></div></td></tr>') +
       '</tbody></table></div></div>';
 
+    document.getElementById('btnSurveiTopTplKarakter').onclick = FileImporter.downloadTemplateSurveiKarakter;
     document.getElementById('btnSurveiTopTpl').onclick = FileImporter.downloadTemplateSurvei;
     document.getElementById('btnNewSurvei').onclick = function () { openSurveiConfigModal(null); };
     var warnImpBtn = document.getElementById('btnSurveiTopImpWarn');
@@ -4164,7 +4172,7 @@
           '<div class="field"><label>Periode Mulai</label><input class="input" id="svMulai" type="datetime-local" value="' + esc(s.periode_mulai) + '"></div>' +
           '<div class="field"><label>Periode Selesai</label><input class="input" id="svSelesai" type="datetime-local" value="' + esc(s.periode_selesai) + '"></div>' +
         '</div>' +
-        '<div class="badge badge-info mb-12" style="padding:8px 12px;border-radius:10px;white-space:normal;display:flex">Survei Lingkungan berjalan <b>Tanpa Token</b> agar mudah diisi sekolah. Pembukaan akses diatur melalui <b>Status Survei</b> dan <b>Periode</b>.</div>' +
+        '<div class="badge badge-info mb-12" style="padding:8px 12px;border-radius:10px;white-space:normal;display:flex">Survei Karakter &amp; Lingkungan berjalan <b>Tanpa Token</b> agar mudah diisi sekolah. Pembukaan akses diatur melalui <b>Status Survei</b> dan <b>Periode</b>.</div>' +
         '<div class="row mb-12" style="gap:14px;flex-wrap:wrap">' +
           '<label><input type="checkbox" id="svAcakQ" ' + (s.acak_pertanyaan ? 'checked' : '') + '> Acak Urutan Butir</label>' +
         '</div>' +
@@ -4210,7 +4218,7 @@
   }
 
   async function openSurveiQuestionsModal(idSurvei, preloadedImport) {
-    openModal('Kelola Pertanyaan & Impor 50 Soal Rapor Pendidikan', '<div class="skeleton" style="height:180px"></div>', null, true);
+    openModal('Kelola & Impor Pertanyaan Survei', '<div class="skeleton" style="height:180px"></div>', null, true);
     var res = await ApiClient.call('getSurveiQuestions', { id_survei: idSurvei });
     var qs = res.success ? res.data : [];
 
@@ -4262,14 +4270,17 @@
 
       mb.innerHTML =
         '<div class="row between mb-12" style="gap:8px;flex-wrap:wrap">' +
-          '<button class="btn btn-primary btn-sm" id="btnDlTplSv" type="button"><i data-lucide="download"></i> Unduh Template 50 Soal Excel (.xlsx)</button>' +
+          '<div class="row" style="gap:6px;flex-wrap:wrap">' +
+            '<button class="btn btn-primary btn-sm" id="btnDlTplSvKarakter" type="button"><i data-lucide="download"></i> Template Karakter (.xlsx)</button>' +
+            '<button class="btn btn-sm" id="btnDlTplSv" type="button"><i data-lucide="download"></i> Template Lingkungan (.xlsx)</button>' +
+          '</div>' +
           '<div class="row" style="gap:8px">' +
             '<label class="btn btn-sm" style="cursor:pointer"><i data-lucide="upload"></i> Impor File Excel<input type="file" id="svImpFile" accept=".xlsx,.xls,.csv" hidden></label>' +
             '<button class="btn btn-navy btn-sm" id="btnAddSvQ" type="button">+ Tambah Butir</button>' +
           '</div>' +
         '</div>' +
         '<div class="text-sm text-muted mb-12" style="padding:10px 12px;border-radius:10px;background:var(--bg-subtle)">' +
-          '<b>Template Siap 50 Soal:</b> Kolom <code>No</code> (1–50) | <code>Indikator_Rapor</code> (D.1–D.10 / Kesiapan TKA) | <code>Tipe_Pertanyaan</code> | <code>Arah_Skor</code> (<code>Positif</code> / <code>Negatif</code>) | <code>Pertanyaan</code> | <code>Opsi_Pilihan</code> (boleh kosong / ketik <code>SETUJU</code> / <code>FREKUENSI</code> untuk Skala 1–4) | <code>Wajib_Isi</code>.' +
+          '<b>Panduan Impor Excel (Jumlah Butir Fleksibel):</b> Kolom <code>No</code> | <code>Indikator_Rapor</code> (isi <code>K.1–K.6</code> untuk Karakter atau <code>D.1–D.10</code> untuk Lingkungan Belajar) | <code>Tipe_Pertanyaan</code> | <code>Arah_Skor</code> (<code>Positif</code>/<code>Negatif</code>) | <code>Pertanyaan</code> | <code>Opsi_Pilihan</code> (boleh kosong / ketik <code>SETUJU</code> / <code>FREKUENSI</code> untuk Skala 1–4) | <code>Wajib_Isi</code>.' +
         '</div>' +
         '<div class="row mb-12" style="gap:6px;flex-wrap:wrap">' +
           '<span class="badge badge-info">Total: ' + qs.length + ' Butir</span>' + distPills +
@@ -4281,7 +4292,7 @@
             return '<div class="card mb-12" style="padding:12px">' +
               '<div class="row between mb-12"><div><b style="font-size:13px">Butir #' + (idx + 1) + '</b> <span class="badge ' + (arahVal === 'Negatif' ? 'badge-warn' : 'badge-ok') + '" style="font-size:10.5px">' + esc(arahVal) + '</span></div><button class="btn btn-danger btn-sm" data-svq-del="' + idx + '" type="button">Hapus</button></div>' +
               '<div class="grid-3 mb-12">' +
-                '<div class="field" style="margin-bottom:0"><label>Indikator Rapor Pendidikan</label><input class="input" list="raporIndList" data-svq-dim="' + idx + '" value="' + esc(q.dimensi_aspek) + '"></div>' +
+                '<div class="field" style="margin-bottom:0"><label>Dimensi Karakter / Indikator Rapor</label><input class="input" list="raporIndList" data-svq-dim="' + idx + '" value="' + esc(q.dimensi_aspek) + '"></div>' +
                 '<div class="field" style="margin-bottom:0"><label>Tipe Pertanyaan</label><select class="select" data-svq-tp="' + idx + '">' +
                   ['Skala_Penilaian', 'PG', 'PG_Kompleks', 'Isian'].map(function (tp) { return '<option ' + (q.tipe_pertanyaan === tp ? 'selected' : '') + '>' + tp + '</option>'; }).join('') +
                 '</select></div>' +
@@ -4290,10 +4301,11 @@
               '<div class="field" style="margin-bottom:8px"><label>Pertanyaan / Stimulus Kasus</label><textarea class="textarea" rows="2" style="min-height:52px" data-svq-txt="' + idx + '">' + esc(q.teks_pertanyaan) + '</textarea></div>' +
               '<div class="field" style="margin-bottom:0"><label>' + (q.tipe_pertanyaan === 'Isian' ? 'Petunjuk Isian (Placeholder)' : 'Opsi / Label Skala (Pisahkan dengan tanda |)') + '</label><input class="input" data-svq-opt="' + idx + '" value="' + esc(opsiToText(q)) + '"></div>' +
             '</div>';
-          }).join('') : '<div class="empty-state" style="padding:24px"><p>Belum ada pertanyaan. Klik <b>Unduh Template 50 Soal</b> atau <b>+ Tambah Butir</b>.</p></div>') +
+          }).join('') : '<div class="empty-state" style="padding:24px"><p>Belum ada pertanyaan. Pilih <b>Template Karakter</b> / <b>Template Lingkungan</b>, lalu impor atau klik <b>+ Tambah Butir</b>.</p></div>') +
         '</div>' +
         '<button class="btn btn-primary mt-12" id="btnSaveAllSvQ" style="width:100%" type="button">Simpan Semua (' + qs.length + ' Pertanyaan Survei)</button>';
 
+      document.getElementById('btnDlTplSvKarakter').onclick = FileImporter.downloadTemplateSurveiKarakter;
       document.getElementById('btnDlTplSv').onclick = FileImporter.downloadTemplateSurvei;
       document.getElementById('btnAddSvQ').onclick = function () {
         qs.push({
@@ -4435,10 +4447,10 @@
     document.getElementById('svMonKelasSel').onchange = drawMonTable;
     document.getElementById('btnSvRemind1Click').onclick = async function () {
       var svSelEl = document.getElementById('svMonSel');
-      var svTitle = svSelEl.options[svSelEl.selectedIndex] ? svSelEl.options[svSelEl.selectedIndex].text : 'Survei Lingkungan Belajar';
+      var svTitle = svSelEl.options[svSelEl.selectedIndex] ? svSelEl.options[svSelEl.selectedIndex].text : 'Survei Karakter & Lingkungan Belajar';
       var res = await ApiClient.call('savePengumuman', {
         judul: 'Pengingat Pengisian: ' + svTitle,
-        isi_pesan: 'Bagi siswa/responden yang belum menyelesaikan "' + svTitle + '", mohon segera masuk ke menu Survei Lingkungan sebelum batas periode berakhir.',
+        isi_pesan: 'Bagi siswa/responden yang belum menyelesaikan "' + svTitle + '", mohon segera masuk ke menu Survei & Karakter sebelum batas periode berakhir.',
         jenis: 'Pengingat_Survei',
         target_peran: 'Siswa',
         status_aktif: true
@@ -4455,7 +4467,7 @@
   async function renderSurveiAnalyticsTab(body, surveis) {
     var viewable = surveis.filter(function (s) { return s.boleh_lihat_hasil; });
     if (!viewable.length) {
-      body.innerHTML = '<div class="card empty-state"><p>Hasil Survei Lingkungan Belajar bersifat rahasia dan tidak dibuka untuk peran Anda.</p></div>';
+      body.innerHTML = '<div class="card empty-state"><p>Hasil Survei Karakter &amp; Lingkungan Belajar bersifat rahasia dan tidak dibuka untuk peran Anda.</p></div>';
       return;
     }
     var user = state.boot.user;
@@ -4509,7 +4521,7 @@
 
       var raporCardsHtml = dims.length
         ? '<div class="card mb-16">' +
-            '<div class="card-head"><h3>Rapor Pendidikan Sekolah — Indikator Lingkungan Belajar</h3><span class="badge badge-info">Responden Selesai: ' + currentAnalytics.survei.total_responden_selesai + '</span></div>' +
+            '<div class="card-head"><h3>Ringkasan Capaian Survei Karakter &amp; Rapor Pendidikan Sekolah</h3><span class="badge badge-info">Responden Selesai: ' + currentAnalytics.survei.total_responden_selesai + '</span></div>' +
             '<div class="rapor-grid">' +
               dims.map(function (d) {
                 var idxVal = d.indeks !== undefined ? Number(d.indeks) : Math.round((Number(d.rata_rata || 0) / 4) * 100);
@@ -4530,7 +4542,7 @@
 
       out.innerHTML =
         raporCardsHtml +
-        '<div class="card mb-16"><div class="card-head"><h3>Grafik Capaian Indeks Rapor Pendidikan (0–100)</h3><span class="text-sm text-muted">🟢 ≥70 Baik • 🟡 50–69 Sedang • 🔴 &lt;50 Kurang</span></div><div style="height:240px;position:relative"><canvas id="svChart"></canvas></div></div>' +
+        '<div class="card mb-16"><div class="card-head"><h3>Grafik Indeks Capaian Dimensi / Indikator (0–100)</h3><span class="text-sm text-muted">🟢 ≥70 Baik • 🟡 50–69 Sedang • 🔴 &lt;50 Kurang</span></div><div style="height:240px;position:relative"><canvas id="svChart"></canvas></div></div>' +
         '<div class="card">' +
           '<div class="row between mb-12" style="gap:8px;flex-wrap:wrap">' +
             '<h3 style="margin:0">Rincian Jawaban per Butir (' + currentAnalytics.pertanyaan.length + ' Pertanyaan)</h3>' +
@@ -5477,7 +5489,7 @@
             category: 'Monitoring, Survei & Backup',
             icon: 'activity',
             title: 'Pantau Sekolah Nasional, Survei & Backup',
-            desc: 'Gunakan <b>Monitoring Ujian</b> untuk memantau sesi per sekolah atau nasional, kelola <b>Survei Lingkungan Belajar</b>, dan lakukan pencadangan berkala di tab <b>F. Backup &amp; Pemulihan</b>.',
+            desc: 'Gunakan <b>Monitoring Ujian</b> untuk memantau sesi per sekolah atau nasional, kelola <b>Survei Karakter &amp; Lingkungan Belajar</b>, dan lakukan pencadangan berkala di tab <b>F. Backup &amp; Pemulihan</b>.',
             route: 'proktor',
             btnText: 'Monitoring Nasional'
           }
@@ -5577,7 +5589,7 @@
           category: 'Hasil & Survei',
           icon: 'award',
           title: 'Kerjakan Ulang & Lihat Hasil Nilai',
-          desc: 'Setelah klik <b>Selesai &amp; Kumpulkan</b>, jika Guru mengizinkan latihan ulang maka tombol <b>Kerjakan Ulang</b> akan tersedia. Cek riwayat nilai di menu <b>Hasil Nilai</b> dan isi <b>Survei Lingkungan</b>.',
+          desc: 'Setelah klik <b>Selesai &amp; Kumpulkan</b>, jika Guru mengizinkan latihan ulang maka tombol <b>Kerjakan Ulang</b> akan tersedia. Cek riwayat nilai di menu <b>Hasil Nilai</b> dan isi <b>Survei Karakter &amp; Lingkungan</b>.',
           route: 'laporan',
           btnText: 'Lihat Hasil Nilai'
         }

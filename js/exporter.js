@@ -113,7 +113,7 @@ window.ReportExporter = (function () {
     var raporRows = (analytics.dimensiSummary || []).map(function (d, idx) {
       return {
         No: idx + 1,
-        Indikator_Rapor_Pendidikan: d.dimensi,
+        Dimensi_atau_Indikator: d.dimensi,
         Jumlah_Butir: d.jumlah_butir || '-',
         Rata_Rata_Efektif: d.rata_rata,
         Indeks_Capaian_0_100: d.indeks !== undefined ? d.indeks : Math.round((Number(d.rata_rata || 0) / 4) * 100),
@@ -124,7 +124,7 @@ window.ReportExporter = (function () {
     var qRows = (analytics.pertanyaan || []).map(function (q) {
       return {
         No: q.nomor_urut,
-        Indikator_Rapor: q.dimensi_aspek,
+        Dimensi_atau_Indikator: q.dimensi_aspek,
         Tipe: q.tipe_pertanyaan,
         Arah_Skor: q.arah_skor || 'Positif',
         Pertanyaan: q.teks_pertanyaan,
@@ -138,12 +138,12 @@ window.ReportExporter = (function () {
     if (raporRows.length) {
       var wsRapor = window.XLSX.utils.json_to_sheet(raporRows);
       wsRapor['!cols'] = [{ wch: 5 }, { wch: 30 }, { wch: 12 }, { wch: 16 }, { wch: 18 }, { wch: 12 }, { wch: 64 }];
-      window.XLSX.utils.book_append_sheet(wb, wsRapor, 'Rapor_Pendidikan');
+      window.XLSX.utils.book_append_sheet(wb, wsRapor, 'Ringkasan_Dimensi');
     }
     var wsDetail = window.XLSX.utils.json_to_sheet(qRows);
     wsDetail['!cols'] = [{ wch: 5 }, { wch: 28 }, { wch: 16 }, { wch: 10 }, { wch: 52 }, { wch: 12 }, { wch: 14 }, { wch: 12 }, { wch: 48 }];
     window.XLSX.utils.book_append_sheet(wb, wsDetail, 'Rincian_Per_Butir');
-    window.XLSX.writeFile(wb, 'Rapor_Pendidikan_Survei_Lingkungan_2027.xlsx');
+    window.XLSX.writeFile(wb, 'Laporan_Survei_Karakter_Lingkungan_2027.xlsx');
   }
 
   function exportSurveyAnalyticsPdf(analytics, schoolName) {
@@ -153,7 +153,7 @@ window.ReportExporter = (function () {
 
     doc.setFontSize(14);
     doc.setTextColor(15, 39, 92);
-    doc.text('Laporan Indikator Rapor Pendidikan & Survei Lingkungan Belajar', 14, 18);
+    doc.text('Laporan Survei Karakter & Rapor Pendidikan Sekolah', 14, 18);
 
     doc.setFontSize(9.5);
     doc.setTextColor(71, 85, 105);
@@ -164,7 +164,7 @@ window.ReportExporter = (function () {
     if (dims.length) {
       doc.autoTable({
         startY: curY,
-        head: [['Indikator Rapor Pendidikan', 'Butir', 'Skor', 'Indeks', 'Kategori', 'Rekomendasi Pembenahan (PBD)']],
+        head: [['Dimensi / Indikator', 'Butir', 'Skor', 'Indeks', 'Kategori', 'Rekomendasi Tindak Lanjut']],
         body: dims.map(function (d) {
           var idxVal = d.indeks !== undefined ? d.indeks : Math.round((Number(d.rata_rata || 0) / 4) * 100);
           return [d.dimensi, d.jumlah_butir || '-', d.rata_rata, idxVal + '/100', d.kategori || '-', d.rekomendasi || '-'];
@@ -184,14 +184,14 @@ window.ReportExporter = (function () {
     });
     doc.autoTable({
       startY: curY,
-      head: [['No', 'Indikator', 'Butir Pertanyaan', 'Respon', 'Hasil / Distribusi']],
+      head: [['No', 'Dimensi / Indikator', 'Butir Pertanyaan', 'Respon', 'Hasil / Distribusi']],
       body: body,
       styles: { fontSize: 8, cellPadding: 2.5 },
       headStyles: { fillColor: [37, 99, 235], textColor: 255, fontStyle: 'bold' },
       alternateRowStyles: { fillColor: [248, 250, 252] }
     });
 
-    doc.save('Rapor_Pendidikan_Survei_2027.pdf');
+    doc.save('Laporan_Survei_Karakter_Lingkungan_2027.pdf');
   }
 
   function exportPasswordSlipsPdf(slips, schoolName, title) {
