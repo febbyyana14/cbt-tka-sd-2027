@@ -14,6 +14,7 @@
     boot: null,
     publicBranding: null,
     activeRoute: 'dashboard',
+    sidebarCollapsed: (function () { try { return localStorage.getItem('cbt_sidebar_collapsed') === '1'; } catch (e) { return false; } })(),
     subTab: {
       survei: 'daftar',
       pengaturan: 'branding',
@@ -275,6 +276,9 @@
     try { localStorage.setItem('cbt_tka_theme_override', next); } catch (e) {}
     document.documentElement.setAttribute('data-theme', next);
     toast('Mode ' + (next === 'dark' ? 'Gelap' : 'Terang') + ' diaktifkan.', 'info');
+    if (state.boot && !state.exam && !state.surveyRun) {
+      renderRoutePage();
+    }
   }
 
   function destroyCharts() {
@@ -560,6 +564,7 @@
     if (!menus.some(function (m) { return m.id === state.activeRoute; })) {
       state.activeRoute = 'dashboard';
     }
+    var activeMenu = menus.find(function (m) { return m.id === state.activeRoute; }) || menus[0];
 
     var annCount = (state.boot.announcements || []).length;
     var resetReqCount = (user.role !== 'Siswa' && state.boot.resetRequests) ? state.boot.resetRequests.length : 0;
@@ -570,8 +575,13 @@
     var sidebarHtml =
       '<aside class="sidebar" id="sidebarNav">' +
         '<div class="sidebar-brand">' +
-          '<div class="sidebar-logo">' + (s.logo_aplikasi_url ? '<img src="' + esc(s.logo_aplikasi_url) + '" alt="Logo">' : 'TKA') + '</div>' +
-          '<div class="sidebar-brand-txt"><strong>' + esc(s.nama_aplikasi || 'CBT TKA SD') + '</strong><small>' + esc(s.identitas_sekolah || '') + '</small></div>' +
+          '<div class="sidebar-brand-main">' +
+            '<div class="sidebar-logo">' + (s.logo_aplikasi_url ? '<img src="' + esc(s.logo_aplikasi_url) + '" alt="Logo">' : 'TKA') + '</div>' +
+            '<div class="sidebar-brand-txt"><strong>' + esc(s.nama_aplikasi || 'CBT TKA SD') + '</strong><small>' + esc(s.identitas_sekolah || '') + '</small></div>' +
+          '</div>' +
+          '<button type="button" class="sidebar-collapse-btn" id="btnSidebarCollapse" title="' + (state.sidebarCollapsed ? 'Perluas Sidebar' : 'Ringkaskan Sidebar') + '" aria-label="Ringkas atau perluas sidebar">' +
+            '<i data-lucide="' + (state.sidebarCollapsed ? 'chevrons-right' : 'chevrons-left') + '"></i>' +
+          '</button>' +
         '</div>' +
         '<div class="sidebar-nav">' +
           menus.map(function (m) {
@@ -580,13 +590,13 @@
               prevNavGroup = m.group;
               grpHtml = '<div class="nav-group-label">' + esc(m.group) + '</div>';
             }
-            return grpHtml + '<button class="nav-item ' + (state.activeRoute === m.id ? 'active' : '') + '" data-route="' + m.id + '">' +
+            return grpHtml + '<button class="nav-item ' + (state.activeRoute === m.id ? 'active' : '') + '" data-route="' + m.id + '" title="' + esc(m.label) + '" data-tip="' + esc(m.label) + '">' +
               '<i data-lucide="' + m.icon + '"></i><span>' + esc(m.label) + '</span>' +
             '</button>';
           }).join('') +
         '</div>' +
         '<div class="sidebar-foot">' +
-          '<button class="nav-item nav-logout" id="logoutBtn"><i data-lucide="log-out"></i><span>Keluar</span></button>' +
+          '<button class="nav-item nav-logout" id="logoutBtn" title="Keluar" data-tip="Keluar"><i data-lucide="log-out"></i><span>Keluar</span></button>' +
         '</div>' +
       '</aside>';
 
@@ -600,14 +610,24 @@
         }).join('') +
       '</nav>';
 
+    var appBrandName = s.nama_aplikasi || 'RUANG ADYNA';
+    var breadcrumbHtml =
+      '<div class="topbar-breadcrumb">' +
+        (state.activeRoute !== 'dashboard'
+          ? '<button type="button" class="topbar-bc-link" data-route="dashboard">' + esc(appBrandName) + '</button><span>/</span><span>' + esc(activeMenu.label) + '</span>'
+          : '<span>' + esc(appBrandName) + '</span><span>/</span><span>' + esc(activeMenu.label) + '</span>') +
+      '</div>';
+
     root.innerHTML =
-      '<div class="app-shell">' +
+      '<div class="app-shell ' + (state.sidebarCollapsed ? 'sidebar-is-collapsed' : '') + '" id="appShell">' +
         sidebarHtml +
+        '<div class="sidebar-backdrop" id="sidebarBackdrop"></div>' +
         '<div class="main-wrap">' +
           '<header class="topbar">' +
             '<div class="topbar-left">' +
-              '<button class="icon-btn mobile-toggle" id="menuToggleBtn" type="button"><i data-lucide="menu"></i></button>' +
+              '<button class="icon-btn mobile-toggle" id="menuToggleBtn" type="button" title="Menu Navigasi"><i data-lucide="menu"></i></button>' +
               '<div class="topbar-greeting">' +
+                breadcrumbHtml +
                 '<h2>Selamat Datang, ' + esc(user.nama) + ' 👋</h2>' +
                 '<p>' + esc(user.role) + (user.nama_sekolah ? ' • ' + esc(user.nama_sekolah) : (user.id_sekolah === 'PUSAT' ? ' • Pusat' : '')) + (user.kelas_rombel ? ' • Kelas ' + esc(user.kelas_rombel) : '') + ' • TA ' + esc(s.tahun_ajaran_aktif || '2026/2027') + '</p>' +
               '</div>' +
@@ -619,7 +639,7 @@
                 '<i data-lucide="bell"></i>' +
                 (bellCount > 0 ? '<span class="notif-dot">' + bellCount + '</span>' : '') +
               '</button>' +
-              '<div class="user-pill" data-route="profil">' +
+              '<div class="user-pill" data-route="profil" tabindex="0" role="button" title="Profil &amp; Sandi">' +
                 '<div class="user-avatar" id="topbarUserAvatar">' + renderAvatarHtml(user, initials) + '</div>' +
                 '<div class="user-meta"><strong>' + esc(user.username) + '</strong><small>' + esc(user.role) + '</small></div>' +
               '</div>' +
@@ -634,18 +654,80 @@
         bottomNavHtml +
       '</div>';
 
-    // Binding Navigasi Instan (0 ms)
-    root.querySelectorAll('[data-route]').forEach(function (btn) {
-      btn.onclick = function () {
-        state.activeRoute = btn.getAttribute('data-route');
-        var sb = document.getElementById('sidebarNav');
-        if (sb) sb.classList.remove('open');
-        renderAppShell();
-      };
+    function hideSbTooltip() {
+      var tipEl = document.getElementById('sbFloatingTip');
+      if (tipEl) tipEl.remove();
+    }
+    function showSbTooltip(targetEl) {
+      var sh = document.getElementById('appShell');
+      if (!sh || !sh.classList.contains('sidebar-is-collapsed') || window.innerWidth <= 768) return;
+      var txt = targetEl.getAttribute('data-tip');
+      if (!txt) return;
+      hideSbTooltip();
+      var tipEl = document.createElement('div');
+      tipEl.id = 'sbFloatingTip';
+      tipEl.className = 'sb-floating-tip';
+      tipEl.textContent = txt;
+      document.body.appendChild(tipEl);
+      var r = targetEl.getBoundingClientRect();
+      tipEl.style.left = Math.round(r.right + 10) + 'px';
+      tipEl.style.top = Math.round(r.top + (r.height / 2) - (tipEl.offsetHeight / 2)) + 'px';
+    }
+
+    root.querySelectorAll('#sidebarNav [data-tip]').forEach(function (el) {
+      el.onmouseenter = function () { showSbTooltip(el); };
+      el.onfocus = function () { showSbTooltip(el); };
+      el.onmouseleave = hideSbTooltip;
+      el.onblur = hideSbTooltip;
     });
 
+    var colBtn = document.getElementById('btnSidebarCollapse');
+    if (colBtn) {
+      colBtn.onclick = function () {
+        hideSbTooltip();
+        state.sidebarCollapsed = !state.sidebarCollapsed;
+        try { localStorage.setItem('cbt_sidebar_collapsed', state.sidebarCollapsed ? '1' : '0'); } catch (e) {}
+        var sh = document.getElementById('appShell');
+        if (sh) sh.classList.toggle('sidebar-is-collapsed', state.sidebarCollapsed);
+        colBtn.setAttribute('title', state.sidebarCollapsed ? 'Perluas Sidebar' : 'Ringkaskan Sidebar');
+        colBtn.innerHTML = '<i data-lucide="' + (state.sidebarCollapsed ? 'chevrons-right' : 'chevrons-left') + '"></i>';
+        refreshIcons();
+      };
+    }
+
+    function closeMobileDrawer() {
+      var sb = document.getElementById('sidebarNav');
+      var bd = document.getElementById('sidebarBackdrop');
+      if (sb) sb.classList.remove('open');
+      if (bd) bd.classList.remove('open');
+    }
+
+    // Binding Navigasi Instan (0 ms)
+    root.querySelectorAll('[data-route]').forEach(function (btn) {
+      var triggerNav = function () {
+        hideSbTooltip();
+        state.activeRoute = btn.getAttribute('data-route');
+        closeMobileDrawer();
+        renderAppShell();
+      };
+      btn.onclick = triggerNav;
+      if (btn.tagName !== 'BUTTON') {
+        btn.onkeydown = function (ev) {
+          if (ev.key === 'Enter' || ev.key === ' ') {
+            ev.preventDefault();
+            triggerNav();
+          }
+        };
+      }
+    });
+
+    var bdEl = document.getElementById('sidebarBackdrop');
+    if (bdEl) bdEl.onclick = closeMobileDrawer;
     document.getElementById('menuToggleBtn').onclick = function () {
-      document.getElementById('sidebarNav').classList.toggle('open');
+      var sb = document.getElementById('sidebarNav');
+      var bd = document.getElementById('sidebarBackdrop');
+      if (sb) sb.classList.toggle('open');
+      if (bd) bd.classList.toggle('open');
     };
     document.getElementById('helpBtn').onclick = function () {
       state.activeRoute = 'panduan';
@@ -756,10 +838,10 @@
           '</div>' +
         '</div>' +
         '<div class="kpi-grid">' +
-          '<div class="kpi-card kpi-blue"><div class="kpi-icon"><i data-lucide="book-open"></i></div><div><div class="kpi-val">' + pakets.length + '</div><div class="kpi-lbl">Paket Ujian TKA</div><div class="kpi-sub">' + doneExams + ' selesai</div></div></div>' +
-          '<div class="kpi-card kpi-green"><div class="kpi-icon"><i data-lucide="check-circle-2"></i></div><div><div class="kpi-val">' + doneExams + '</div><div class="kpi-lbl">Ujian Selesai</div><div class="kpi-sub">Tersimpan otomatis</div></div></div>' +
-          '<div class="kpi-card kpi-purple"><div class="kpi-icon"><i data-lucide="clipboard-check"></i></div><div><div class="kpi-val">' + doneSurveys + '/' + surveis.length + '</div><div class="kpi-lbl">Survei Lingkungan</div><div class="kpi-sub">Rahasia &amp; Terpisah</div></div></div>' +
-          '<div class="kpi-card kpi-amber"><div class="kpi-icon"><i data-lucide="award"></i></div><div><div class="kpi-val">' + esc(avgScore) + '</div><div class="kpi-lbl">Rata-rata Nilai</div><div class="kpi-sub">Sesuai kebijakan sekolah</div></div></div>' +
+          '<div class="kpi-card kpi-blue kpi-clickable" data-kpi-go="ujian_siswa" tabindex="0" role="button"><div class="kpi-icon"><i data-lucide="book-open"></i></div><div class="kpi-body"><div class="kpi-val">' + pakets.length + '</div><div class="kpi-lbl">Paket Ujian TKA</div><div class="kpi-sub">' + doneExams + ' paket selesai</div></div><span class="kpi-go-arrow"><i data-lucide="chevron-right"></i></span></div>' +
+          '<div class="kpi-card kpi-green kpi-clickable" data-kpi-go="ujian_siswa" tabindex="0" role="button"><div class="kpi-icon"><i data-lucide="check-circle-2"></i></div><div class="kpi-body"><div class="kpi-val">' + doneExams + '</div><div class="kpi-lbl">Ujian Selesai</div><div class="kpi-sub">Jawaban tersimpan otomatis</div></div><span class="kpi-go-arrow"><i data-lucide="chevron-right"></i></span></div>' +
+          '<div class="kpi-card kpi-purple kpi-clickable" data-kpi-go="survei" tabindex="0" role="button"><div class="kpi-icon"><i data-lucide="clipboard-check"></i></div><div class="kpi-body"><div class="kpi-val">' + doneSurveys + '/' + surveis.length + '</div><div class="kpi-lbl">Survei Lingkungan</div><div class="kpi-sub">Rahasia &amp; terisolasi</div></div><span class="kpi-go-arrow"><i data-lucide="chevron-right"></i></span></div>' +
+          '<div class="kpi-card kpi-amber kpi-clickable" data-kpi-go="laporan" tabindex="0" role="button"><div class="kpi-icon"><i data-lucide="award"></i></div><div class="kpi-body"><div class="kpi-val">' + esc(avgScore) + '</div><div class="kpi-lbl">Rata-rata Nilai</div><div class="kpi-sub">Sesuai kebijakan sekolah</div></div><span class="kpi-go-arrow"><i data-lucide="chevron-right"></i></span></div>' +
         '</div>' +
         '<div class="grid-dash">' +
           '<div class="card">' +
@@ -774,7 +856,16 @@
 
       document.getElementById('btnGoUjian').onclick = function () { state.activeRoute = 'ujian_siswa'; renderAppShell(); };
       document.getElementById('btnGoGuide').onclick = function () { state.activeRoute = 'panduan'; renderAppShell(); };
+      c.querySelectorAll('[data-kpi-go]').forEach(function (el) {
+        var goKpi = function () { state.activeRoute = el.getAttribute('data-kpi-go'); renderAppShell(); };
+        el.onclick = goKpi;
+        el.onkeydown = function (ev) {
+          if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); goKpi(); }
+        };
+      });
+      bindAnnCardClicks(c, anns);
       bindStudentQuickActions(c);
+      refreshIcons();
       return;
     }
 
@@ -821,7 +912,7 @@
     var quickActionsHtml =
       '<div class="quick-actions-bar">' +
         '<div class="quick-actions-list">' +
-          '<span class="text-sm text-muted" style="font-weight:700;margin-right:4px">Aksi Cepat:</span>' +
+          '<span class="text-sm text-muted quick-actions-label" style="font-weight:700;margin-right:4px">Aksi Cepat:</span>' +
           (isSuper
             ? '<button class="btn btn-primary btn-sm" id="qaNewPaket" type="button"><i data-lucide="plus"></i> Buat Paket</button>' +
               '<button class="btn btn-sm" id="qaImportSoal" type="button"><i data-lucide="upload"></i> Import Soal (.docx/.xlsx)</button>' +
@@ -851,40 +942,44 @@
       return (a.status_survei === 'Aktif' ? 0 : 1) - (x.status_survei === 'Aktif' ? 0 : 1);
     });
 
-    var jadwalCardItemsHtml = sortedPakets.length
-      ? sortedPakets.slice(0, 3).map(function (p) {
-          var effSt = p.effective_status || p.status_paket || 'Draft';
-          var stBadgeCls = effSt === 'Aktif' ? 'badge-ok' : (effSt === 'Terjadwal' ? 'badge-info' : 'badge-draft');
-          var isDraft = (effSt === 'Draft');
-          var tokTxt = p.wajib_token === false ? 'Tanpa Token' : (p.token_ujian || (p.jadwal_sekolah && p.jadwal_sekolah.token_ujian) || 'Belum aktif');
-          return '<div class="dash-list-row">' +
-            '<div style="min-width:0">' +
-              '<div class="row" style="gap:6px;margin-bottom:3px;flex-wrap:wrap">' +
-                '<strong style="font-size:13.5px">' + esc(p.nama_paket) + '</strong>' +
-                '<span class="badge ' + stBadgeCls + '" style="font-size:10.5px">' + esc(effSt.replace('_', ' ')) + '</span>' +
-              '</div>' +
-              '<div class="text-sm text-muted">' + esc(p.mapel) + ' • ' + (isDraft ? 'Belum dipublikasikan' : ('Token: <b>' + esc(tokTxt) + '</b>')) + '</div>' +
-            '</div>' +
-            (isDraft
-              ? '<button class="btn btn-sm" type="button" data-open-pkt="' + esc(p.id_paket) + '" data-open-mapel="' + esc(p.mapel) + '">Kelola</button>'
-              : '<button class="btn btn-sm btn-primary" type="button" data-goto="proktor">Pantau</button>') +
-          '</div>';
-        }).join('')
-      : '<p class="text-muted text-sm">Belum ada paket ujian.</p>';
+    var jadwalCardItemsHtml =
+      '<div class="dash-section-box dash-section-exam">' +
+        '<div class="dash-section-head"><span class="text-sm" style="font-weight:700">Paket Ujian TKA</span><span class="badge badge-info" style="font-size:10.5px">' + activePakets + ' Aktif / ' + sortedPakets.length + ' Total</span></div>' +
+        (sortedPakets.length
+          ? sortedPakets.slice(0, 3).map(function (p) {
+              var effSt = p.effective_status || p.status_paket || 'Draft';
+              var stBadgeCls = effSt === 'Aktif' ? 'badge-ok' : (effSt === 'Terjadwal' ? 'badge-info' : 'badge-draft');
+              var isDraft = (effSt === 'Draft');
+              var tokTxt = p.wajib_token === false ? 'Tanpa Token' : (p.token_ujian || (p.jadwal_sekolah && p.jadwal_sekolah.token_ujian) || 'Belum aktif');
+              return '<div class="dash-list-row">' +
+                '<div style="min-width:0;flex:1">' +
+                  '<div class="row" style="gap:6px;margin-bottom:3px;flex-wrap:wrap">' +
+                    '<strong style="font-size:13px">' + esc(p.nama_paket) + '</strong>' +
+                    '<span class="badge ' + stBadgeCls + '" style="font-size:10.5px">' + esc(effSt.replace('_', ' ')) + '</span>' +
+                  '</div>' +
+                  '<div class="text-sm text-muted">' + esc(p.mapel) + ' • ' + (isDraft ? 'Belum dipublikasikan' : ('Token: <code>' + esc(tokTxt) + '</code>')) + '</div>' +
+                '</div>' +
+                (isDraft
+                  ? '<button class="btn btn-sm" type="button" data-open-pkt="' + esc(p.id_paket) + '" data-open-mapel="' + esc(p.mapel) + '">Kelola</button>'
+                  : '<button class="btn btn-sm btn-primary" type="button" data-goto="proktor">Pantau</button>') +
+              '</div>';
+            }).join('')
+          : '<p class="text-muted text-sm" style="margin:0">Belum ada paket ujian.</p>') +
+      '</div>';
 
     var surveiDashHtml =
-      '<div style="margin-top:12px;padding-top:10px;border-top:1px dashed var(--border-color)">' +
-        '<div class="row between mb-12" style="margin-bottom:8px"><span class="text-sm" style="font-weight:700">Survei Lingkungan Belajar</span><button class="btn btn-sm" type="button" data-goto="survei" style="height:26px;font-size:11.5px;padding:0 10px">Lihat Semua</button></div>' +
+      '<div class="dash-section-box dash-section-survei">' +
+        '<div class="dash-section-head"><span class="text-sm" style="font-weight:700">Survei Lingkungan Belajar</span><button class="btn btn-sm" type="button" data-goto="survei" style="height:26px;font-size:11.5px;padding:0 10px">Lihat Semua</button></div>' +
         (sortedSurveis.length
           ? sortedSurveis.slice(0, 2).map(function (sv) {
               var svCls = sv.status_survei === 'Aktif' ? 'badge-purple' : 'badge-draft';
               return '<div class="dash-list-row">' +
-                '<div style="min-width:0">' +
+                '<div style="min-width:0;flex:1">' +
                   '<div class="row" style="gap:6px;margin-bottom:2px;flex-wrap:wrap">' +
                     '<strong style="font-size:13px">' + esc(sv.judul_survei) + '</strong>' +
                     '<span class="badge ' + svCls + '" style="font-size:10.5px">' + esc(sv.status_survei || 'Draft') + '</span>' +
                   '</div>' +
-                  '<div class="text-sm text-muted">' + (sv.jumlah_pertanyaan || 0) + ' butir • ' + esc(sv.mode_rahasia || 'Anonim') + '</div>' +
+                  '<div class="text-sm text-muted">' + (sv.jumlah_pertanyaan || 0) + ' butir • ' + (sv.durasi_menit || 45) + ' mnt • ' + esc(sv.mode_rahasia || 'Anonim') + '</div>' +
                 '</div>' +
                 '<button class="btn btn-sm" type="button" data-goto="survei">' + (sv.status_survei === 'Aktif' ? 'Pantau' : 'Kelola') + '</button>' +
               '</div>';
@@ -930,13 +1025,13 @@
       quickActionsHtml +
       '<div class="kpi-grid">' +
         (isGuru
-          ? '<div class="kpi-card kpi-blue kpi-clickable" data-kpi-go="paket_ujian"><div class="kpi-icon"><i data-lucide="book-open"></i></div><div><div class="kpi-val">' + pakets.length + '</div><div class="kpi-lbl">Paket Ujian TKA</div><div class="kpi-sub">' + biPaketCount + ' B. Indo • ' + mtkPaketCount + ' Matematika</div></div></div>'
-          : '<div class="kpi-card kpi-blue kpi-clickable" data-kpi-go="paket_ujian"><div class="kpi-icon"><i data-lucide="book-open"></i></div><div><div class="kpi-val">' + esc(totalSoal) + '</div><div class="kpi-lbl">Soal Bank TKA</div><div class="kpi-sub">' + biSoalCount + ' B. Indo • ' + mtkSoalCount + ' Matematika</div></div></div>') +
-        '<div class="kpi-card kpi-green kpi-clickable" data-kpi-go="paket_ujian"><div class="kpi-icon"><i data-lucide="clipboard-list"></i></div><div><div class="kpi-val">' + activePakets + '</div><div class="kpi-lbl">' + (isGuru ? 'Paket Aktif Sekolah' : 'Paket Ujian Aktif') + '</div><div class="kpi-sub">Total ' + pakets.length + ' paket • ' + activeSurveis + ' survei aktif</div></div></div>' +
+          ? '<div class="kpi-card kpi-blue kpi-clickable" data-kpi-go="paket_ujian" tabindex="0" role="button"><div class="kpi-icon"><i data-lucide="book-open"></i></div><div class="kpi-body"><div class="kpi-val">' + pakets.length + '</div><div class="kpi-lbl">Paket Ujian TKA</div><div class="kpi-sub">' + biPaketCount + ' B. Indonesia • ' + mtkPaketCount + ' Matematika</div></div><span class="kpi-go-arrow"><i data-lucide="chevron-right"></i></span></div>'
+          : '<div class="kpi-card kpi-blue kpi-clickable" data-kpi-go="paket_ujian" tabindex="0" role="button"><div class="kpi-icon"><i data-lucide="book-open"></i></div><div class="kpi-body"><div class="kpi-val">' + esc(totalSoal) + '</div><div class="kpi-lbl">Soal Bank TKA</div><div class="kpi-sub">' + biSoalCount + ' B. Indonesia • ' + mtkSoalCount + ' Matematika</div></div><span class="kpi-go-arrow"><i data-lucide="chevron-right"></i></span></div>') +
+        '<div class="kpi-card kpi-green kpi-clickable" data-kpi-go="paket_ujian" tabindex="0" role="button"><div class="kpi-icon"><i data-lucide="clipboard-list"></i></div><div class="kpi-body"><div class="kpi-val">' + activePakets + '</div><div class="kpi-lbl">' + (isGuru ? 'Paket Aktif Sekolah' : 'Paket Ujian Aktif') + '</div><div class="kpi-sub">Total ' + pakets.length + ' paket • ' + activeSurveis + ' survei aktif</div></div><span class="kpi-go-arrow"><i data-lucide="chevron-right"></i></span></div>' +
         (isSuper
-          ? '<div class="kpi-card kpi-amber kpi-clickable" data-kpi-go="pengaturan" data-kpi-tab="akun"><div class="kpi-icon"><i data-lucide="building-2"></i></div><div><div class="kpi-val">' + schools.length + '</div><div class="kpi-lbl">Sekolah Pembeli</div><div class="kpi-sub">' + guruCount + ' Guru • ' + siswaAktifCount + ' Siswa aktif</div></div></div>'
-          : '<div class="kpi-card kpi-amber kpi-clickable" data-kpi-go="kelola_siswa"><div class="kpi-icon"><i data-lucide="users"></i></div><div><div class="kpi-val">' + siswaSekCount + '</div><div class="kpi-lbl">Siswa Sekolah Anda</div><div class="kpi-sub">' + onlineCount + ' sedang ujian • ' + siswaAktifCount + ' aktif</div></div></div>') +
-        '<div class="kpi-card kpi-purple kpi-clickable" data-kpi-go="laporan"><div class="kpi-icon"><i data-lucide="award"></i></div><div><div class="kpi-val">' + esc(avg) + '</div><div class="kpi-lbl">Rata-rata Skor TKA</div><div class="kpi-sub">' + (hasil.length ? ('B. Indo: ' + avgBiTxt + ' • Mtk: ' + avgMtkTxt + ' (' + hasil.length + 'x)') : 'Belum ada siswa submit') + '</div></div></div>' +
+          ? '<div class="kpi-card kpi-amber kpi-clickable" data-kpi-go="pengaturan" data-kpi-tab="akun" tabindex="0" role="button"><div class="kpi-icon"><i data-lucide="building-2"></i></div><div class="kpi-body"><div class="kpi-val">' + schools.length + '</div><div class="kpi-lbl">Sekolah Pembeli</div><div class="kpi-sub">' + guruCount + ' Guru • ' + siswaAktifCount + ' Siswa aktif</div></div><span class="kpi-go-arrow"><i data-lucide="chevron-right"></i></span></div>'
+          : '<div class="kpi-card kpi-amber kpi-clickable" data-kpi-go="kelola_siswa" tabindex="0" role="button"><div class="kpi-icon"><i data-lucide="users"></i></div><div class="kpi-body"><div class="kpi-val">' + siswaSekCount + '</div><div class="kpi-lbl">Siswa Sekolah Anda</div><div class="kpi-sub">' + onlineCount + ' sedang ujian • ' + siswaAktifCount + ' aktif</div></div><span class="kpi-go-arrow"><i data-lucide="chevron-right"></i></span></div>') +
+        '<div class="kpi-card kpi-purple kpi-clickable" data-kpi-go="laporan" tabindex="0" role="button"><div class="kpi-icon"><i data-lucide="award"></i></div><div class="kpi-body"><div class="kpi-val">' + esc(avg) + '</div><div class="kpi-lbl">Rata-rata Skor TKA</div><div class="kpi-sub">' + (hasil.length ? ('B. Indo: ' + avgBiTxt + ' • Mtk: ' + avgMtkTxt + ' (' + hasil.length + ' submit)') : 'Belum ada pengerjaan selesai') + '</div></div><span class="kpi-go-arrow"><i data-lucide="chevron-right"></i></span></div>' +
       '</div>' +
       '<div class="grid-dash">' +
         '<div class="card">' +
@@ -954,14 +1049,14 @@
             '<span class="badge badge-draft">B. Indo: ' + esc(avgBiTxt) + ' (' + biHasil.length + ')</span>' +
             '<span class="badge badge-draft">Mtk: ' + esc(avgMtkTxt) + ' (' + mtkHasil.length + ')</span>' +
           '</div>' +
-          '<div style="height:260px;position:relative">' +
+          '<div style="height:275px;position:relative">' +
             '<canvas id="dashChart"></canvas>' +
             (!hasil.length
               ? '<div class="chart-empty-overlay">' +
-                  '<i data-lucide="bar-chart-3" style="width:34px;height:34px;color:var(--brand-accent);margin-bottom:8px"></i>' +
-                  '<strong>Belum Ada Pengerjaan Ujian Selesai</strong>' +
-                  '<p class="text-sm text-muted" style="max-width:340px;margin:6px 0 12px">Grafik capaian rata-rata skor dan jumlah peserta per paket maupun per mapel akan tampil otomatis begitu ada siswa menyelesaikan ujian.</p>' +
-                  '<div class="row" style="gap:8px">' +
+                  '<div class="chart-empty-ico"><i data-lucide="bar-chart-3" style="width:24px;height:24px"></i></div>' +
+                  '<strong style="font-size:14.5px">Belum Ada Pengerjaan Ujian Selesai</strong>' +
+                  '<p class="text-sm text-muted" style="max-width:340px;margin:6px 0 14px">Grafik capaian rata-rata skor dan jumlah peserta per paket, per mapel, maupun per sekolah akan otomatis terbentuk setelah ada siswa mengumpulkan ujian.</p>' +
+                  '<div class="row" style="gap:8px;justify-content:center">' +
                     '<button type="button" class="btn btn-sm btn-primary" data-goto="' + (isGuru ? 'paket_ujian' : 'proktor') + '">' + (isGuru ? 'Coba Simulasi Soal' : 'Pantau Ujian') + '</button>' +
                     '<button type="button" class="btn btn-sm" data-goto="laporan">Lihat Rekap Nilai</button>' +
                   '</div>' +
@@ -969,7 +1064,7 @@
               : '') +
           '</div>' +
         '</div>' +
-        '<div style="display:grid;gap:18px">' +
+        '<div style="display:grid;gap:18px;align-content:start">' +
           '<div class="card">' +
             '<div class="card-head"><h3>' + (isGuru ? 'Jadwal, Token &amp; Survei' : 'Jadwal Ujian &amp; Survei Aktif') + '</h3>' +
               (isGuru
@@ -1043,12 +1138,16 @@
     };
 
     c.querySelectorAll('[data-kpi-go]').forEach(function (el) {
-      el.onclick = function () {
+      var goKpi = function () {
         var route = el.getAttribute('data-kpi-go');
         var tab = el.getAttribute('data-kpi-tab');
         if (route === 'pengaturan' && tab) state.subTab.pengaturan = tab;
         state.activeRoute = route;
         renderAppShell();
+      };
+      el.onclick = goKpi;
+      el.onkeydown = function (ev) {
+        if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); goKpi(); }
       };
     });
     c.querySelectorAll('[data-open-pkt]').forEach(function (el) {
@@ -1076,11 +1175,26 @@
         renderAppShell();
       };
     });
+    bindAnnCardClicks(c, anns);
 
     if (hasil.length) {
       renderDashboardChart(hasil, pakets, chartMode);
     }
     refreshIcons();
+  }
+
+  function wrapChartLabel(str, maxChars) {
+    var words = String(str || '').trim().split(/\s+/);
+    var lines = [];
+    var cur = '';
+    var limit = maxChars || 15;
+    words.forEach(function (w) {
+      if (!cur) { cur = w; }
+      else if ((cur + ' ' + w).length <= limit) { cur += ' ' + w; }
+      else { lines.push(cur); cur = w; }
+    });
+    if (cur) lines.push(cur);
+    return lines.length > 1 ? lines : (lines[0] || '');
   }
 
   function renderDashboardChart(hasil, pakets, mode) {
@@ -1089,6 +1203,7 @@
     if (state.chartInstances.dash) state.chartInstances.dash.destroy();
 
     var labels = [];
+    var fullLabels = [];
     var avgData = [];
     var countData = [];
     var barColors = [];
@@ -1102,7 +1217,8 @@
         sekMap[name].cnt++;
       });
       Object.keys(sekMap).slice(0, 8).forEach(function (k, idx) {
-        labels.push(k.length > 18 ? k.slice(0, 17) + '…' : k);
+        fullLabels.push(k);
+        labels.push(wrapChartLabel(k, 16));
         avgData.push(Number((sekMap[k].sum / sekMap[k].cnt).toFixed(1)));
         countData.push(sekMap[k].cnt);
         barColors.push(idx % 2 === 0 ? '#2563EB' : '#10B981');
@@ -1122,7 +1238,8 @@
       pktList.slice(0, 6).forEach(function (p) {
         var st = pktMap[p.id_paket] || { sum: 0, cnt: 0 };
         var nm = String(p.nama_paket || 'Paket');
-        labels.push(nm.length > 20 ? nm.slice(0, 19) + '…' : nm);
+        fullLabels.push(nm);
+        labels.push(wrapChartLabel(nm, 16));
         avgData.push(st.cnt ? Number((st.sum / st.cnt).toFixed(1)) : 0);
         countData.push(st.cnt);
         barColors.push(p.mapel === 'Matematika' ? '#10B981' : '#2563EB');
@@ -1130,6 +1247,7 @@
     } else {
       var bi = hasil.filter(function (r) { return r.mapel === 'Bahasa Indonesia'; }).map(function (r) { return Number(r.skor_akhir || 0); });
       var mtk = hasil.filter(function (r) { return r.mapel === 'Matematika'; }).map(function (r) { return Number(r.skor_akhir || 0); });
+      fullLabels = ['Bahasa Indonesia', 'Matematika'];
       labels = ['Bahasa Indonesia', 'Matematika'];
       avgData = [
         bi.length ? Number((bi.reduce(function (a, b) { return a + b; }, 0) / bi.length).toFixed(1)) : 0,
@@ -1139,7 +1257,11 @@
       barColors = ['#2563EB', '#10B981'];
     }
 
+    var isDark = document.documentElement.getAttribute('data-theme') === 'dark';
+    var tickColor = isDark ? '#CBD5E1' : '#475569';
+    var gridColor = isDark ? 'rgba(148, 163, 184, 0.12)' : 'rgba(148, 163, 184, 0.16)';
     var maxParticipants = Math.max.apply(null, [5].concat(countData));
+
     state.chartInstances.dash = new window.Chart(canvas, {
       type: 'bar',
       data: {
@@ -1151,15 +1273,15 @@
             yAxisID: 'y',
             backgroundColor: barColors,
             borderRadius: 8,
-            maxBarThickness: 44
+            maxBarThickness: 40
           },
           {
             label: 'Jumlah Peserta Submit',
             data: countData,
             yAxisID: 'y1',
-            backgroundColor: '#93C5FD',
+            backgroundColor: isDark ? 'rgba(147, 197, 253, 0.72)' : '#93C5FD',
             borderRadius: 8,
-            maxBarThickness: 44
+            maxBarThickness: 40
           }
         ]
       },
@@ -1167,42 +1289,140 @@
         responsive: true,
         maintainAspectRatio: false,
         interaction: { mode: 'index', intersect: false },
+        plugins: {
+          legend: {
+            position: 'top',
+            labels: {
+              color: tickColor,
+              usePointStyle: true,
+              pointStyle: 'rectRounded',
+              padding: 14,
+              font: { family: 'Inter, system-ui, sans-serif', size: 12, weight: '600' }
+            }
+          },
+          tooltip: {
+            padding: 10,
+            cornerRadius: 10,
+            callbacks: {
+              title: function (items) {
+                var i = items && items.length ? items[0].dataIndex : -1;
+                return (i >= 0 && fullLabels[i]) ? fullLabels[i] : '';
+              }
+            }
+          }
+        },
         scales: {
+          x: {
+            ticks: {
+              color: tickColor,
+              maxRotation: 0,
+              autoSkip: false,
+              font: { family: 'Inter, system-ui, sans-serif', size: 11.5, weight: '600' }
+            },
+            grid: { display: false },
+            border: { display: false }
+          },
           y: {
             type: 'linear',
             position: 'left',
             beginAtZero: true,
             max: 100,
-            title: { display: true, text: 'Skor' }
+            ticks: { color: tickColor, font: { family: 'Inter, system-ui, sans-serif', size: 11 } },
+            grid: { color: gridColor },
+            border: { display: false },
+            title: { display: true, text: 'Skor', color: tickColor, font: { family: 'Inter, system-ui, sans-serif', size: 11.5, weight: '600' } }
           },
           y1: {
             type: 'linear',
             position: 'right',
             beginAtZero: true,
             suggestedMax: Math.max(5, Math.ceil(maxParticipants * 1.25)),
-            ticks: { precision: 0 },
+            ticks: { color: tickColor, precision: 0, font: { family: 'Inter, system-ui, sans-serif', size: 11 } },
             grid: { drawOnChartArea: false },
-            title: { display: true, text: 'Peserta' }
+            border: { display: false },
+            title: { display: true, text: 'Peserta', color: tickColor, font: { family: 'Inter, system-ui, sans-serif', size: 11.5, weight: '600' } }
           }
         }
       }
     });
   }
 
+  function parseAnnPubInfo(a) {
+    var rawDate = a && a.tanggal_mulai ? String(a.tanggal_mulai).trim() : '';
+    var mOnly = rawDate.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    var dt = mOnly
+      ? new Date(Number(mOnly[1]), Number(mOnly[2]) - 1, Number(mOnly[3]), 0, 0, 0)
+      : (rawDate ? new Date(rawDate) : null);
+    if (dt && !isNaN(dt.getTime())) {
+      var ageMs = Date.now() - dt.getTime();
+      var recent = ageMs >= 0 && ageMs <= (7 * 86400000);
+      var lbl = '';
+      try {
+        lbl = dt.toLocaleDateString('id-ID', { day: '2-digit', month: 'short', year: 'numeric' });
+      } catch (e) {
+        lbl = rawDate.slice(0, 10);
+      }
+      return { ts: dt.getTime(), label: lbl, isRecent: recent };
+    }
+    return { ts: 0, label: '', isRecent: false };
+  }
+
   function renderAnnCards(anns) {
-    if (!anns.length) return '<p class="text-muted">Belum ada pengumuman aktif.</p>';
-    return anns.slice(0, 3).map(function (a) {
-      var cls = a.jenis === 'Pengingat_Survei' ? 'badge-purple' : 'badge-ok';
-      return '<div style="padding:10px 12px;border-radius:12px;background:var(--bg-subtle);margin-bottom:8px">' +
-        '<div class="row between mb-12" style="margin-bottom:4px"><strong>' + esc(a.judul) + '</strong><span class="badge ' + cls + '">' + esc(a.jenis) + '</span></div>' +
-        '<div class="text-sm text-muted">' + esc(a.isi_pesan) + '</div>' +
+    if (!anns.length) return '<p class="text-muted text-sm" style="margin:0">Belum ada pengumuman aktif.</p>';
+    var sorted = anns.slice().sort(function (a, b) {
+      return parseAnnPubInfo(b).ts - parseAnnPubInfo(a).ts;
+    });
+    return sorted.slice(0, 3).map(function (a) {
+      var pub = parseAnnPubInfo(a);
+      var cls = a.jenis === 'Pengingat_Survei' ? 'badge-purple' : (a.jenis === 'Jadwal_Ujian' ? 'badge-ok' : 'badge-info');
+      return '<div class="ann-card ' + (pub.isRecent ? 'is-latest' : '') + '" data-ann-open="' + esc(a.id_notif || a.judul) + '" tabindex="0" role="button">' +
+        '<div class="row between" style="gap:6px;margin-bottom:4px;flex-wrap:wrap">' +
+          '<strong style="font-size:13.5px">' + esc(a.judul) + '</strong>' +
+          '<div class="row" style="gap:4px">' +
+            (pub.isRecent ? '<span class="badge badge-info" style="font-size:10.5px">Terbaru</span>' : '') +
+            '<span class="badge ' + cls + '" style="font-size:10.5px">' + esc(String(a.jenis || 'Pengumuman').replace(/_/g, ' ')) + '</span>' +
+          '</div>' +
+        '</div>' +
+        (pub.label ? '<div class="ann-meta-date" style="margin-bottom:5px"><i data-lucide="calendar" style="width:12px;height:12px"></i><span>' + esc(pub.label) + '</span></div>' : '') +
+        '<div class="ann-excerpt">' + esc(a.isi_pesan) + '</div>' +
       '</div>';
     }).join('');
   }
 
+  function bindAnnCardClicks(container, anns) {
+    if (!container) return;
+    container.querySelectorAll('[data-ann-open]').forEach(function (card) {
+      var openAnn = function () {
+        var key = card.getAttribute('data-ann-open');
+        var item = (anns || []).find(function (x) { return String(x.id_notif || x.judul) === key; });
+        if (!item) return;
+        var pub = parseAnnPubInfo(item);
+        var cls = item.jenis === 'Pengingat_Survei' ? 'badge-purple' : (item.jenis === 'Jadwal_Ujian' ? 'badge-ok' : 'badge-info');
+        openModal(
+          item.judul || 'Detail Pengumuman',
+          '<div class="row mb-12" style="gap:8px;flex-wrap:wrap">' +
+            '<span class="badge ' + cls + '">' + esc(String(item.jenis || 'Pengumuman').replace(/_/g, ' ')) + '</span>' +
+            (pub.isRecent ? '<span class="badge badge-info">Terbaru</span>' : '') +
+            (pub.label ? '<span class="text-sm text-muted">Dipublikasikan: ' + esc(pub.label) + '</span>' : '') +
+          '</div>' +
+          '<div style="line-height:1.65;white-space:pre-line">' + esc(item.isi_pesan) + '</div>',
+          '<button type="button" class="btn" onclick="document.getElementById(\'modalCloseBtn\').click()">Tutup</button>',
+          false
+        );
+      };
+      card.onclick = openAnn;
+      card.onkeydown = function (ev) {
+        if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); openAnn(); }
+      };
+    });
+  }
+
   function renderQuickStudentCards(pakets, surveis) {
-    var html = '';
-    pakets.forEach(function (p) {
+    var eligibleSurveys = (surveis || []).filter(function (sv) { return sv.boleh_mengisi !== false; });
+    if (!pakets.length && !eligibleSurveys.length) {
+      return '<div class="empty-state"><p>Belum ada ujian atau survei aktif untuk Anda.</p></div>';
+    }
+    var examRows = pakets.map(function (p) {
       var st = p.status_sesi_siswa || 'Belum_Mulai';
       var tries = Number(p.jumlah_percobaan || 0);
       var btnHtml = '';
@@ -1215,19 +1435,24 @@
       } else {
         btnHtml = '<button class="btn btn-primary btn-sm" data-start-exam="' + esc(p.id_paket) + '">Kerjakan</button>';
       }
-      html += '<div class="row between mb-12" style="padding:12px;border:1px solid var(--border-color);border-radius:12px;gap:8px;flex-wrap:wrap">' +
-        '<div><strong>' + esc(p.nama_paket) + '</strong><div class="text-sm text-muted">' + esc(p.mapel) + ' • ' + p.jumlah_soal + ' soal • ' + p.durasi_menit + ' mnt' + (p.wajib_token === false ? ' • Tanpa Token' : '') + '</div></div>' +
+      return '<div class="dash-list-row">' +
+        '<div style="min-width:0;flex:1"><strong>' + esc(p.nama_paket) + '</strong><div class="text-sm text-muted">' + esc(p.mapel) + ' • ' + p.jumlah_soal + ' soal • ' + p.durasi_menit + ' mnt' + (p.wajib_token === false ? ' • Tanpa Token' : '') + '</div></div>' +
         btnHtml +
       '</div>';
-    });
-    surveis.filter(function (sv) { return sv.boleh_mengisi !== false; }).forEach(function (sv) {
+    }).join('');
+    var surveyRows = eligibleSurveys.map(function (sv) {
       var isDone = sv.status_respon_saya === 'Selesai';
-      html += '<div class="row between mb-12" style="padding:12px;border:1px solid var(--border-color);border-radius:12px;background:var(--kpi-blue-bg)">' +
-        '<div><strong>' + esc(sv.judul_survei) + '</strong><div class="text-sm text-muted">Sulingjar CBT • ' + (sv.jumlah_pertanyaan || 0) + ' butir • ' + (sv.durasi_menit || 45) + ' mnt • Progres ' + sv.progres_saya + '%</div></div>' +
+      return '<div class="dash-list-row">' +
+        '<div style="min-width:0;flex:1"><strong>' + esc(sv.judul_survei) + '</strong><div class="text-sm text-muted">Sulingjar CBT • ' + (sv.jumlah_pertanyaan || 0) + ' butir • ' + (sv.durasi_menit || 45) + ' mnt • Progres ' + sv.progres_saya + '%</div></div>' +
         (isDone ? '<span class="badge badge-ok">Selesai</span>' : '<button class="btn btn-primary btn-sm" data-start-survey="' + esc(sv.id_survei) + '">' + (sv.progres_saya > 0 ? 'Lanjutkan' : 'Mulai Survei') + '</button>') +
       '</div>';
-    });
-    return html || '<div class="empty-state"><p>Belum ada ujian atau survei aktif untuk Anda.</p></div>';
+    }).join('');
+    return (pakets.length
+      ? '<div class="dash-section-box dash-section-exam"><div class="dash-section-head"><span class="text-sm" style="font-weight:700">Paket Ujian TKA</span><span class="badge badge-info" style="font-size:10.5px">' + pakets.length + ' Paket</span></div>' + examRows + '</div>'
+      : '') +
+      (eligibleSurveys.length
+        ? '<div class="dash-section-box dash-section-survei"><div class="dash-section-head"><span class="text-sm" style="font-weight:700">Survei Lingkungan Belajar</span><span class="badge badge-purple" style="font-size:10.5px">' + eligibleSurveys.length + ' Survei</span></div>' + surveyRows + '</div>'
+        : '');
   }
 
   function bindStudentQuickActions(c) {
