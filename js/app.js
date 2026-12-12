@@ -589,6 +589,8 @@
 
   function renderAppShell() {
     if (!state.boot || !state.boot.user) return;
+    var staleSbTip = document.getElementById('sbFloatingTip');
+    if (staleSbTip) staleSbTip.remove();
     stopBackgroundTimers();
     destroyCharts();
 
@@ -606,31 +608,33 @@
     var initials = String(user.nama || 'U').split(' ').map(function (w) { return w[0]; }).slice(0, 2).join('').toUpperCase();
 
     var prevNavGroup = '';
+    var colTipText = state.sidebarCollapsed ? 'Perluas Sidebar' : 'Ringkaskan Sidebar';
     var sidebarHtml =
-      '<aside class="sidebar" id="sidebarNav">' +
+      '<aside class="sidebar" id="sidebarNav" role="navigation" aria-label="Navigasi Utama">' +
         '<div class="sidebar-brand">' +
           '<div class="sidebar-brand-main">' +
             '<div class="sidebar-logo">' + (s.logo_aplikasi_url ? '<img src="' + esc(s.logo_aplikasi_url) + '" alt="Logo">' : 'TKA') + '</div>' +
-            '<div class="sidebar-brand-txt"><strong>' + esc(s.nama_aplikasi || 'CBT TKA SD') + '</strong><small>' + esc(s.identitas_sekolah || '') + '</small></div>' +
+            '<div class="sidebar-brand-txt" title="' + esc((s.nama_aplikasi || 'CBT TKA SD') + (s.identitas_sekolah ? ' — ' + s.identitas_sekolah : '')) + '"><strong>' + esc(s.nama_aplikasi || 'CBT TKA SD') + '</strong><small>' + esc(s.identitas_sekolah || s.nama_website || '') + '</small></div>' +
           '</div>' +
-          '<button type="button" class="sidebar-collapse-btn" id="btnSidebarCollapse" title="' + (state.sidebarCollapsed ? 'Perluas Sidebar' : 'Ringkaskan Sidebar') + '" aria-label="Ringkas atau perluas sidebar">' +
+          '<button type="button" class="sidebar-collapse-btn" id="btnSidebarCollapse" data-tip="' + colTipText + '" aria-label="' + colTipText + '" aria-expanded="' + (!state.sidebarCollapsed ? 'true' : 'false') + '">' +
             '<i data-lucide="' + (state.sidebarCollapsed ? 'chevrons-right' : 'chevrons-left') + '"></i>' +
           '</button>' +
         '</div>' +
-        '<div class="sidebar-nav">' +
+        '<div class="sidebar-nav" id="sidebarNavList">' +
           menus.map(function (m) {
             var grpHtml = '';
             if (m.group && m.group !== prevNavGroup) {
               prevNavGroup = m.group;
-              grpHtml = '<div class="nav-group-label">' + esc(m.group) + '</div>';
+              grpHtml = '<div class="nav-group-label" aria-hidden="true">' + esc(m.group) + '</div>';
             }
-            return grpHtml + '<button class="nav-item ' + (state.activeRoute === m.id ? 'active' : '') + '" data-route="' + m.id + '" title="' + esc(m.label) + '" data-tip="' + esc(m.label) + '">' +
-              '<i data-lucide="' + m.icon + '"></i><span>' + esc(m.label) + '</span>' +
+            var isActMenu = state.activeRoute === m.id;
+            return grpHtml + '<button type="button" class="nav-item ' + (isActMenu ? 'active' : '') + '" data-route="' + m.id + '" data-tip="' + esc(m.label) + '" aria-label="' + esc(m.label) + '"' + (isActMenu ? ' aria-current="page"' : '') + '>' +
+              '<i data-lucide="' + m.icon + '" aria-hidden="true"></i><span>' + esc(m.label) + '</span>' +
             '</button>';
           }).join('') +
         '</div>' +
         '<div class="sidebar-foot">' +
-          '<button class="nav-item nav-logout" id="logoutBtn" title="Keluar" data-tip="Keluar"><i data-lucide="log-out"></i><span>Keluar</span></button>' +
+          '<button type="button" class="nav-item nav-logout" id="logoutBtn" data-tip="Keluar" aria-label="Keluar dari akun"><i data-lucide="log-out" aria-hidden="true"></i><span>Keluar</span></button>' +
         '</div>' +
       '</aside>';
 
@@ -659,7 +663,7 @@
         '<div class="main-wrap">' +
           '<header class="topbar">' +
             '<div class="topbar-left">' +
-              '<button class="icon-btn mobile-toggle" id="menuToggleBtn" type="button" title="Menu Navigasi"><i data-lucide="menu"></i></button>' +
+              '<button class="icon-btn mobile-toggle" id="menuToggleBtn" type="button" title="Menu Navigasi" aria-label="Buka atau tutup menu navigasi" aria-expanded="false"><i data-lucide="menu"></i></button>' +
               '<div class="topbar-greeting">' +
                 breadcrumbHtml +
                 '<h2>Selamat Datang, ' + esc(user.nama) + ' 👋</h2>' +
@@ -688,29 +692,55 @@
         bottomNavHtml +
       '</div>';
 
+    var sbLastTouchTs = 0;
+    var sbElRef = document.getElementById('sidebarNav');
+    if (sbElRef) {
+      sbElRef.addEventListener('touchstart', function () { sbLastTouchTs = Date.now(); }, { passive: true });
+      sbElRef.addEventListener('pointerdown', function (ev) {
+        if (ev.pointerType === 'touch') sbLastTouchTs = Date.now();
+      }, { passive: true });
+    }
+    var sbNavListEl = document.getElementById('sidebarNavList');
+    if (sbNavListEl) {
+      sbNavListEl.addEventListener('scroll', hideSbTooltip, { passive: true });
+    }
+
     function hideSbTooltip() {
       var tipEl = document.getElementById('sbFloatingTip');
       if (tipEl) tipEl.remove();
     }
     function showSbTooltip(targetEl) {
+      if (!targetEl || window.innerWidth <= 768) return;
+      if (Date.now() - sbLastTouchTs < 700) return;
       var sh = document.getElementById('appShell');
-      if (!sh || !sh.classList.contains('sidebar-is-collapsed') || window.innerWidth <= 768) return;
+      var isCollapsed = !!(sh && sh.classList.contains('sidebar-is-collapsed'));
+      var lblSpan = targetEl.querySelector('span');
+      var isTruncated = !!(lblSpan && lblSpan.scrollWidth > lblSpan.clientWidth + 1);
+      var isCollapseBtn = targetEl.id === 'btnSidebarCollapse';
+      if (!isCollapsed && !isTruncated && !isCollapseBtn) return;
+
       var txt = targetEl.getAttribute('data-tip');
       if (!txt) return;
       hideSbTooltip();
       var tipEl = document.createElement('div');
       tipEl.id = 'sbFloatingTip';
       tipEl.className = 'sb-floating-tip';
+      tipEl.setAttribute('role', 'tooltip');
       tipEl.textContent = txt;
       document.body.appendChild(tipEl);
       var r = targetEl.getBoundingClientRect();
+      var topPos = Math.round(r.top + (r.height / 2) - (tipEl.offsetHeight / 2));
+      topPos = Math.max(8, Math.min(topPos, window.innerHeight - tipEl.offsetHeight - 8));
       tipEl.style.left = Math.round(r.right + 10) + 'px';
-      tipEl.style.top = Math.round(r.top + (r.height / 2) - (tipEl.offsetHeight / 2)) + 'px';
+      tipEl.style.top = topPos + 'px';
     }
 
     root.querySelectorAll('#sidebarNav [data-tip]').forEach(function (el) {
       el.onmouseenter = function () { showSbTooltip(el); };
-      el.onfocus = function () { showSbTooltip(el); };
+      el.onfocus = function () {
+        // Tampilkan tooltip keyboard focus bila memakai desktop (bukan touch-tap)
+        if (Date.now() - sbLastTouchTs >= 700) showSbTooltip(el);
+      };
       el.onmouseleave = hideSbTooltip;
       el.onblur = hideSbTooltip;
     });
@@ -723,17 +753,25 @@
         try { localStorage.setItem('cbt_sidebar_collapsed', state.sidebarCollapsed ? '1' : '0'); } catch (e) {}
         var sh = document.getElementById('appShell');
         if (sh) sh.classList.toggle('sidebar-is-collapsed', state.sidebarCollapsed);
-        colBtn.setAttribute('title', state.sidebarCollapsed ? 'Perluas Sidebar' : 'Ringkaskan Sidebar');
+        var nextTip = state.sidebarCollapsed ? 'Perluas Sidebar' : 'Ringkaskan Sidebar';
+        colBtn.setAttribute('data-tip', nextTip);
+        colBtn.setAttribute('aria-label', nextTip);
+        colBtn.setAttribute('aria-expanded', !state.sidebarCollapsed ? 'true' : 'false');
         colBtn.innerHTML = '<i data-lucide="' + (state.sidebarCollapsed ? 'chevrons-right' : 'chevrons-left') + '"></i>';
         refreshIcons();
+        setTimeout(function () {
+          try { window.dispatchEvent(new Event('resize')); } catch (err) {}
+        }, 240);
       };
     }
 
     function closeMobileDrawer() {
       var sb = document.getElementById('sidebarNav');
       var bd = document.getElementById('sidebarBackdrop');
+      var mt = document.getElementById('menuToggleBtn');
       if (sb) sb.classList.remove('open');
       if (bd) bd.classList.remove('open');
+      if (mt) mt.setAttribute('aria-expanded', 'false');
     }
 
     // Binding Navigasi Instan (0 ms) + Guard Perubahan Belum Disimpan
@@ -766,11 +804,13 @@
     document.getElementById('menuToggleBtn').onclick = function () {
       var sb = document.getElementById('sidebarNav');
       var bd = document.getElementById('sidebarBackdrop');
-      if (sb) sb.classList.toggle('open');
-      if (bd) bd.classList.toggle('open');
+      var isOpen = !!(sb && sb.classList.toggle('open'));
+      if (bd) bd.classList.toggle('open', isOpen);
+      this.setAttribute('aria-expanded', isOpen ? 'true' : 'false');
     };
     document.getElementById('helpBtn').onclick = function () {
       if (state.activeRoute !== 'panduan' && !confirmLeaveUnsaved()) return;
+      hideSbTooltip();
       state.activeRoute = 'panduan';
       renderAppShell();
     };
@@ -778,6 +818,7 @@
     document.getElementById('notifBtn').onclick = showNotificationsModal;
     document.getElementById('logoutBtn').onclick = async function () {
       if (!confirmLeaveUnsaved()) return;
+      hideSbTooltip();
       await ApiClient.call('logout', {});
       ApiClient.setToken('');
       ApiClient.setBootCache(null);
