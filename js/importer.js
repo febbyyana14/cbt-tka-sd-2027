@@ -869,6 +869,11 @@ window.FileImporter = (function () {
     return 'Skala_Penilaian';
   }
 
+  function normalizeArahSkor(raw) {
+    var s = String(raw || 'Positif').trim().toLowerCase();
+    return (s.indexOf('neg') > -1 || s.indexOf('balik') > -1 || s.indexOf('rev') > -1) ? 'Negatif' : 'Positif';
+  }
+
   async function parseSurveiFile(file) {
     var ext = extOf(file.name);
     if (['xlsx', 'xls', 'csv'].indexOf(ext) === -1) {
@@ -884,23 +889,37 @@ window.FileImporter = (function () {
 
     json.forEach(function (r) {
       var teks = cleanMultilineText(r.Pertanyaan || r.teks_pertanyaan || r.pertanyaan || '');
-      var dim = cleanMultilineText(r.Dimensi_Aspek || r.dimensi_aspek || r.Dimensi || 'Iklim Belajar') || 'Iklim Belajar';
+      if (!teks) return;
+      var dim = cleanMultilineText(
+        r.Indikator_Rapor || r.Dimensi_Aspek || r.dimensi_aspek || r.Indikator || r.Dimensi || 'D.1 Kualitas Pembelajaran'
+      ) || 'D.1 Kualitas Pembelajaran';
       var tipe = normalizeTipeSurvei(r.Tipe_Pertanyaan || r.tipe_pertanyaan || r.Tipe || 'Skala_Penilaian');
+      var arah = normalizeArahSkor(r.Arah_Skor || r.arah_skor || r.Polaritas || 'Positif');
       var opsiRaw = String(r.Opsi_Pilihan !== undefined ? r.Opsi_Pilihan : (r.opsi !== undefined ? r.opsi : (r.Opsi || ''))).trim();
-      if (!teks && !opsiRaw) return;
 
       var optArr = opsiRaw ? opsiRaw.split('|').map(function (x) { return x.trim(); }).filter(Boolean) : [];
+      if (tipe === 'Skala_Penilaian' && optArr.length === 1) {
+        var alias = optArr[0].toUpperCase();
+        if (alias === 'FREKUENSI') optArr = ['Tidak Pernah', 'Kadang-kadang', 'Sering', 'Selalu'];
+        else if (alias === 'SETUJU') optArr = ['Sangat Tidak Setuju', 'Tidak Setuju', 'Setuju', 'Sangat Setuju'];
+      }
       var meta = tipe === 'Skala_Penilaian'
-        ? { min: 1, max: optArr.length || 4, labels: optArr.length ? optArr : ['Sangat Tidak Setuju', 'Tidak Setuju', 'Setuju', 'Sangat Setuju'] }
+        ? {
+            min: 1,
+            max: optArr.length || 4,
+            labels: optArr.length ? optArr : ['Sangat Tidak Setuju', 'Tidak Setuju', 'Setuju', 'Sangat Setuju'],
+            arah_skor: arah
+          }
         : (tipe === 'Isian'
-            ? { placeholder: opsiRaw || 'Tulis jawaban Anda...' }
-            : { options: optArr });
+            ? { placeholder: opsiRaw || 'Tulis jawaban Anda...', arah_skor: 'Positif' }
+            : { options: optArr, arah_skor: 'Positif' });
 
       var wajibRaw = r.Wajib_Isi !== undefined ? r.Wajib_Isi : (r.wajib_isi !== undefined ? r.wajib_isi : 'true');
       list.push({
         nomor_urut: Number(r.No || r.nomor_urut || (list.length + 1)) || (list.length + 1),
         dimensi_aspek: dim,
         tipe_pertanyaan: tipe,
+        arah_skor: (tipe === 'Skala_Penilaian') ? arah : 'Positif',
         teks_pertanyaan: teks,
         opsi_atau_skala: meta,
         wajib_isi: String(wajibRaw).trim().toLowerCase() !== 'false' && String(wajibRaw).trim().toLowerCase() !== 'tidak'
@@ -908,7 +927,7 @@ window.FileImporter = (function () {
     });
 
     if (!list.length) {
-      throw new Error('Tidak ditemukan pertanyaan survei pada file Excel tersebut.');
+      throw new Error('Tidak ditemukan pertanyaan survei yang terisi pada kolom "Pertanyaan".');
     }
 
     return list.map(function (q, idx) {
@@ -1170,41 +1189,101 @@ window.FileImporter = (function () {
     if (!window.XLSX) return;
     var rows = [
       {
-        No: 1, Dimensi_Aspek: 'Iklim Keamanan Sekolah', Tipe_Pertanyaan: 'Skala_Penilaian',
-        Pertanyaan: 'Saya merasa aman, nyaman, dan dihargai selama berada di sekolah.',
+        No: 1, Indikator_Rapor: 'D.1 Kualitas Pembelajaran', Tipe_Pertanyaan: 'Skala_Penilaian', Arah_Skor: 'Positif',
+        Pertanyaan: 'Guru menjelaskan materi Bahasa Indonesia dan Matematika secara runtut sehingga mudah saya pahami.',
         Opsi_Pilihan: 'Sangat Tidak Setuju|Tidak Setuju|Setuju|Sangat Setuju', Wajib_Isi: 'TRUE'
       },
       {
-        No: 2, Dimensi_Aspek: 'Fasilitas Belajar', Tipe_Pertanyaan: 'PG',
-        Pertanyaan: 'Bagaimana kondisi perangkat komputer atau HP saat digunakan untuk simulasi TKA?',
-        Opsi_Pilihan: 'Sangat Baik|Baik|Cukup|Perlu Perbaikan', Wajib_Isi: 'TRUE'
+        No: 2, Indikator_Rapor: 'D.2 Refleksi Pembelajaran', Tipe_Pertanyaan: 'Skala_Penilaian', Arah_Skor: 'Positif',
+        Pertanyaan: 'Setelah latihan atau ulangan, guru menjelaskan bagian yang masih keliru agar saya bisa memperbaikinya.',
+        Opsi_Pilihan: 'FREKUENSI', Wajib_Isi: 'TRUE'
       },
       {
-        No: 3, Dimensi_Aspek: 'Dukungan Pembelajaran', Tipe_Pertanyaan: 'PG_Kompleks',
-        Pertanyaan: 'Kegiatan belajar apa saja yang paling membantu Anda memahami materi? (Pilih boleh lebih dari satu)',
-        Opsi_Pilihan: 'Tryout CBT berkala|Diskusi kelompok kelas|Literasi pagi 15 menit|Pembahasan soal bersama guru', Wajib_Isi: 'TRUE'
+        No: 3, Indikator_Rapor: 'D.3 Dukungan Sekolah', Tipe_Pertanyaan: 'Skala_Penilaian', Arah_Skor: 'Positif',
+        Pertanyaan: 'Sekolah menyediakan buku bacaan dan jadwal latihan komputer yang mendukung persiapan TKA.',
+        Opsi_Pilihan: 'SETUJU', Wajib_Isi: 'TRUE'
       },
       {
-        No: 4, Dimensi_Aspek: 'Saran & Masukan', Tipe_Pertanyaan: 'Isian',
-        Pertanyaan: 'Tuliskan harapan atau saran Anda agar suasana belajar di sekolah semakin menyenangkan:',
+        No: 4, Indikator_Rapor: 'D.4 Iklim Keamanan Sekolah', Tipe_Pertanyaan: 'Skala_Penilaian', Arah_Skor: 'Positif',
+        Pertanyaan: 'Saya merasa aman saat berada di ruang kelas, halaman, maupun kantin sekolah tanpa takut diganggu.',
+        Opsi_Pilihan: 'SETUJU', Wajib_Isi: 'TRUE'
+      },
+      {
+        No: 5, Indikator_Rapor: 'D.4 Iklim Keamanan Sekolah', Tipe_Pertanyaan: 'Skala_Penilaian', Arah_Skor: 'Negatif',
+        Pertanyaan: 'Di lingkungan sekolah saya masih sering terjadi siswa mengejek atau mengucilkan temannya.',
+        Opsi_Pilihan: 'FREKUENSI', Wajib_Isi: 'TRUE'
+      },
+      {
+        No: 6, Indikator_Rapor: 'D.6 Iklim Kesetaraan Gender', Tipe_Pertanyaan: 'Skala_Penilaian', Arah_Skor: 'Positif',
+        Pertanyaan: 'Guru memberi kesempatan yang sama kepada siswa laki-laki dan perempuan dalam diskusi kelompok.',
+        Opsi_Pilihan: 'SETUJU', Wajib_Isi: 'TRUE'
+      },
+      {
+        No: 7, Indikator_Rapor: 'D.8 Iklim Kebinekaan', Tipe_Pertanyaan: 'Skala_Penilaian', Arah_Skor: 'Positif',
+        Pertanyaan: 'Siswa di sekolah saling menghormati meskipun berbeda agama, suku, atau bahasa daerah.',
+        Opsi_Pilihan: 'SETUJU', Wajib_Isi: 'TRUE'
+      },
+      {
+        No: 8, Indikator_Rapor: 'D.10 Iklim Inklusivitas', Tipe_Pertanyaan: 'Skala_Penilaian', Arah_Skor: 'Positif',
+        Pertanyaan: 'Teman-teman di kelas bersedia membantu teman yang kesulitan mengikuti pelajaran.',
+        Opsi_Pilihan: 'SETUJU', Wajib_Isi: 'TRUE'
+      },
+      {
+        No: 9, Indikator_Rapor: 'Kesiapan & Kebiasaan TKA', Tipe_Pertanyaan: 'PG', Arah_Skor: 'Positif',
+        Pertanyaan: 'Situasi di Kelas: Saat latihan komputer CBT mengalami kendala, apa tindakan yang paling sering dilakukan di sekolah Anda?',
+        Opsi_Pilihan: 'Guru/pengawas segera membantu dengan tenang|Siswa diminta menunggu giliran bergantian|Dibiarkan hingga waktu latihan habis|Belum pernah latihan memakai komputer',
+        Wajib_Isi: 'TRUE'
+      },
+      {
+        No: 10, Indikator_Rapor: 'Saran & Masukan', Tipe_Pertanyaan: 'Isian', Arah_Skor: 'Positif',
+        Pertanyaan: 'Tuliskan satu saran Anda agar suasana belajar dan kenyamanan di sekolah menjadi lebih baik:',
         Opsi_Pilihan: 'Tulis saran Anda di sini...', Wajib_Isi: 'FALSE'
       }
     ];
+
+    // Sediakan slot bernomor hingga No. 50 terpetakan merata per Indikator Rapor Pendidikan
+    var blueprint50 = [
+      'D.1 Kualitas Pembelajaran', 'D.1 Kualitas Pembelajaran', 'D.1 Kualitas Pembelajaran', 'D.1 Kualitas Pembelajaran', 'D.1 Kualitas Pembelajaran', 'D.1 Kualitas Pembelajaran', 'D.1 Kualitas Pembelajaran', 'D.1 Kualitas Pembelajaran', 'D.1 Kualitas Pembelajaran',
+      'D.2 Refleksi Pembelajaran', 'D.2 Refleksi Pembelajaran', 'D.2 Refleksi Pembelajaran', 'D.2 Refleksi Pembelajaran', 'D.2 Refleksi Pembelajaran',
+      'D.3 Dukungan Sekolah', 'D.3 Dukungan Sekolah', 'D.3 Dukungan Sekolah', 'D.3 Dukungan Sekolah', 'D.3 Dukungan Sekolah',
+      'D.4 Iklim Keamanan Sekolah', 'D.4 Iklim Keamanan Sekolah', 'D.4 Iklim Keamanan Sekolah', 'D.4 Iklim Keamanan Sekolah', 'D.4 Iklim Keamanan Sekolah', 'D.4 Iklim Keamanan Sekolah', 'D.4 Iklim Keamanan Sekolah',
+      'D.6 Iklim Kesetaraan Gender', 'D.6 Iklim Kesetaraan Gender', 'D.6 Iklim Kesetaraan Gender', 'D.6 Iklim Kesetaraan Gender',
+      'D.8 Iklim Kebinekaan', 'D.8 Iklim Kebinekaan', 'D.8 Iklim Kebinekaan', 'D.8 Iklim Kebinekaan',
+      'D.10 Iklim Inklusivitas', 'D.10 Iklim Inklusivitas', 'D.10 Iklim Inklusivitas',
+      'Kesiapan & Kebiasaan TKA', 'Kesiapan & Kebiasaan TKA', 'Saran & Masukan'
+    ];
+    for (var n = 11; n <= 50; n++) {
+      var ind = blueprint50[n - 11] || 'D.1 Kualitas Pembelajaran';
+      var isIsian = (n === 50);
+      rows.push({
+        No: n,
+        Indikator_Rapor: ind,
+        Tipe_Pertanyaan: isIsian ? 'Isian' : 'Skala_Penilaian',
+        Arah_Skor: 'Positif',
+        Pertanyaan: '',
+        Opsi_Pilihan: '',
+        Wajib_Isi: isIsian ? 'FALSE' : 'TRUE'
+      });
+    }
+
     var guideRows = [
+      { Kolom: 'Kapasitas 50 Soal', Aturan_Pengisian: 'Baris No. 1–10 adalah contoh siap pakai; baris No. 11–50 sudah disiapkan pemetaan Indikator Rapor Pendidikan. Baris yang kolom "Pertanyaan"-nya masih kosong otomatis dilewati saat impor.' },
+      { Kolom: 'Indikator_Rapor', Aturan_Pengisian: 'Gunakan kode resmi Rapor Pendidikan SD agar analisis akurat: D.1 Kualitas Pembelajaran | D.2 Refleksi Pembelajaran | D.3 Dukungan Sekolah | D.4 Iklim Keamanan Sekolah | D.6 Iklim Kesetaraan Gender | D.8 Iklim Kebinekaan | D.10 Iklim Inklusivitas | Kesiapan & Kebiasaan TKA | Saran & Masukan' },
       { Kolom: 'Tipe_Pertanyaan', Aturan_Pengisian: 'Isi salah satu: Skala_Penilaian | PG | PG_Kompleks | Isian' },
-      { Kolom: 'Opsi_Pilihan', Aturan_Pengisian: 'Pisahkan tiap pilihan jawaban dengan garis tegak (|), misal: Sangat Baik|Baik|Cukup|Kurang. Untuk Isian tulis teks placeholder.' },
-      { Kolom: 'Wajib_Isi', Aturan_Pengisian: 'Isi TRUE jika responden wajib menjawab, atau FALSE jika boleh dikosongkan.' }
+      { Kolom: 'Arah_Skor', Aturan_Pengisian: 'Positif (jawaban Setuju/Selalu bernilai tinggi) atau Negatif (pernyataan masalah/bullying, jawaban Sering/Selalu otomatis dibalik agar skor tidak keliru).' },
+      { Kolom: 'Opsi_Pilihan', Aturan_Pengisian: 'Untuk Skala_Penilaian boleh dikosongkan (otomatis Setuju 1–4), cukup ketik SETUJU, cukup ketik FREKUENSI (Tidak Pernah..Selalu), atau tulis label custom dipisah tanda |. Untuk PG/PG_Kompleks wajib minimal 2 opsi dipisah |.' },
+      { Kolom: 'Wajib_Isi', Aturan_Pengisian: 'Isi TRUE jika responden wajib mengisi, atau FALSE jika opsional (misal saran akhir).' }
     ];
 
     var ws = window.XLSX.utils.json_to_sheet(rows);
-    ws['!cols'] = [{ wch: 5 }, { wch: 24 }, { wch: 18 }, { wch: 54 }, { wch: 48 }, { wch: 10 }];
+    ws['!cols'] = [{ wch: 5 }, { wch: 28 }, { wch: 18 }, { wch: 11 }, { wch: 56 }, { wch: 34 }, { wch: 10 }];
     var wsGuide = window.XLSX.utils.json_to_sheet(guideRows);
-    wsGuide['!cols'] = [{ wch: 20 }, { wch: 90 }];
+    wsGuide['!cols'] = [{ wch: 22 }, { wch: 104 }];
 
     var wb = window.XLSX.utils.book_new();
     window.XLSX.utils.book_append_sheet(wb, ws, 'Pertanyaan_Survei');
-    window.XLSX.utils.book_append_sheet(wb, wsGuide, 'Panduan_Pengisian');
-    window.XLSX.writeFile(wb, 'Template_Survei_Lingkungan_2027.xlsx');
+    window.XLSX.utils.book_append_sheet(wb, wsGuide, 'Panduan_50_Soal_Rapor');
+    window.XLSX.writeFile(wb, 'Template_Survei_50_Soal_Rapor_Pendidikan_2027.xlsx');
   }
 
   return {

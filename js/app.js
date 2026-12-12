@@ -39,6 +39,7 @@
     chartInstances: {},
     proktorTimer: null,
     examTimer: null,
+    surveyTimer: null,
     autosaveTimer: null,
     lastActivityTs: Date.now()
   };
@@ -286,6 +287,7 @@
   function stopBackgroundTimers() {
     if (state.proktorTimer) { clearInterval(state.proktorTimer); state.proktorTimer = null; }
     if (state.examTimer) { clearInterval(state.examTimer); state.examTimer = null; }
+    if (state.surveyTimer) { clearInterval(state.surveyTimer); state.surveyTimer = null; }
     if (state.autosaveTimer) { clearInterval(state.autosaveTimer); state.autosaveTimer = null; }
   }
 
@@ -1218,11 +1220,11 @@
         btnHtml +
       '</div>';
     });
-    surveis.forEach(function (sv) {
+    surveis.filter(function (sv) { return sv.boleh_mengisi !== false; }).forEach(function (sv) {
       var isDone = sv.status_respon_saya === 'Selesai';
-      html += '<div class="row between mb-12" style="padding:12px;border:1px solid var(--border-color);border-radius:12px;background:var(--kpi-purple-bg)">' +
-        '<div><strong>' + esc(sv.judul_survei) + '</strong><div class="text-sm text-muted">Survei Lingkungan • Progres ' + sv.progres_saya + '%</div></div>' +
-        (isDone ? '<span class="badge badge-ok">Selesai</span>' : '<button class="btn btn-navy btn-sm" data-start-survey="' + esc(sv.id_survei) + '">Isi Survei</button>') +
+      html += '<div class="row between mb-12" style="padding:12px;border:1px solid var(--border-color);border-radius:12px;background:var(--kpi-blue-bg)">' +
+        '<div><strong>' + esc(sv.judul_survei) + '</strong><div class="text-sm text-muted">Sulingjar CBT • ' + (sv.jumlah_pertanyaan || 0) + ' butir • ' + (sv.durasi_menit || 45) + ' mnt • Progres ' + sv.progres_saya + '%</div></div>' +
+        (isDone ? '<span class="badge badge-ok">Selesai</span>' : '<button class="btn btn-primary btn-sm" data-start-survey="' + esc(sv.id_survei) + '">' + (sv.progres_saya > 0 ? 'Lanjutkan' : 'Mulai Survei') + '</button>') +
       '</div>';
     });
     return html || '<div class="empty-state"><p>Belum ada ujian atau survei aktif untuk Anda.</p></div>';
@@ -3330,24 +3332,46 @@
   }
 
   // ============================================
-  // HALAMAN 7: MODUL SURVEI LINGKUNGAN BELAJAR (TERISOLASI)
+  // HALAMAN 7: MODUL SURVEI LINGKUNGAN BELAJAR (CBT RESMI & RAPOR PENDIDIKAN)
   // ============================================
+  var RAPOR_INDIKATOR_LIST = [
+    'D.1 Kualitas Pembelajaran',
+    'D.2 Refleksi Pembelajaran',
+    'D.3 Dukungan Sekolah',
+    'D.4 Iklim Keamanan Sekolah',
+    'D.6 Iklim Kesetaraan Gender',
+    'D.8 Iklim Kebinekaan',
+    'D.10 Iklim Inklusivitas',
+    'Kesiapan & Kebiasaan TKA',
+    'Kualitas Paket Soal TKA',
+    'Saran & Masukan'
+  ];
+
   function renderSurveiModule(c) {
     var role = state.boot.user.role;
     var isAdmin = role === 'Super Admin';
+    var surveis = state.boot.surveis || [];
+    var fillableSurveis = surveis.filter(function (sv) {
+      return sv.boleh_mengisi !== undefined ? sv.boleh_mengisi : true;
+    });
 
-    var tabs = [{ id: 'daftar', label: 'Daftar & Isi Survei' }];
+    var tabs = [];
+    if (role === 'Siswa' || isAdmin || fillableSurveis.length) {
+      tabs.push({ id: 'daftar', label: 'Daftar & Isi Survei' });
+    }
     if (isAdmin) tabs.push({ id: 'kelola', label: 'Kelola & Impor Survei' });
     if (isAdmin || role === 'Guru') tabs.push({ id: 'monitoring', label: 'Monitoring Responden' });
-    tabs.push({ id: 'analisis', label: 'Rekap, Analisis & Kerahasiaan' });
+    tabs.push({ id: 'analisis', label: 'Rapor Pendidikan & Rekap' });
 
-    if (!tabs.some(function (t) { return t.id === state.subTab.survei; })) state.subTab.survei = 'daftar';
+    if (!tabs.some(function (t) { return t.id === state.subTab.survei; })) {
+      state.subTab.survei = (role === 'Guru' && !fillableSurveis.length) ? 'monitoring' : tabs[0].id;
+    }
 
     c.innerHTML =
-      '<div class="card mb-20" style="border-left:4px solid #8B5CF6">' +
+      '<div class="card mb-20" style="border-left:4px solid var(--brand-accent)">' +
         '<div class="row between">' +
-          '<div><h3 style="font-size:18px">Modul Survei Lingkungan Belajar</h3><p class="text-sm text-muted" style="margin:2px 0 0">Penyimpanan, pengaturan, dan laporan survei terisolasi sepenuhnya dari data nilai ujian TKA.</p></div>' +
-          '<span class="badge badge-purple">Data Terisolasi</span>' +
+          '<div><h3 style="font-size:18px">Survei Lingkungan Belajar (Simulasi CBT Sulingjar &amp; Rapor Pendidikan)</h3><p class="text-sm text-muted" style="margin:2px 0 0">Alur pengerjaan formal seperti TKA/ANBK sesungguhnya dengan pemetaan Indikator Rapor Pendidikan SD (D.1–D.10) serta penyimpanan terisolasi.</p></div>' +
+          '<span class="badge badge-info">Rapor Pendidikan • Terisolasi</span>' +
         '</div>' +
       '</div>' +
       '<div class="tabs">' +
@@ -3362,21 +3386,25 @@
     });
 
     var body = document.getElementById('surveiTabBody');
-    var surveis = state.boot.surveis || [];
 
     if (state.subTab.survei === 'daftar') {
       body.innerHTML = '<div class="grid-2">' +
-        (surveis.length ? surveis.map(function (sv) {
+        (fillableSurveis.length ? fillableSurveis.map(function (sv) {
           var isDone = sv.status_respon_saya === 'Selesai';
           return '<div class="card card-hover">' +
-            '<div class="row between mb-12"><span class="badge badge-purple">' + esc(sv.mode_rahasia) + '</span><span class="badge ' + (isDone ? 'badge-ok' : 'badge-warn') + '">' + esc(sv.status_respon_saya.replace('_', ' ')) + '</span></div>' +
+            '<div class="row between mb-12">' +
+              '<span class="badge badge-info">' + esc(sv.mode_rahasia || 'Anonim') + '</span>' +
+              '<span class="badge ' + (isDone ? 'badge-ok' : 'badge-warn') + '">' + esc((sv.status_respon_saya || 'Belum_Mulai').replace('_', ' ')) + '</span>' +
+            '</div>' +
             '<h3 style="margin-bottom:6px">' + esc(sv.judul_survei) + '</h3>' +
             '<p class="text-sm text-muted mb-12">' + esc(sv.deskripsi) + '</p>' +
-            '<div class="text-sm mb-12">Progres Anda: <b>' + sv.progres_saya + '%</b> (' + sv.jumlah_pertanyaan + ' pertanyaan)</div>' +
-            '<div class="prog-track mb-16"><div class="prog-fill" style="width:' + sv.progres_saya + '%;background:#8B5CF6"></div></div>' +
-            (isDone ? '<button class="btn btn-sm" disabled>Sudah Mengisi</button>' : '<button class="btn btn-primary" data-start-survey="' + esc(sv.id_survei) + '">' + (sv.progres_saya > 0 ? 'Lanjutkan Mengisi' : 'Mulai Mengisi Survei') + '</button>') +
+            '<div class="text-sm mb-12"><b>' + (sv.jumlah_pertanyaan || 0) + '</b> butir • Waktu <b>' + (sv.durasi_menit || 45) + ' menit</b> • Progres: <b>' + (sv.progres_saya || 0) + '%</b></div>' +
+            '<div class="prog-track mb-16"><div class="prog-fill" style="width:' + (sv.progres_saya || 0) + '%"></div></div>' +
+            (isDone
+              ? '<button class="btn btn-sm" disabled>Sudah Diselesaikan</button>'
+              : '<button class="btn btn-primary" data-start-survey="' + esc(sv.id_survei) + '">' + (sv.progres_saya > 0 ? 'Lanjutkan Sulingjar CBT' : 'Mulai Sulingjar CBT') + '</button>') +
           '</div>';
-        }).join('') : '<div class="card empty-state"><p>Belum ada survei aktif untuk kelompok responden Anda.</p></div>') +
+        }).join('') : '<div class="card empty-state"><p>Belum ada survei aktif untuk kelompok responden Anda. Untuk melihat status siswa atau hasil Rapor Pendidikan, buka tab <b>Monitoring</b> atau <b>Rapor Pendidikan &amp; Rekap</b>.</p></div>') +
       '</div>';
 
       body.querySelectorAll('[data-start-survey]').forEach(function (b) {
@@ -3393,99 +3421,314 @@
 
   function promptStartSurvey(idSurvei) {
     var sv = (state.boot.surveis || []).find(function (x) { return x.id_survei === idSurvei; });
-    if (sv && sv.wajib_token) {
-      openModal(
-        'Token Akses Survei',
-        '<form id="svTokForm"><div class="field"><label>Masukkan Token Survei</label><input class="input" id="svTokInp" required></div><div id="svTokErr" class="field-err mb-12"></div><button class="btn btn-primary" type="submit" style="width:100%">Masuk Survei</button></form>',
-        null, false
-      );
-      document.getElementById('svTokForm').onsubmit = async function (e) {
-        e.preventDefault();
-        var r = await ApiClient.call('startSurvei', { id_survei: idSurvei, token_survei: document.getElementById('svTokInp').value.trim().toUpperCase() });
-        if (!r.success) { document.getElementById('svTokErr').textContent = r.message; return; }
-        closeModal();
-        launchSurveyRunner(r.data);
-      };
-    } else {
-      ApiClient.call('startSurvei', { id_survei: idSurvei, token_survei: '' }).then(function (r) {
-        if (!r.success) { toast(r.message, 'err'); return; }
-        launchSurveyRunner(r.data);
-      });
+    var user = (state.boot && state.boot.user) || {};
+    if (!sv) return;
+    if (!sv.jumlah_pertanyaan) {
+      toast('Survei ini belum memiliki daftar pertanyaan.', 'warn');
+      return;
     }
+
+    openModal(
+      'Konfirmasi Data Peserta — Survei Lingkungan Belajar',
+      '<div class="badge badge-info mb-16" style="padding:10px 14px;border-radius:10px;white-space:normal;display:flex">' +
+        'Tampilan pengerjaan dibuat menyerupai pelaksanaan <b>TKA / ANBK Sulingjar sesungguhnya</b>. Tidak ada jawaban benar atau salah; identitas Anda dijaga sesuai mode kerahasiaan.' +
+      '</div>' +
+      '<div class="card mb-16" style="background:var(--bg-subtle);padding:14px">' +
+        '<div class="grid-2" style="gap:10px;font-size:13.5px">' +
+          '<div><span class="text-muted">Nama Peserta</span><div><b>' + esc(user.nama) + '</b></div></div>' +
+          '<div><span class="text-muted">Username / NISN</span><div><code>' + esc(user.username) + '</code></div></div>' +
+          '<div><span class="text-muted">Kelas / Peran</span><div><b>' + esc(user.kelas_rombel || user.role) + '</b></div></div>' +
+          '<div><span class="text-muted">Sekolah</span><div><b>' + esc(user.nama_sekolah || 'Pusat') + '</b></div></div>' +
+          '<div><span class="text-muted">Paket Survei</span><div><b>' + esc(sv.judul_survei) + '</b></div></div>' +
+          '<div><span class="text-muted">Jumlah &amp; Waktu</span><div><b>' + (sv.jumlah_pertanyaan || 0) + ' butir • ' + (sv.durasi_menit || 45) + ' menit</b></div></div>' +
+        '</div>' +
+      '</div>' +
+      '<form id="svConfirmForm">' +
+        (sv.wajib_token ? '<div class="field"><label>Token Survei (Minta kepada Guru/Pengawas)</label><input class="input" id="svTokInp" placeholder="Masukkan token survei..." style="text-transform:uppercase;font-weight:700" required></div>' : '') +
+        '<label class="mb-16" style="display:flex;align-items:flex-start;gap:8px;cursor:pointer;font-size:13.5px">' +
+          '<input type="checkbox" id="svReadyChk" required style="margin-top:3px">' +
+          '<span>Data peserta di atas sudah benar dan saya siap mengisi Survei Lingkungan Belajar secara jujur.</span>' +
+        '</label>' +
+        '<div id="svTokErr" class="field-err mb-12"></div>' +
+        '<button class="btn btn-primary" id="svStartConfirmBtn" type="submit" style="width:100%">Mulai Mengerjakan</button>' +
+      '</form>',
+      null,
+      false
+    );
+
+    document.getElementById('svConfirmForm').onsubmit = async function (e) {
+      e.preventDefault();
+      var btn = document.getElementById('svStartConfirmBtn');
+      var errEl = document.getElementById('svTokErr');
+      var tokEl = document.getElementById('svTokInp');
+      errEl.textContent = '';
+      btn.disabled = true;
+      btn.textContent = 'Menyiapkan ruang survei...';
+      var r = await ApiClient.call('startSurvei', {
+        id_survei: idSurvei,
+        token_survei: tokEl ? tokEl.value.trim().toUpperCase() : ''
+      });
+      if (!r.success) {
+        btn.disabled = false;
+        btn.textContent = 'Mulai Mengerjakan';
+        errEl.textContent = r.message;
+        return;
+      }
+      closeModal();
+      launchSurveyRunner(r.data, false);
+    };
   }
 
-  function launchSurveyRunner(data) {
+  function launchSurveyRunner(data, isPreview) {
+    stopBackgroundTimers();
+    var previewFlag = !!isPreview;
+    var durMenit = Math.max(5, Number((data.survei && data.survei.durasi_menit) || 45) || 45);
+    var totalSec = durMenit * 60;
+    var elapsedSec = data.waktu_mulai ? Math.max(0, Math.floor((Date.now() - new Date(data.waktu_mulai).getTime()) / 1000)) : 0;
+    var initialLeft = previewFlag ? totalSec : Math.max(300, totalSec - elapsedSec);
+
+    var localKey = 'cbt_sv_local_' + ((data.survei && data.survei.id_survei) || 'sv');
+    var savedLocal = null;
+    if (!previewFlag) {
+      try { savedLocal = JSON.parse(localStorage.getItem(localKey) || 'null'); } catch (e) {}
+    }
+
     state.surveyRun = {
-      id_respon: data.id_respon,
+      id_respon: data.id_respon || 'PREVIEW',
       survei: data.survei,
-      pertanyaan: data.pertanyaan,
-      jawaban: data.jawaban || {},
-      progres: data.progres_persen || 0
+      pertanyaan: data.pertanyaan || [],
+      jawaban: Object.assign({}, data.jawaban || {}, (savedLocal && savedLocal.jawaban) || {}),
+      ragu: Object.assign({}, (savedLocal && savedLocal.ragu) || {}),
+      idx: (savedLocal && Number(savedLocal.idx)) ? Math.min(Number(savedLocal.idx), Math.max(0, (data.pertanyaan || []).length - 1)) : 0,
+      fontSize: 15,
+      sisaDetik: initialLeft,
+      progres: data.progres_persen || 0,
+      dirty: false,
+      dirtyChanges: 0,
+      isPreview: previewFlag
     };
+
+    function isAnswered(val) {
+      return Array.isArray(val) ? val.length > 0 : String(val !== undefined && val !== null ? val : '').trim() !== '';
+    }
 
     function calcProg() {
       var tot = state.surveyRun.pertanyaan.length;
       if (!tot) return 0;
       var ans = state.surveyRun.pertanyaan.filter(function (q) {
-        var v = state.surveyRun.jawaban[q.id_tanya];
-        return Array.isArray(v) ? v.length > 0 : String(v || '').trim() !== '';
+        return isAnswered(state.surveyRun.jawaban[q.id_tanya]);
       }).length;
       return Math.round((ans / tot) * 100);
     }
 
-    async function saveSurveyAuto() {
+    function persistSvLocal() {
+      if (previewFlag || !state.surveyRun) return;
+      try {
+        localStorage.setItem(localKey, JSON.stringify({
+          idx: state.surveyRun.idx,
+          jawaban: state.surveyRun.jawaban,
+          ragu: state.surveyRun.ragu
+        }));
+      } catch (e) {}
+    }
+
+    async function saveSurveyAuto(force) {
+      if (previewFlag || !state.surveyRun) return;
+      if (!force && !state.surveyRun.dirty) return;
+      var pill = document.getElementById('svSaveStatus');
       var res = await ApiClient.call('autosaveSurvei', {
         id_respon: state.surveyRun.id_respon,
         jawaban: state.surveyRun.jawaban
       });
-      var el = document.getElementById('svSaveStatus');
-      if (el && res.success) el.textContent = 'Tersimpan otomatis (' + res.data.progres_persen + '%)';
+      if (res.success && pill) {
+        state.surveyRun.dirty = false;
+        state.surveyRun.dirtyChanges = 0;
+        pill.className = 'badge badge-ok';
+        pill.textContent = 'Tersimpan otomatis (' + res.data.progres_persen + '%)';
+      } else if (!res.success && pill) {
+        pill.className = 'badge badge-warn';
+        pill.textContent = 'Disimpan lokal';
+      }
+    }
+
+    function fmtSvTime(sec) {
+      var m = Math.floor(sec / 60);
+      var s = sec % 60;
+      return String(m).padStart(2, '0') + ':' + String(s).padStart(2, '0');
+    }
+
+    function openFinalSubmitDialog(autoExpired) {
+      var sr = state.surveyRun;
+      if (!sr) return;
+      if (sr.isPreview) {
+        toast('Mode pratinjau CBT selesai.', 'info');
+        stopBackgroundTimers();
+        state.surveyRun = null;
+        renderAppShell();
+        return;
+      }
+
+      var missingIdx = [];
+      var raguCount = 0;
+      var ansCount = 0;
+      sr.pertanyaan.forEach(function (q, i) {
+        if (sr.ragu[q.id_tanya]) raguCount++;
+        if (isAnswered(sr.jawaban[q.id_tanya])) ansCount++;
+        else if (q.wajib_isi) missingIdx.push(i + 1);
+      });
+
+      if (!autoExpired && missingIdx.length) {
+        openModal(
+          'Periksa Kembali Jawaban Anda',
+          '<div class="badge badge-warn mb-12" style="padding:10px 14px;border-radius:10px;white-space:normal;display:flex">' +
+            'Masih ada <b>' + missingIdx.length + '</b> pertanyaan wajib yang belum diisi (Nomor: ' + missingIdx.slice(0, 12).join(', ') + (missingIdx.length > 12 ? ', ...' : '') + '). Silakan lengkapi sebelum mengumpulkan.' +
+          '</div>' +
+          '<button type="button" class="btn btn-primary" id="btnJumpMissingSv" style="width:100%">Menuju Pertanyaan Kosong Pertama (No. ' + missingIdx[0] + ')</button>',
+          null, false
+        );
+        document.getElementById('btnJumpMissingSv').onclick = function () {
+          sr.idx = missingIdx[0] - 1;
+          closeModal();
+          drawRunner();
+        };
+        return;
+      }
+
+      if (autoExpired) {
+        executeSubmitSurvey();
+        return;
+      }
+
+      openModal(
+        'Konfirmasi Pengumpulan Survei',
+        '<div class="card mb-16" style="background:var(--bg-subtle);padding:14px">' +
+          '<div class="grid-3" style="text-align:center">' +
+            '<div><div class="text-sm text-muted">Terjawab</div><strong style="font-size:20px;color:#10B981">' + ansCount + '/' + sr.pertanyaan.length + '</strong></div>' +
+            '<div><div class="text-sm text-muted">Ragu-ragu</div><strong style="font-size:20px;color:#F59E0B">' + raguCount + '</strong></div>' +
+            '<div><div class="text-sm text-muted">Belum Diisi</div><strong style="font-size:20px;color:#64748B">' + (sr.pertanyaan.length - ansCount) + '</strong></div>' +
+          '</div>' +
+        '</div>' +
+        '<form id="svFinalChkForm">' +
+          '<label class="mb-16" style="display:flex;align-items:flex-start;gap:8px;cursor:pointer;font-size:13.5px">' +
+            '<input type="checkbox" id="svConfirmEndChk" required style="margin-top:3px">' +
+            '<span>Saya telah memeriksa seluruh jawaban dan yakin untuk mengakhiri Survei Lingkungan Belajar ini.</span>' +
+          '</label>' +
+          '<div class="row" style="gap:10px">' +
+            '<button type="button" class="btn" onclick="document.getElementById(\'modalCloseBtn\').click()" style="flex:1">Kembali Cek</button>' +
+            '<button type="submit" class="btn btn-success" id="btnSvFinalYes" style="flex:1">Selesai &amp; Kumpulkan</button>' +
+          '</div>' +
+        '</form>',
+        null, false
+      );
+
+      document.getElementById('svFinalChkForm').onsubmit = function (ev) {
+        ev.preventDefault();
+        closeModal();
+        executeSubmitSurvey();
+      };
+    }
+
+    async function executeSubmitSurvey() {
+      var sr = state.surveyRun;
+      if (!sr) return;
+      var res = await ApiClient.call('submitSurvei', { id_respon: sr.id_respon, jawaban: sr.jawaban });
+      if (!res.success) { toast(res.message, 'err'); return; }
+      try { localStorage.removeItem(localKey); } catch (e) {}
+      stopBackgroundTimers();
+      state.surveyRun = null;
+      toast(res.message);
+      await refreshBoot(true);
+      renderAppShell();
     }
 
     function drawRunner() {
       var sr = state.surveyRun;
+      if (!sr || !sr.pertanyaan.length) return;
       sr.progres = calcProg();
+      var q = sr.pertanyaan[sr.idx];
+      var cur = sr.jawaban[q.id_tanya];
+      var isDoubt = !!sr.ragu[q.id_tanya];
+      var answeredCount = sr.pertanyaan.filter(function (it) { return isAnswered(sr.jawaban[it.id_tanya]); }).length;
+
+      var bodyOptsHtml = '';
+      if (q.tipe_pertanyaan === 'Skala_Penilaian') {
+        var labels = (q.opsi_atau_skala && q.opsi_atau_skala.labels) || ['Sangat Tidak Setuju', 'Tidak Setuju', 'Setuju', 'Sangat Setuju'];
+        var keys = ['A', 'B', 'C', 'D', 'E'];
+        bodyOptsHtml = labels.map(function (lbl, li) {
+          var val = String(li + 1);
+          var sel = (String(cur) === val);
+          return '<div class="option-card ' + (sel ? 'selected' : '') + '" data-sv-q="' + esc(q.id_tanya) + '" data-sv-val="' + val + '" data-sv-multi="0">' +
+            '<div class="option-key">' + esc(keys[li] || val) + '</div>' +
+            '<div style="font-size:' + sr.fontSize + 'px;flex:1">' + esc(lbl) + '</div>' +
+          '</div>';
+        }).join('');
+      } else if (q.tipe_pertanyaan === 'PG' || q.tipe_pertanyaan === 'PG_Kompleks') {
+        var opts = (q.opsi_atau_skala && q.opsi_atau_skala.options) || [];
+        var isMulti = q.tipe_pertanyaan === 'PG_Kompleks';
+        var letters = ['A', 'B', 'C', 'D', 'E', 'F'];
+        bodyOptsHtml = (isMulti ? '<div class="text-sm text-muted mb-12"><i>Pilih boleh lebih dari satu jawaban yang paling sesuai:</i></div>' : '') +
+          opts.map(function (op, oi) {
+            var sel = isMulti ? (Array.isArray(cur) && cur.indexOf(op) > -1) : (String(cur) === op);
+            return '<div class="option-card ' + (sel ? 'selected' : '') + '" data-sv-q="' + esc(q.id_tanya) + '" data-sv-val="' + esc(op) + '" data-sv-multi="' + (isMulti ? '1' : '0') + '">' +
+              '<div class="option-key">' + (isMulti ? (sel ? '✓' : '☐') : (letters[oi] || (oi + 1))) + '</div>' +
+              '<div style="font-size:' + sr.fontSize + 'px;flex:1">' + esc(op) + '</div>' +
+            '</div>';
+          }).join('');
+      } else {
+        var ph = (q.opsi_atau_skala && q.opsi_atau_skala.placeholder) || 'Tuliskan jawaban Anda di sini...';
+        bodyOptsHtml = '<div class="field"><label>Jawaban Uraian Anda:</label><textarea class="textarea" id="svTextArea" rows="5" placeholder="' + esc(ph) + '" style="font-size:' + sr.fontSize + 'px">' + esc(cur || '') + '</textarea></div>';
+      }
+
       root.innerHTML =
-        '<div class="exam-bar" style="background:#5B21B6">' +
-          '<div><strong>' + esc(sr.survei.judul_survei) + '</strong><div style="font-size:12px;opacity:.85">Mode Kerahasiaan: ' + esc(sr.survei.mode_rahasia) + '</div></div>' +
+        '<div class="exam-bar">' +
+          '<div><strong>' + esc(sr.survei.judul_survei) + '</strong>' +
+            '<div style="font-size:12px;opacity:.85">' +
+              (sr.isPreview ? '<span class="badge badge-warn" style="margin-right:6px">PRATINJAU ADMIN</span>' : '<span class="badge badge-info" style="margin-right:6px">SULINGJAR CBT</span>') +
+              'Mode: ' + esc(sr.survei.mode_rahasia || 'Anonim') + ' • ' + sr.pertanyaan.length + ' Butir' +
+            '</div>' +
+          '</div>' +
           '<div class="row">' +
-            '<span class="badge badge-ok" id="svSaveStatus">Progres ' + sr.progres + '%</span>' +
-            '<button class="btn btn-sm" id="svExitBtn">Simpan &amp; Kembali</button>' +
+            '<span class="badge badge-ok" id="svSaveStatus">' + (sr.isPreview ? 'Mode Pratinjau' : ('Tersimpan (' + sr.progres + '%)')) + '</span>' +
+            '<button class="btn btn-sm" id="btnSvFontMinus">A-</button><button class="btn btn-sm" id="btnSvFontPlus">A+</button>' +
+            '<div class="exam-timer" id="svTimerTxt">' + fmtSvTime(sr.sisaDetik) + '</div>' +
           '</div>' +
         '</div>' +
-        '<div style="max-width:860px;margin:20px auto;padding:0 16px 40px">' +
-          '<div class="card mb-20">' +
-            '<div class="row between mb-12"><strong>Indikator Progres Pengisian</strong><b>' + sr.progres + '%</b></div>' +
-            '<div class="prog-track"><div class="prog-fill" style="width:' + sr.progres + '%;background:#8B5CF6"></div></div>' +
+        '<div class="exam-layout">' +
+          '<div class="card">' +
+            '<div class="row between mb-16" style="gap:8px;flex-wrap:wrap">' +
+              '<h2 style="font-size:18px">Butir No. ' + (sr.idx + 1) + ' <span class="text-sm text-muted">dari ' + sr.pertanyaan.length + '</span></h2>' +
+              '<div class="row" style="gap:6px">' +
+                '<span class="badge badge-info">' + esc(q.dimensi_aspek) + '</span>' +
+                (q.wajib_isi ? '<span class="badge badge-draft">Wajib</span>' : '<span class="badge badge-draft">Opsional</span>') +
+              '</div>' +
+            '</div>' +
+            '<div class="soal-text-body" style="font-size:' + sr.fontSize + 'px;margin-bottom:20px">' + formatSoalText(q.teks_pertanyaan) + '</div>' +
+            '<div>' + bodyOptsHtml + '</div>' +
+            '<div class="row between mt-12" style="padding-top:16px;border-top:1px solid var(--border-color);gap:8px;flex-wrap:wrap">' +
+              '<button class="btn" id="btnSvPrev" ' + (sr.idx === 0 ? 'disabled' : '') + '>← Sebelumnya</button>' +
+              '<button class="btn btn-amber" id="btnSvDoubt">' + (isDoubt ? 'Batal Ragu-Ragu' : 'Tandai Ragu-Ragu') + '</button>' +
+              (sr.idx < sr.pertanyaan.length - 1
+                ? '<button class="btn btn-primary" id="btnSvNext">Selanjutnya →</button>'
+                : '<button class="btn btn-success" id="btnSvFinish">' + (sr.isPreview ? 'Tutup Pratinjau' : 'Selesai &amp; Kumpulkan') + '</button>') +
+            '</div>' +
           '</div>' +
-          sr.pertanyaan.map(function (q, idx) {
-            var cur = sr.jawaban[q.id_tanya];
-            var body = '';
-            if (q.tipe_pertanyaan === 'Skala_Penilaian') {
-              var labels = (q.opsi_atau_skala && q.opsi_atau_skala.labels) || ['1', '2', '3', '4'];
-              body = '<div class="likert-row">' + labels.map(function (lbl, li) {
-                var val = String(li + 1);
-                return '<button type="button" class="likert-btn ' + (String(cur) === val ? 'selected' : '') + '" data-sv-q="' + esc(q.id_tanya) + '" data-sv-val="' + val + '"><div style="font-size:16px;font-weight:800">' + val + '</div><div>' + esc(lbl) + '</div></button>';
-              }).join('') + '</div>';
-            } else if (q.tipe_pertanyaan === 'PG' || q.tipe_pertanyaan === 'PG_Kompleks') {
-              var opts = (q.opsi_atau_skala && q.opsi_atau_skala.options) || [];
-              var isMulti = q.tipe_pertanyaan === 'PG_Kompleks';
-              body = opts.map(function (op) {
-                var sel = isMulti ? (Array.isArray(cur) && cur.indexOf(op) > -1) : (String(cur) === op);
-                return '<div class="option-card ' + (sel ? 'selected' : '') + '" data-sv-q="' + esc(q.id_tanya) + '" data-sv-val="' + esc(op) + '" data-sv-multi="' + (isMulti ? '1' : '0') + '">' +
-                  '<div class="option-key">' + (sel ? '✓' : '○') + '</div><div>' + esc(op) + '</div></div>';
-              }).join('');
-            } else {
-              body = '<textarea class="textarea" data-sv-text="' + esc(q.id_tanya) + '" placeholder="Tuliskan jawaban Anda...">' + esc(cur || '') + '</textarea>';
-            }
-
-            return '<div class="card mb-16">' +
-              '<div class="row between mb-12"><span class="badge badge-purple">' + esc(q.dimensi_aspek) + '</span><span class="text-sm text-muted">Pertanyaan ' + (idx + 1) + '</span></div>' +
-              '<p style="font-weight:600;margin:0 0 12px">' + esc(q.teks_pertanyaan) + (q.wajib_isi ? ' <span style="color:var(--danger)">*</span>' : '') + '</p>' +
-              body +
-            '</div>';
-          }).join('') +
-          '<button class="btn btn-primary btn-lg" id="btnSubmitSurvei" style="width:100%;background:#7C3AED;border-color:#7C3AED">Kirim Jawaban Survei</button>' +
+          '<div class="card" style="height:fit-content">' +
+            '<div class="row between mb-12"><h3 style="margin:0">Daftar Nomor</h3><span class="text-sm text-muted"><b>' + answeredCount + '</b>/' + sr.pertanyaan.length + '</span></div>' +
+            '<div class="q-map-grid mb-12">' +
+              sr.pertanyaan.map(function (item, idx) {
+                var hasAns = isAnswered(sr.jawaban[item.id_tanya]);
+                var cls = idx === sr.idx ? 'current ' : '';
+                if (sr.ragu[item.id_tanya]) cls += 'doubt';
+                else if (hasAns) cls += 'answered';
+                return '<button type="button" class="q-tile ' + cls + '" data-sv-jump="' + idx + '">' + (idx + 1) + '</button>';
+              }).join('') +
+            '</div>' +
+            '<div class="text-sm text-muted mb-16" style="font-size:11.5px;display:flex;gap:10px;flex-wrap:wrap">' +
+              '<span>🟩 Terjawab</span><span>🟨 Ragu</span><span>⬜ Kosong</span>' +
+            '</div>' +
+            '<button type="button" class="btn btn-success mb-12" id="btnSvFinishSide" style="width:100%">' + (sr.isPreview ? 'Selesai Pratinjau' : 'Kumpulkan Survei') + '</button>' +
+            '<button type="button" class="btn btn-sm" id="svExitBtn" style="width:100%">' + (sr.isPreview ? 'Kembali ke Kelola Survei' : 'Simpan &amp; Lanjutkan Nanti') + '</button>' +
+          '</div>' +
         '</div>';
 
       root.querySelectorAll('[data-sv-q]').forEach(function (btn) {
@@ -3501,60 +3744,98 @@
           } else {
             sr.jawaban[qid] = val;
           }
+          sr.dirty = true;
+          sr.dirtyChanges = (sr.dirtyChanges || 0) + 1;
+          persistSvLocal();
           drawRunner();
-          saveSurveyAuto();
+          if (sr.dirtyChanges >= 5) saveSurveyAuto(true);
         };
       });
 
-      root.querySelectorAll('[data-sv-text]').forEach(function (ta) {
-        ta.onblur = function () {
-          sr.jawaban[ta.getAttribute('data-sv-text')] = ta.value;
-          saveSurveyAuto();
+      var ta = document.getElementById('svTextArea');
+      if (ta) {
+        ta.oninput = function () {
+          sr.jawaban[q.id_tanya] = ta.value;
+          sr.dirty = true;
+          persistSvLocal();
         };
-      });
+      }
 
-      document.getElementById('svExitBtn').onclick = async function () {
-        await saveSurveyAuto();
-        state.surveyRun = null;
-        await refreshBoot(true);
-        renderAppShell();
+      document.getElementById('btnSvFontMinus').onclick = function () { sr.fontSize = Math.max(13, sr.fontSize - 1); drawRunner(); };
+      document.getElementById('btnSvFontPlus').onclick = function () { sr.fontSize = Math.min(22, sr.fontSize + 1); drawRunner(); };
+      document.getElementById('btnSvDoubt').onclick = function () {
+        sr.ragu[q.id_tanya] = !sr.ragu[q.id_tanya];
+        persistSvLocal();
+        drawRunner();
       };
-
-      document.getElementById('btnSubmitSurvei').onclick = async function () {
-        var missing = sr.pertanyaan.filter(function (q) {
-          if (!q.wajib_isi) return false;
-          var v = sr.jawaban[q.id_tanya];
-          return Array.isArray(v) ? v.length === 0 : String(v || '').trim() === '';
-        });
-        if (missing.length) {
-          toast('Masih ada ' + missing.length + ' pertanyaan wajib yang belum diisi.', 'warn');
-          return;
-        }
-        var res = await ApiClient.call('submitSurvei', { id_respon: sr.id_respon, jawaban: sr.jawaban });
-        if (!res.success) { toast(res.message, 'err'); return; }
-        toast(res.message);
+      var pBtn = document.getElementById('btnSvPrev');
+      if (pBtn) pBtn.onclick = function () {
+        sr.idx--;
+        persistSvLocal();
+        drawRunner();
+        if (sr.dirtyChanges >= 4) saveSurveyAuto(true);
+      };
+      var nBtn = document.getElementById('btnSvNext');
+      if (nBtn) nBtn.onclick = function () {
+        sr.idx++;
+        persistSvLocal();
+        drawRunner();
+        if (sr.dirtyChanges >= 4) saveSurveyAuto(true);
+      };
+      root.querySelectorAll('[data-sv-jump]').forEach(function (b) {
+        b.onclick = function () {
+          sr.idx = Number(b.getAttribute('data-sv-jump'));
+          persistSvLocal();
+          drawRunner();
+        };
+      });
+      var fin1 = document.getElementById('btnSvFinish');
+      if (fin1) fin1.onclick = function () { openFinalSubmitDialog(false); };
+      document.getElementById('btnSvFinishSide').onclick = function () { openFinalSubmitDialog(false); };
+      document.getElementById('svExitBtn').onclick = async function () {
+        if (!sr.isPreview) await saveSurveyAuto(true);
+        stopBackgroundTimers();
         state.surveyRun = null;
-        await refreshBoot(true);
+        if (!sr.isPreview) await refreshBoot(true);
         renderAppShell();
       };
     }
 
     drawRunner();
+
+    state.surveyTimer = setInterval(function () {
+      if (!state.surveyRun) return;
+      state.surveyRun.sisaDetik = Math.max(0, state.surveyRun.sisaDetik - 1);
+      var el = document.getElementById('svTimerTxt');
+      if (el) el.textContent = fmtSvTime(state.surveyRun.sisaDetik);
+      if (state.surveyRun.sisaDetik <= 0 && !state.surveyRun.isPreview) {
+        openFinalSubmitDialog(true);
+      }
+    }, 1000);
+
+    if (!previewFlag) {
+      state.autosaveTimer = setInterval(function () {
+        if (state.surveyRun && state.surveyRun.dirty) saveSurveyAuto(true);
+      }, 20000);
+    }
   }
 
   function renderSurveiAdminManage(body, surveis) {
     body.innerHTML =
-      '<div class="card mb-16"><div class="row between"><h3>Daftar Survei Lingkungan Belajar</h3><button class="btn btn-primary" id="btnNewSurvei"><i data-lucide="plus"></i> Buat Survei Baru</button></div></div>' +
-      '<div class="card"><div class="tbl-wrap"><table class="tbl"><thead><tr><th>Judul Survei</th><th>Kelompok</th><th>Kerahasiaan</th><th>Status</th><th>Aksi</th></tr></thead><tbody>' +
+      '<div class="card mb-16"><div class="row between"><div><h3 style="margin:0">Kelola Paket Survei Lingkungan Belajar (Pusat)</h3><p class="text-sm text-muted" style="margin:2px 0 0">Susun hingga 50+ butir pertanyaan berindikator Rapor Pendidikan SD per paket survei.</p></div><button class="btn btn-primary" id="btnNewSurvei"><i data-lucide="plus"></i> Buat Survei Baru</button></div></div>' +
+      '<div class="card"><div class="tbl-wrap"><table class="tbl"><thead><tr><th>Judul Survei</th><th>Responden</th><th>Durasi</th><th>Kerahasiaan</th><th>Status</th><th>Aksi</th></tr></thead><tbody>' +
       surveis.map(function (sv) {
         return '<tr>' +
-          '<td><b>' + esc(sv.judul_survei) + '</b><div class="text-sm text-muted">' + sv.jumlah_pertanyaan + ' pertanyaan</div></td>' +
+          '<td><b>' + esc(sv.judul_survei) + '</b><div class="text-sm text-muted">' + (sv.jumlah_pertanyaan || 0) + ' butir pertanyaan</div></td>' +
           '<td>' + esc(sv.kelompok_responden) + '</td>' +
-          '<td><span class="badge badge-purple">' + esc(sv.mode_rahasia) + '</span></td>' +
+          '<td>' + (sv.durasi_menit || 45) + ' mnt</td>' +
+          '<td><span class="badge badge-info">' + esc(sv.mode_rahasia || 'Anonim') + '</span></td>' +
           '<td><span class="badge ' + (sv.status_survei === 'Aktif' ? 'badge-ok' : 'badge-draft') + '">' + esc(sv.status_survei) + '</span></td>' +
-          '<td><div class="row">' +
+          '<td><div class="row" style="gap:6px;flex-wrap:wrap">' +
             '<button class="btn btn-sm" data-sv-edit="' + esc(sv.id_survei) + '">Pengaturan</button>' +
-            '<button class="btn btn-navy btn-sm" data-sv-qs="' + esc(sv.id_survei) + '">Kelola / Impor Pertanyaan</button>' +
+            '<button class="btn btn-navy btn-sm" data-sv-qs="' + esc(sv.id_survei) + '">Kelola / Impor Soal</button>' +
+            '<button class="btn btn-sm" data-sv-pv="' + esc(sv.id_survei) + '" title="Pratinjau Tampilan CBT Siswa">Pratinjau CBT</button>' +
+            '<button class="btn btn-danger btn-sm" data-sv-del="' + esc(sv.id_survei) + '">Hapus</button>' +
           '</div></td>' +
         '</tr>';
       }).join('') +
@@ -3570,14 +3851,36 @@
     body.querySelectorAll('[data-sv-qs]').forEach(function (b) {
       b.onclick = function () { openSurveiQuestionsModal(b.getAttribute('data-sv-qs')); };
     });
+    body.querySelectorAll('[data-sv-pv]').forEach(function (b) {
+      b.onclick = async function () {
+        var idSv = b.getAttribute('data-sv-pv');
+        var svObj = surveis.find(function (x) { return x.id_survei === idSv; });
+        var r = await ApiClient.call('getSurveiQuestions', { id_survei: idSv });
+        if (!r.success || !r.data || !r.data.length) {
+          toast('Survei ini belum memiliki pertanyaan untuk dipratinjau.', 'warn');
+          return;
+        }
+        launchSurveyRunner({ survei: svObj, pertanyaan: r.data, jawaban: {}, progres_persen: 0 }, true);
+      };
+    });
+    body.querySelectorAll('[data-sv-del]').forEach(function (b) {
+      b.onclick = async function () {
+        var idSv = b.getAttribute('data-sv-del');
+        var svObj = surveis.find(function (x) { return x.id_survei === idSv; });
+        if (!confirm('Hapus survei "' + ((svObj && svObj.judul_survei) || idSv) + '" beserta seluruh pertanyaannya?')) return;
+        var res = await ApiClient.call('deleteSurvei', { id_survei: idSv });
+        if (res.success) { toast(res.message); await refreshBoot(true); renderRoutePage(); }
+        else toast(res.message, 'err');
+      };
+    });
     refreshIcons();
   }
 
   function openSurveiConfigModal(sv) {
     var s = sv || {
       id_survei: '', judul_survei: '', deskripsi: '', kelompok_responden: 'Siswa_Kelas_6',
-      periode_mulai: '', periode_selesai: '', token_survei: '', wajib_token: false,
-      status_survei: 'Aktif', mode_rahasia: 'Anonim', akses_hasil_roles: ['Super Admin']
+      periode_mulai: '', periode_selesai: '', durasi_menit: 45, token_survei: '', wajib_token: false,
+      acak_pertanyaan: false, status_survei: 'Aktif', mode_rahasia: 'Anonim', akses_hasil_roles: ['Super Admin', 'Guru']
     };
     var rolesArr = s.akses_hasil_roles || ['Super Admin'];
     openModal(
@@ -3588,13 +3891,17 @@
         '<div class="grid-2">' +
           '<div class="field"><label>Kelompok Responden</label><select class="select" id="svKel"><option value="Siswa_Kelas_6">Siswa Kelas 6</option><option value="Semua_Siswa">Semua Siswa</option><option value="Guru">Guru</option><option value="Semua_Pengguna">Semua Pengguna</option></select></div>' +
           '<div class="field"><label>Status Survei</label><select class="select" id="svStatus"><option ' + (s.status_survei === 'Aktif' ? 'selected' : '') + '>Aktif</option><option ' + (s.status_survei === 'Draft' ? 'selected' : '') + '>Draft</option><option ' + (s.status_survei === 'Tutup' ? 'selected' : '') + '>Tutup</option></select></div>' +
+          '<div class="field"><label>Alokasi Waktu CBT (Menit)</label><input class="input" id="svDur" type="number" min="5" value="' + esc(s.durasi_menit || 45) + '"></div>' +
+          '<div class="field"><label>Mode Kerahasiaan</label><select class="select" id="svRahasia"><option value="Anonim" ' + (s.mode_rahasia === 'Anonim' ? 'selected' : '') + '>Anonim (Identitas Disamarkan)</option><option value="Teridentifikasi" ' + (s.mode_rahasia === 'Teridentifikasi' ? 'selected' : '') + '>Teridentifikasi</option></select></div>' +
           '<div class="field"><label>Periode Mulai</label><input class="input" id="svMulai" type="datetime-local" value="' + esc(s.periode_mulai) + '"></div>' +
           '<div class="field"><label>Periode Selesai</label><input class="input" id="svSelesai" type="datetime-local" value="' + esc(s.periode_selesai) + '"></div>' +
-          '<div class="field"><label>Mode Kerahasiaan</label><select class="select" id="svRahasia"><option value="Anonim" ' + (s.mode_rahasia === 'Anonim' ? 'selected' : '') + '>Anonim (Identitas Disamarkan)</option><option value="Teridentifikasi" ' + (s.mode_rahasia === 'Teridentifikasi' ? 'selected' : '') + '>Teridentifikasi</option></select></div>' +
-          '<div class="field"><label>Token Survei (Opsional)</label><input class="input" id="svToken" value="' + esc(s.token_survei) + '"></div>' +
         '</div>' +
-        '<div class="mb-12"><label><input type="checkbox" id="svWajibTok" ' + (s.wajib_token ? 'checked' : '') + '> Wajibkan Token untuk Mengisi Survei</label></div>' +
-        '<div class="field"><label>Hak Akses Melihat Hasil Analisis Survei (Selain Super Admin)</label>' +
+        '<div class="field"><label>Token Survei (Opsional)</label><input class="input" id="svToken" value="' + esc(s.token_survei) + '" style="text-transform:uppercase;font-weight:700"></div>' +
+        '<div class="row mb-12" style="gap:14px;flex-wrap:wrap">' +
+          '<label><input type="checkbox" id="svWajibTok" ' + (s.wajib_token ? 'checked' : '') + '> Wajibkan Token Masuk</label>' +
+          '<label><input type="checkbox" id="svAcakQ" ' + (s.acak_pertanyaan ? 'checked' : '') + '> Acak Urutan Butir</label>' +
+        '</div>' +
+        '<div class="field"><label>Hak Akses Melihat Hasil Analisis &amp; Rapor Pendidikan (Selain Super Admin)</label>' +
           '<div class="row"><label><input type="checkbox" class="sv-role-chk" value="Guru" ' + (rolesArr.indexOf('Guru') > -1 ? 'checked' : '') + '> Guru / Kepala Sekolah</label></div>' +
         '</div>' +
         '<button class="btn btn-primary" type="submit" style="width:100%">Simpan Pengaturan Survei</button>' +
@@ -3611,11 +3918,13 @@
         deskripsi: document.getElementById('svDesc').value,
         kelompok_responden: document.getElementById('svKel').value,
         status_survei: document.getElementById('svStatus').value,
+        durasi_menit: Number(document.getElementById('svDur').value || 45),
         periode_mulai: document.getElementById('svMulai').value,
         periode_selesai: document.getElementById('svSelesai').value,
         mode_rahasia: document.getElementById('svRahasia').value,
-        token_survei: document.getElementById('svToken').value,
+        token_survei: document.getElementById('svToken').value.trim().toUpperCase(),
         wajib_token: document.getElementById('svWajibTok').checked,
+        acak_pertanyaan: document.getElementById('svAcakQ').checked,
         akses_hasil_roles: roles
       });
       if (!res.success) { toast(res.message, 'err'); return; }
@@ -3624,7 +3933,7 @@
   }
 
   async function openSurveiQuestionsModal(idSurvei) {
-    openModal('Pertanyaan Survei & Impor Excel', '<div class="skeleton" style="height:180px"></div>', null, true);
+    openModal('Kelola Pertanyaan & Impor 50 Soal Rapor Pendidikan', '<div class="skeleton" style="height:180px"></div>', null, true);
     var res = await ApiClient.call('getSurveiQuestions', { id_survei: idSurvei });
     var qs = res.success ? res.data : [];
 
@@ -3635,82 +3944,130 @@
       return m.placeholder || '';
     }
 
-    function textToMeta(tipe, raw) {
+    function textToMeta(tipe, raw, arah) {
       var arr = String(raw || '').split('|').map(function (x) { return x.trim(); }).filter(Boolean);
+      var polar = (arah === 'Negatif') ? 'Negatif' : 'Positif';
       if (tipe === 'Skala_Penilaian') {
-        return { min: 1, max: arr.length || 4, labels: arr.length ? arr : ['Sangat Tidak Setuju', 'Tidak Setuju', 'Setuju', 'Sangat Setuju'] };
+        return { min: 1, max: arr.length || 4, labels: arr.length ? arr : ['Sangat Tidak Setuju', 'Tidak Setuju', 'Setuju', 'Sangat Setuju'], arah_skor: polar };
       }
       if (tipe === 'Isian') {
-        return { placeholder: String(raw || 'Tulis jawaban Anda...').trim() };
+        return { placeholder: String(raw || 'Tulis jawaban Anda...').trim(), arah_skor: 'Positif' };
       }
-      return { options: arr.length ? arr : ['Pilihan 1', 'Pilihan 2'] };
+      return { options: arr.length ? arr : ['Pilihan 1', 'Pilihan 2'], arah_skor: 'Positif' };
     }
 
     function renderQBody() {
       var mb = document.getElementById('modalBody');
+      if (!mb) return;
+      var indCount = {};
+      qs.forEach(function (q) {
+        var key = String(q.dimensi_aspek || 'Lainnya').split(' ')[0];
+        indCount[key] = (indCount[key] || 0) + 1;
+      });
+      var distPills = Object.keys(indCount).map(function (k) {
+        return '<span class="badge badge-draft">' + esc(k) + ': ' + indCount[k] + '</span>';
+      }).join('');
+
       mb.innerHTML =
         '<div class="row between mb-12" style="gap:8px;flex-wrap:wrap">' +
-          '<button class="btn btn-primary btn-sm" id="btnDlTplSv" type="button"><i data-lucide="download"></i> Unduh Template Excel Survei (.xlsx)</button>' +
+          '<button class="btn btn-primary btn-sm" id="btnDlTplSv" type="button"><i data-lucide="download"></i> Unduh Template 50 Soal Excel (.xlsx)</button>' +
           '<div class="row" style="gap:8px">' +
             '<label class="btn btn-sm" style="cursor:pointer"><i data-lucide="upload"></i> Impor File Excel<input type="file" id="svImpFile" accept=".xlsx,.xls,.csv" hidden></label>' +
-            '<button class="btn btn-navy btn-sm" id="btnAddSvQ" type="button">+ Tambah Manual</button>' +
+            '<button class="btn btn-navy btn-sm" id="btnAddSvQ" type="button">+ Tambah Butir</button>' +
           '</div>' +
         '</div>' +
-        '<div class="text-sm text-muted mb-16" style="padding:10px 12px;border-radius:10px;background:var(--bg-subtle)">' +
-          '<b>Format Excel Survei:</b> Kolom <code>No</code> | <code>Dimensi_Aspek</code> | <code>Tipe_Pertanyaan</code> (<code>Skala_Penilaian</code>, <code>PG</code>, <code>PG_Kompleks</code>, <code>Isian</code>) | <code>Pertanyaan</code> | <code>Opsi_Pilihan</code> (pisahkan dgn tanda <code>|</code>) | <code>Wajib_Isi</code> (<code>TRUE</code>/<code>FALSE</code>).' +
+        '<div class="text-sm text-muted mb-12" style="padding:10px 12px;border-radius:10px;background:var(--bg-subtle)">' +
+          '<b>Template Siap 50 Soal:</b> Kolom <code>No</code> (1–50) | <code>Indikator_Rapor</code> (D.1–D.10 / Kesiapan TKA) | <code>Tipe_Pertanyaan</code> | <code>Arah_Skor</code> (<code>Positif</code> / <code>Negatif</code>) | <code>Pertanyaan</code> | <code>Opsi_Pilihan</code> (boleh kosong / ketik <code>SETUJU</code> / <code>FREKUENSI</code> untuk Skala 1–4) | <code>Wajib_Isi</code>.' +
         '</div>' +
+        '<div class="row mb-12" style="gap:6px;flex-wrap:wrap">' +
+          '<span class="badge badge-info">Total: ' + qs.length + ' Butir</span>' + distPills +
+        '</div>' +
+        '<datalist id="raporIndList">' + RAPOR_INDIKATOR_LIST.map(function (ind) { return '<option value="' + esc(ind) + '">'; }).join('') + '</datalist>' +
         '<div id="svQList" style="max-height:360px;overflow:auto">' +
-          qs.map(function (q, idx) {
+          (qs.length ? qs.map(function (q, idx) {
+            var arahVal = q.arah_skor || (q.opsi_atau_skala && q.opsi_atau_skala.arah_skor) || 'Positif';
             return '<div class="card mb-12" style="padding:12px">' +
-              '<div class="row between mb-12"><b style="font-size:13px">#' + (idx + 1) + '</b><button class="btn btn-danger btn-sm" data-svq-del="' + idx + '" type="button">Hapus</button></div>' +
-              '<div class="grid-2 mb-12">' +
-                '<div class="field" style="margin-bottom:0"><label>Dimensi / Aspek</label><input class="input" data-svq-dim="' + idx + '" value="' + esc(q.dimensi_aspek) + '"></div>' +
+              '<div class="row between mb-12"><div><b style="font-size:13px">Butir #' + (idx + 1) + '</b> <span class="badge ' + (arahVal === 'Negatif' ? 'badge-warn' : 'badge-ok') + '" style="font-size:10.5px">' + esc(arahVal) + '</span></div><button class="btn btn-danger btn-sm" data-svq-del="' + idx + '" type="button">Hapus</button></div>' +
+              '<div class="grid-3 mb-12">' +
+                '<div class="field" style="margin-bottom:0"><label>Indikator Rapor Pendidikan</label><input class="input" list="raporIndList" data-svq-dim="' + idx + '" value="' + esc(q.dimensi_aspek) + '"></div>' +
                 '<div class="field" style="margin-bottom:0"><label>Tipe Pertanyaan</label><select class="select" data-svq-tp="' + idx + '">' +
                   ['Skala_Penilaian', 'PG', 'PG_Kompleks', 'Isian'].map(function (tp) { return '<option ' + (q.tipe_pertanyaan === tp ? 'selected' : '') + '>' + tp + '</option>'; }).join('') +
                 '</select></div>' +
+                '<div class="field" style="margin-bottom:0"><label>Arah Skor (Skala)</label><select class="select" data-svq-arah="' + idx + '"' + (q.tipe_pertanyaan !== 'Skala_Penilaian' ? ' disabled' : '') + '><option value="Positif" ' + (arahVal !== 'Negatif' ? 'selected' : '') + '>Positif (Normal)</option><option value="Negatif" ' + (arahVal === 'Negatif' ? 'selected' : '') + '>Negatif (Terbalik)</option></select></div>' +
               '</div>' +
-              '<div class="field" style="margin-bottom:8px"><label>Pertanyaan</label><input class="input" data-svq-txt="' + idx + '" value="' + esc(q.teks_pertanyaan) + '"></div>' +
-              '<div class="field" style="margin-bottom:0"><label>' + (q.tipe_pertanyaan === 'Isian' ? 'Petunjuk Isian (Placeholder)' : 'Opsi / Skala (Pisahkan dengan tanda |)') + '</label><input class="input" data-svq-opt="' + idx + '" value="' + esc(opsiToText(q)) + '"></div>' +
+              '<div class="field" style="margin-bottom:8px"><label>Pertanyaan / Stimulus Kasus</label><textarea class="textarea" rows="2" style="min-height:52px" data-svq-txt="' + idx + '">' + esc(q.teks_pertanyaan) + '</textarea></div>' +
+              '<div class="field" style="margin-bottom:0"><label>' + (q.tipe_pertanyaan === 'Isian' ? 'Petunjuk Isian (Placeholder)' : 'Opsi / Label Skala (Pisahkan dengan tanda |)') + '</label><input class="input" data-svq-opt="' + idx + '" value="' + esc(opsiToText(q)) + '"></div>' +
             '</div>';
-          }).join('') +
+          }).join('') : '<div class="empty-state" style="padding:24px"><p>Belum ada pertanyaan. Klik <b>Unduh Template 50 Soal</b> atau <b>+ Tambah Butir</b>.</p></div>') +
         '</div>' +
-        '<button class="btn btn-primary mt-12" id="btnSaveAllSvQ" style="width:100%" type="button">Simpan Semua Pertanyaan Survei</button>';
+        '<button class="btn btn-primary mt-12" id="btnSaveAllSvQ" style="width:100%" type="button">Simpan Semua (' + qs.length + ' Pertanyaan Survei)</button>';
 
       document.getElementById('btnDlTplSv').onclick = FileImporter.downloadTemplateSurvei;
       document.getElementById('btnAddSvQ').onclick = function () {
-        qs.push({ nomor_urut: qs.length + 1, dimensi_aspek: 'Iklim Belajar', tipe_pertanyaan: 'Skala_Penilaian', teks_pertanyaan: 'Pertanyaan baru...', opsi_atau_skala: { min: 1, max: 4, labels: ['Sangat Tidak Setuju', 'Tidak Setuju', 'Setuju', 'Sangat Setuju'] }, wajib_isi: true });
+        qs.push({
+          nomor_urut: qs.length + 1,
+          dimensi_aspek: 'D.1 Kualitas Pembelajaran',
+          tipe_pertanyaan: 'Skala_Penilaian',
+          arah_skor: 'Positif',
+          teks_pertanyaan: '',
+          opsi_atau_skala: { min: 1, max: 4, labels: ['Sangat Tidak Setuju', 'Tidak Setuju', 'Setuju', 'Sangat Setuju'], arah_skor: 'Positif' },
+          wajib_isi: true
+        });
         renderQBody();
       };
       document.getElementById('svImpFile').onchange = async function (ev) {
         var f = ev.target.files[0]; if (!f) return;
         try {
           var parsed = await FileImporter.parseSurveiFile(f);
-          var validRows = parsed.filter(function (x) { return x.valid; });
+          var validRows = parsed.filter(function (x) { return x.valid; }).map(function (x) { return x.data; });
           var invalidRows = parsed.filter(function (x) { return !x.valid; });
-          validRows.forEach(function (x) { qs.push(x.data); });
-          toast('Berhasil menambahkan ' + validRows.length + ' pertanyaan Excel.' + (invalidRows.length ? ' (' + invalidRows.length + ' baris dilewati karena tidak lengkap)' : ''));
+          if (qs.length > 0 && confirm('Survei sudah berisi ' + qs.length + ' pertanyaan.\nKlik OK untuk MENGGANTI seluruh isi dengan ' + validRows.length + ' pertanyaan dari Excel, atau klik Cancel untuk MENAMBAHKAN di bawahnya.')) {
+            qs = validRows;
+          } else {
+            validRows.forEach(function (item) { qs.push(item); });
+          }
+          qs.forEach(function (item, idx2) { item.nomor_urut = idx2 + 1; });
+          toast('Berhasil memuat ' + validRows.length + ' pertanyaan Excel.' + (invalidRows.length ? ' (' + invalidRows.length + ' baris tidak valid dilewati)' : ''));
           renderQBody();
         } catch (err) { toast(err.message, 'err'); }
       };
       mb.querySelectorAll('[data-svq-dim]').forEach(function (inp) { inp.onchange = function () { qs[Number(inp.getAttribute('data-svq-dim'))].dimensi_aspek = inp.value; }; });
-      mb.querySelectorAll('[data-svq-txt]').forEach(function (inp) { inp.onchange = function () { qs[Number(inp.getAttribute('data-svq-txt'))].teks_pertanyaan = inp.value; }; });
+      mb.querySelectorAll('[data-svq-txt]').forEach(function (inp) {
+        inp.oninput = function () { qs[Number(inp.getAttribute('data-svq-txt'))].teks_pertanyaan = inp.value; };
+      });
       mb.querySelectorAll('[data-svq-tp]').forEach(function (sel) {
         sel.onchange = function () {
           var i = Number(sel.getAttribute('data-svq-tp'));
           qs[i].tipe_pertanyaan = sel.value;
-          qs[i].opsi_atau_skala = textToMeta(sel.value, opsiToText(qs[i]));
+          qs[i].opsi_atau_skala = textToMeta(sel.value, opsiToText(qs[i]), qs[i].arah_skor);
+          renderQBody();
+        };
+      });
+      mb.querySelectorAll('[data-svq-arah]').forEach(function (sel) {
+        sel.onchange = function () {
+          var i = Number(sel.getAttribute('data-svq-arah'));
+          qs[i].arah_skor = sel.value;
+          qs[i].opsi_atau_skala = textToMeta(qs[i].tipe_pertanyaan, opsiToText(qs[i]), sel.value);
           renderQBody();
         };
       });
       mb.querySelectorAll('[data-svq-opt]').forEach(function (inp) {
         inp.onchange = function () {
           var i = Number(inp.getAttribute('data-svq-opt'));
-          qs[i].opsi_atau_skala = textToMeta(qs[i].tipe_pertanyaan, inp.value);
+          qs[i].opsi_atau_skala = textToMeta(qs[i].tipe_pertanyaan, inp.value, qs[i].arah_skor);
         };
       });
-      mb.querySelectorAll('[data-svq-del]').forEach(function (b) { b.onclick = function () { qs.splice(Number(b.getAttribute('data-svq-del')), 1); renderQBody(); }; });
+      mb.querySelectorAll('[data-svq-del]').forEach(function (b) {
+        b.onclick = function () {
+          qs.splice(Number(b.getAttribute('data-svq-del')), 1);
+          qs.forEach(function (x, i2) { x.nomor_urut = i2 + 1; });
+          renderQBody();
+        };
+      });
       document.getElementById('btnSaveAllSvQ').onclick = async function () {
-        var r = await ApiClient.call('saveSurveiQuestionsBatch', { id_survei: idSurvei, questions: qs, replaceAll: true });
+        var cleanQs = qs.filter(function (q) { return String(q.teks_pertanyaan || '').trim() !== ''; });
+        if (!cleanQs.length) { toast('Minimal 1 pertanyaan terisi sebelum menyimpan.', 'err'); return; }
+        var r = await ApiClient.call('saveSurveiQuestionsBatch', { id_survei: idSurvei, questions: cleanQs, replaceAll: true });
         if (r.success) { closeModal(); toast(r.message); await refreshBoot(true); renderRoutePage(); }
         else toast(r.message, 'err');
       };
@@ -3723,35 +4080,87 @@
     if (!surveis.length) { body.innerHTML = '<div class="card empty-state"><p>Belum ada survei.</p></div>'; return; }
     var isSuper = state.boot.user.role === 'Super Admin';
     body.innerHTML =
-      '<div class="card mb-16"><div class="row">' +
-        '<select class="select" id="svMonSel" style="max-width:340px">' +
-          surveis.map(function (s) { return '<option value="' + esc(s.id_survei) + '">' + esc(s.judul_survei) + '</option>'; }).join('') +
-        '</select>' +
-        (isSuper ? '<select class="select" id="svMonSekSel" style="max-width:260px">' + schoolOptionsHtml('') + '</select>' : '') +
+      '<div class="card mb-16"><div class="row between" style="gap:8px;flex-wrap:wrap">' +
+        '<div class="row" style="gap:8px;flex-wrap:wrap">' +
+          '<select class="select" id="svMonSel" style="max-width:320px">' +
+            surveis.map(function (s) { return '<option value="' + esc(s.id_survei) + '">' + esc(s.judul_survei) + '</option>'; }).join('') +
+          '</select>' +
+          (isSuper ? '<select class="select" id="svMonSekSel" style="max-width:220px">' + schoolOptionsHtml('') + '</select>' : '') +
+          '<select class="select" id="svMonKelasSel" style="max-width:160px"><option value="">Semua Kelas</option></select>' +
+        '</div>' +
+        '<button type="button" class="btn btn-primary btn-sm" id="btnSvRemind1Click"><i data-lucide="bell-ring"></i> Kirim Pengingat Survei</button>' +
       '</div></div><div id="svMonData"><div class="skeleton" style="height:180px"></div></div>';
+
+    var lastMonData = null;
+
+    function drawMonTable() {
+      var out = document.getElementById('svMonData');
+      if (!lastMonData || !out) return;
+      var kFilter = (document.getElementById('svMonKelasSel') || {}).value || '';
+      var idSek = document.getElementById('svMonSekSel') ? document.getElementById('svMonSekSel').value : '';
+      var showSek = isSuper && !idSek;
+
+      var rows = (lastMonData.daftar || []).filter(function (u) {
+        return !kFilter || String(u.kelas_rombel || '') === kFilter;
+      });
+      var cntSelesai = rows.filter(function (u) { return u.status_pengisian === 'Selesai'; }).length;
+      var cntDraft = rows.filter(function (u) { return u.status_pengisian === 'Draft'; }).length;
+      var cntBelum = rows.filter(function (u) { return u.status_pengisian !== 'Selesai' && u.status_pengisian !== 'Draft'; }).length;
+
+      out.innerHTML =
+        '<div class="grid-3 mb-16">' +
+          '<div class="card"><b>Selesai</b><div style="font-size:26px;font-weight:800;color:#10B981">' + cntSelesai + '</div></div>' +
+          '<div class="card"><b>Sedang Mengisi</b><div style="font-size:26px;font-weight:800;color:#F59E0B">' + cntDraft + '</div></div>' +
+          '<div class="card"><b>Belum Mengisi</b><div style="font-size:26px;font-weight:800;color:#64748B">' + cntBelum + '</div></div>' +
+        '</div>' +
+        '<div class="card"><div class="tbl-wrap"><table class="tbl"><thead><tr><th>Nama</th>' + (showSek ? '<th>Sekolah</th>' : '') + '<th>Peran / Kelas</th><th>Status</th><th>Progres</th></tr></thead><tbody>' +
+        (rows.length ? rows.map(function (u) {
+          var badge = u.status_pengisian === 'Selesai' ? 'badge-ok' : (u.status_pengisian === 'Draft' ? 'badge-warn' : 'badge-draft');
+          return '<tr><td><b>' + esc(u.nama_lengkap) + '</b></td>' + (showSek ? '<td><span class="badge badge-draft">' + esc(u.nama_sekolah || '-') + '</span></td>' : '') + '<td>' + esc(u.peran + (u.kelas_rombel ? ' • ' + u.kelas_rombel : '')) + '</td><td><span class="badge ' + badge + '">' + esc(u.status_pengisian.replace('_', ' ')) + '</span></td><td>' + u.progres_persen + '%</td></tr>';
+        }).join('') : '<tr><td colspan="' + (showSek ? 5 : 4) + '" class="text-muted">Tidak ada responden sesuai filter.</td></tr>') +
+        '</tbody></table></div></div>';
+    }
 
     async function load() {
       var idSek = document.getElementById('svMonSekSel') ? document.getElementById('svMonSekSel').value : '';
       var res = await ApiClient.call('getSurveiMonitoring', { id_survei: document.getElementById('svMonSel').value, id_sekolah: idSek });
       var out = document.getElementById('svMonData');
       if (!res.success || !out) return;
-      var d = res.data;
-      var showSek = isSuper && !idSek;
-      out.innerHTML =
-        '<div class="grid-3 mb-16">' +
-          '<div class="card"><b>Selesai</b><div style="font-size:26px;font-weight:800;color:#10B981">' + d.selesai + '</div></div>' +
-          '<div class="card"><b>Draft / Sedang Mengisi</b><div style="font-size:26px;font-weight:800;color:#F59E0B">' + d.draft + '</div></div>' +
-          '<div class="card"><b>Belum Mengisi</b><div style="font-size:26px;font-weight:800;color:#64748B">' + d.belum + '</div></div>' +
-        '</div>' +
-        '<div class="card"><div class="tbl-wrap"><table class="tbl"><thead><tr><th>Nama</th>' + (showSek ? '<th>Sekolah</th>' : '') + '<th>Peran / Kelas</th><th>Status</th><th>Progres</th></tr></thead><tbody>' +
-        d.daftar.map(function (u) {
-          var badge = u.status_pengisian === 'Selesai' ? 'badge-ok' : (u.status_pengisian === 'Draft' ? 'badge-warn' : 'badge-draft');
-          return '<tr><td><b>' + esc(u.nama_lengkap) + '</b></td>' + (showSek ? '<td><span class="badge badge-draft">' + esc(u.nama_sekolah || '-') + '</span></td>' : '') + '<td>' + esc(u.peran + ' ' + u.kelas_rombel) + '</td><td><span class="badge ' + badge + '">' + esc(u.status_pengisian.replace('_', ' ')) + '</span></td><td>' + u.progres_persen + '%</td></tr>';
-        }).join('') +
-        '</tbody></table></div></div>';
+      lastMonData = res.data;
+
+      var kelasSet = {};
+      (lastMonData.daftar || []).forEach(function (u) {
+        if (u.kelas_rombel) kelasSet[u.kelas_rombel] = true;
+      });
+      var kSel = document.getElementById('svMonKelasSel');
+      if (kSel) {
+        var prev = kSel.value;
+        kSel.innerHTML = '<option value="">Semua Kelas</option>' +
+          Object.keys(kelasSet).sort().map(function (k) { return '<option value="' + esc(k) + '">' + esc(k) + '</option>'; }).join('');
+        kSel.value = kelasSet[prev] ? prev : '';
+      }
+      drawMonTable();
     }
+
     document.getElementById('svMonSel').onchange = load;
     if (document.getElementById('svMonSekSel')) document.getElementById('svMonSekSel').onchange = load;
+    document.getElementById('svMonKelasSel').onchange = drawMonTable;
+    document.getElementById('btnSvRemind1Click').onclick = async function () {
+      var svSelEl = document.getElementById('svMonSel');
+      var svTitle = svSelEl.options[svSelEl.selectedIndex] ? svSelEl.options[svSelEl.selectedIndex].text : 'Survei Lingkungan Belajar';
+      var res = await ApiClient.call('savePengumuman', {
+        judul: 'Pengingat Pengisian: ' + svTitle,
+        isi_pesan: 'Bagi siswa/responden yang belum menyelesaikan "' + svTitle + '", mohon segera masuk ke menu Survei Lingkungan sebelum batas periode berakhir.',
+        jenis: 'Pengingat_Survei',
+        target_peran: 'Siswa',
+        status_aktif: true
+      });
+      if (res.success) {
+        toast('Pengingat survei berhasil dikirim ke papan pengumuman!');
+        await refreshBoot(true);
+      } else toast(res.message, 'err');
+    };
+    refreshIcons();
     load();
   }
 
@@ -3765,44 +4174,123 @@
     var isSuper = user.role === 'Super Admin';
     var pdfSchoolLabel = (user.nama_sekolah && user.id_sekolah !== 'PUSAT') ? user.nama_sekolah : getSettings().identitas_sekolah;
     body.innerHTML =
-      '<div class="card mb-16"><div class="row between">' +
-        '<div class="row">' +
+      '<div class="card mb-16"><div class="row between" style="gap:8px;flex-wrap:wrap">' +
+        '<div class="row" style="gap:8px;flex-wrap:wrap">' +
           '<select class="select" id="svAnaSel" style="max-width:300px">' + viewable.map(function (s) { return '<option value="' + esc(s.id_survei) + '">' + esc(s.judul_survei) + '</option>'; }).join('') + '</select>' +
           (isSuper ? '<select class="select" id="svAnaSekSel" style="max-width:250px">' + schoolOptionsHtml('') + '</select>' : '') +
         '</div>' +
-        '<div class="row"><button class="btn btn-success btn-sm" id="btnExpSvXls">Unduh Excel</button><button class="btn btn-navy btn-sm" id="btnExpSvPdf">Unduh PDF</button></div>' +
+        '<div class="row"><button class="btn btn-success btn-sm" id="btnExpSvXls">Unduh Excel Rapor</button><button class="btn btn-navy btn-sm" id="btnExpSvPdf">Unduh PDF Rapor</button></div>' +
       '</div></div><div id="svAnaData"><div class="skeleton" style="height:240px"></div></div>';
 
     var currentAnalytics = null;
+    function renderDistHtml(q) {
+      if (q.tipe_pertanyaan === 'Isian') {
+        var isianArr = q.isian || [];
+        if (!isianArr.length) return '<div class="text-sm text-muted">Belum ada tanggapan teks tertulis.</div>';
+        return '<div style="display:grid;gap:6px;margin-top:8px">' + isianArr.slice(0, 12).map(function (it) {
+          return '<div style="padding:8px 10px;border-radius:8px;background:var(--bg-subtle);border:1px solid var(--border-color);font-size:13px">' +
+            '“' + esc(it.jawaban) + '” <span class="text-muted" style="font-size:11.5px">— ' + esc(it.responden) + (it.kelompok ? (' (' + esc(it.kelompok) + ')') : '') + '</span>' +
+          '</div>';
+        }).join('') + (isianArr.length > 12 ? '<div class="text-sm text-muted">+ ' + (isianArr.length - 12) + ' tanggapan lainnya (unduh Excel untuk lihat semua).</div>' : '') + '</div>';
+      }
+      var dist = q.distribusi || {};
+      var keys = Object.keys(dist);
+      if (!keys.length) return '<div class="text-sm text-muted">Belum ada respon masuk.</div>';
+      var labels = (q.opsi_atau_skala && q.opsi_atau_skala.labels) || [];
+      var totalHits = keys.reduce(function (a, k) { return a + Number(dist[k] || 0); }, 0) || 1;
+      var denom = Math.max(1, Number(q.total_respon || totalHits));
+      return keys.map(function (k) {
+        var cnt = Number(dist[k] || 0);
+        var pct = Math.round((cnt / denom) * 100);
+        var dispLabel = (q.tipe_pertanyaan === 'Skala_Penilaian' && labels[Number(k) - 1]) ? (k + '. ' + labels[Number(k) - 1]) : k;
+        return '<div class="dist-row">' +
+          '<span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="' + esc(dispLabel) + '">' + esc(dispLabel) + '</span>' +
+          '<div class="dist-track"><div class="dist-fill" style="width:' + Math.min(100, pct) + '%"></div></div>' +
+          '<span><b>' + cnt + '</b> (' + pct + '%)</span>' +
+        '</div>';
+      }).join('');
+    }
+
     async function load() {
       var idSek = document.getElementById('svAnaSekSel') ? document.getElementById('svAnaSekSel').value : '';
       var res = await ApiClient.call('getSurveiAnalytics', { id_survei: document.getElementById('svAnaSel').value, id_sekolah: idSek });
       var out = document.getElementById('svAnaData');
       if (!res.success) { out.innerHTML = '<div class="card badge-bad">' + esc(res.message) + '</div>'; return; }
       currentAnalytics = res.data;
+      var dims = currentAnalytics.dimensiSummary || [];
+
+      var raporCardsHtml = dims.length
+        ? '<div class="card mb-16">' +
+            '<div class="card-head"><h3>Rapor Pendidikan Sekolah — Indikator Lingkungan Belajar</h3><span class="badge badge-info">Responden Selesai: ' + currentAnalytics.survei.total_responden_selesai + '</span></div>' +
+            '<div class="rapor-grid">' +
+              dims.map(function (d) {
+                var idxVal = d.indeks !== undefined ? Number(d.indeks) : Math.round((Number(d.rata_rata || 0) / 4) * 100);
+                var kat = d.kategori || (idxVal >= 70 ? 'Baik' : (idxVal >= 50 ? 'Sedang' : 'Kurang'));
+                var cls = kat === 'Baik' ? 'rapor-baik' : (kat === 'Sedang' ? 'rapor-sedang' : 'rapor-kurang');
+                var bCls = kat === 'Baik' ? 'badge-ok' : (kat === 'Sedang' ? 'badge-warn' : 'badge-bad');
+                return '<div class="rapor-card ' + cls + '">' +
+                  '<div class="row between mb-12" style="gap:6px"><strong style="font-size:14px">' + esc(d.dimensi) + '</strong><span class="badge ' + bCls + '">' + esc(kat) + '</span></div>' +
+                  '<div class="row between mb-12" style="align-items:baseline"><span style="font-size:26px;font-weight:800">' + idxVal + '<small style="font-size:13px;font-weight:500;color:var(--text-muted)">/100</small></span><span class="text-sm text-muted">Skala ' + esc(d.rata_rata) + '/4 (' + (d.jumlah_butir || '-') + ' butir)</span></div>' +
+                  '<div class="text-sm text-muted" style="line-height:1.45"><b>Saran Pembenahan:</b> ' + esc(d.rekomendasi || '-') + '</div>' +
+                '</div>';
+              }).join('') +
+            '</div>' +
+          '</div>'
+        : '';
+
+      var indOpts = dims.map(function (d) { return '<option value="' + esc(d.dimensi) + '">' + esc(d.dimensi) + '</option>'; }).join('');
+
       out.innerHTML =
-        '<div class="card mb-16"><h3>Grafik Skor Rata-rata per Dimensi Lingkungan Belajar</h3><div style="height:240px;position:relative"><canvas id="svChart"></canvas></div></div>' +
+        raporCardsHtml +
+        '<div class="card mb-16"><div class="card-head"><h3>Grafik Capaian Indeks Rapor Pendidikan (0–100)</h3><span class="text-sm text-muted">🟢 ≥70 Baik • 🟡 50–69 Sedang • 🔴 &lt;50 Kurang</span></div><div style="height:240px;position:relative"><canvas id="svChart"></canvas></div></div>' +
         '<div class="card">' +
-          '<h3 class="mb-12">Rekapitulasi per Pertanyaan (Total Responden Selesai: ' + currentAnalytics.survei.total_responden_selesai + ')</h3>' +
-          currentAnalytics.pertanyaan.map(function (q) {
-            var info = q.rata_rata_skala !== null
-              ? ('Rata-rata Skala: <b>' + q.rata_rata_skala + '</b>')
-              : (q.tipe_pertanyaan === 'Isian' ? (q.isian.length + ' tanggapan teks') : JSON.stringify(q.distribusi));
-            return '<div style="padding:10px 0;border-bottom:1px solid var(--border-color)">' +
-              '<b>' + q.nomor_urut + '. [' + esc(q.dimensi_aspek) + ']</b> ' + esc(q.teks_pertanyaan) +
-              '<div class="text-sm text-muted mt-12">' + info + '</div>' +
-            '</div>';
-          }).join('') +
+          '<div class="row between mb-12" style="gap:8px;flex-wrap:wrap">' +
+            '<h3 style="margin:0">Rincian Jawaban per Butir (' + currentAnalytics.pertanyaan.length + ' Pertanyaan)</h3>' +
+            '<select class="select" id="svAnaDimFilter" style="max-width:250px;height:34px"><option value="">Semua Indikator</option>' + indOpts + '</select>' +
+          '</div>' +
+          '<div id="svAnaQList"></div>' +
         '</div>';
 
-      if (window.Chart && currentAnalytics.dimensiSummary.length) {
+      function drawQuestionsList() {
+        var dimF = (document.getElementById('svAnaDimFilter') || {}).value || '';
+        var qWrap = document.getElementById('svAnaQList');
+        if (!qWrap) return;
+        var listQ = currentAnalytics.pertanyaan.filter(function (q) {
+          return !dimF || q.dimensi_aspek === dimF;
+        });
+        qWrap.innerHTML = listQ.map(function (q) {
+          var metaScore = q.rata_rata_skala !== null
+            ? '<span class="badge badge-info" style="font-size:11px">Skala ' + q.rata_rata_skala + '/4' + (q.indeks_rapor !== null ? (' • Indeks ' + q.indeks_rapor + '/100') : '') + '</span>' +
+              (q.arah_skor === 'Negatif' ? ' <span class="badge badge-warn" style="font-size:11px">Skor Terbalik (Negatif)</span>' : '')
+            : '';
+          return '<div style="padding:12px 0;border-bottom:1px solid var(--border-color)">' +
+            '<div class="row between" style="gap:6px;flex-wrap:wrap"><div><b>' + q.nomor_urut + '. [' + esc(q.dimensi_aspek) + ']</b> ' + esc(q.teks_pertanyaan) + '</div><div>' + metaScore + '</div></div>' +
+            renderDistHtml(q) +
+          '</div>';
+        }).join('');
+      }
+
+      if (document.getElementById('svAnaDimFilter')) document.getElementById('svAnaDimFilter').onchange = drawQuestionsList;
+      drawQuestionsList();
+
+      if (window.Chart && dims.length) {
+        if (state.chartInstances.sv) state.chartInstances.sv.destroy();
+        var barColors = dims.map(function (d) {
+          var idxVal = d.indeks !== undefined ? Number(d.indeks) : Math.round((Number(d.rata_rata || 0) / 4) * 100);
+          return idxVal >= 70 ? '#16A34A' : (idxVal >= 50 ? '#D97706' : '#DC2626');
+        });
         state.chartInstances.sv = new window.Chart(document.getElementById('svChart'), {
           type: 'bar',
           data: {
-            labels: currentAnalytics.dimensiSummary.map(function (d) { return d.dimensi; }),
-            datasets: [{ label: 'Skor Rata-rata', data: currentAnalytics.dimensiSummary.map(function (d) { return d.rata_rata; }), backgroundColor: '#8B5CF6', borderRadius: 8 }]
+            labels: dims.map(function (d) { return d.dimensi; }),
+            datasets: [{
+              label: 'Indeks Rapor Pendidikan (0–100)',
+              data: dims.map(function (d) { return d.indeks !== undefined ? d.indeks : Math.round((Number(d.rata_rata || 0) / 4) * 100); }),
+              backgroundColor: barColors,
+              borderRadius: 8
+            }]
           },
-          options: { responsive: true, maintainAspectRatio: false, scales: { y: { beginAtZero: true, max: 5 } } }
+          options: { responsive: true, maintainAspectRatio: false, scales: { y: { beginAtZero: true, max: 100 } } }
         });
       }
     }

@@ -94,37 +94,104 @@ window.ReportExporter = (function () {
     );
   }
 
+  function formatDistReadable(q) {
+    if (q.tipe_pertanyaan === 'Isian') {
+      return (q.isian || []).slice(0, 5).map(function (x) { return '- ' + x.jawaban; }).join(' | ') || 'Belum ada isian';
+    }
+    var labels = (q.opsi_atau_skala && q.opsi_atau_skala.labels) || [];
+    var d = q.distribusi || {};
+    var keys = Object.keys(d);
+    if (!keys.length) return '-';
+    return keys.map(function (k) {
+      var lbl = (q.tipe_pertanyaan === 'Skala_Penilaian' && labels[Number(k) - 1]) ? (k + ' (' + labels[Number(k) - 1] + ')') : k;
+      return lbl + ': ' + d[k];
+    }).join(', ');
+  }
+
   function exportSurveyAnalyticsExcel(analytics) {
-    var rows = (analytics.pertanyaan || []).map(function (q) {
+    if (!window.XLSX) { alert('Pustaka Excel belum dimuat.'); return; }
+    var raporRows = (analytics.dimensiSummary || []).map(function (d, idx) {
+      return {
+        No: idx + 1,
+        Indikator_Rapor_Pendidikan: d.dimensi,
+        Jumlah_Butir: d.jumlah_butir || '-',
+        Rata_Rata_Efektif: d.rata_rata,
+        Indeks_Capaian_0_100: d.indeks !== undefined ? d.indeks : Math.round((Number(d.rata_rata || 0) / 4) * 100),
+        Kategori: d.kategori || '-',
+        Rekomendasi_Tindak_Lanjut: d.rekomendasi || '-'
+      };
+    });
+    var qRows = (analytics.pertanyaan || []).map(function (q) {
       return {
         No: q.nomor_urut,
-        Dimensi: q.dimensi_aspek,
+        Indikator_Rapor: q.dimensi_aspek,
         Tipe: q.tipe_pertanyaan,
+        Arah_Skor: q.arah_skor || 'Positif',
         Pertanyaan: q.teks_pertanyaan,
         Total_Respon: q.total_respon,
         Rata_Rata_Skala: q.rata_rata_skala !== null ? q.rata_rata_skala : '-',
-        Ringkasan_Distribusi: JSON.stringify(q.distribusi || {})
+        Indeks_Butir: q.indeks_rapor !== null && q.indeks_rapor !== undefined ? q.indeks_rapor : '-',
+        Ringkasan_Distribusi: formatDistReadable(q)
       };
     });
-    exportExcel('Laporan_Survei_Lingkungan_Belajar.xlsx', 'Analisis_Survei', rows);
+    var wb = window.XLSX.utils.book_new();
+    if (raporRows.length) {
+      var wsRapor = window.XLSX.utils.json_to_sheet(raporRows);
+      wsRapor['!cols'] = [{ wch: 5 }, { wch: 30 }, { wch: 12 }, { wch: 16 }, { wch: 18 }, { wch: 12 }, { wch: 64 }];
+      window.XLSX.utils.book_append_sheet(wb, wsRapor, 'Rapor_Pendidikan');
+    }
+    var wsDetail = window.XLSX.utils.json_to_sheet(qRows);
+    wsDetail['!cols'] = [{ wch: 5 }, { wch: 28 }, { wch: 16 }, { wch: 10 }, { wch: 52 }, { wch: 12 }, { wch: 14 }, { wch: 12 }, { wch: 48 }];
+    window.XLSX.utils.book_append_sheet(wb, wsDetail, 'Rincian_Per_Butir');
+    window.XLSX.writeFile(wb, 'Rapor_Pendidikan_Survei_Lingkungan_2027.xlsx');
   }
 
   function exportSurveyAnalyticsPdf(analytics, schoolName) {
+    if (!window.jspdf || !window.jspdf.jsPDF) { alert('Pustaka PDF belum dimuat.'); return; }
+    var doc = new window.jspdf.jsPDF('p', 'mm', 'a4');
     var s = analytics.survei || {};
-    var headers = ['No', 'Dimensi', 'Tipe', 'Pertanyaan', 'Respon', 'Rata-rata / Ringkasan'];
+
+    doc.setFontSize(14);
+    doc.setTextColor(15, 39, 92);
+    doc.text('Laporan Indikator Rapor Pendidikan & Survei Lingkungan Belajar', 14, 18);
+
+    doc.setFontSize(9.5);
+    doc.setTextColor(71, 85, 105);
+    doc.text((schoolName || 'Sekolah Dasar') + ' • ' + (s.judul_survei || '') + ' • Responden Selesai: ' + (s.total_responden_selesai || 0), 14, 25);
+
+    var curY = 31;
+    var dims = analytics.dimensiSummary || [];
+    if (dims.length) {
+      doc.autoTable({
+        startY: curY,
+        head: [['Indikator Rapor Pendidikan', 'Butir', 'Skor', 'Indeks', 'Kategori', 'Rekomendasi Pembenahan (PBD)']],
+        body: dims.map(function (d) {
+          var idxVal = d.indeks !== undefined ? d.indeks : Math.round((Number(d.rata_rata || 0) / 4) * 100);
+          return [d.dimensi, d.jumlah_butir || '-', d.rata_rata, idxVal + '/100', d.kategori || '-', d.rekomendasi || '-'];
+        }),
+        styles: { fontSize: 8.5, cellPadding: 2.5 },
+        headStyles: { fillColor: [15, 39, 92], textColor: 255, fontStyle: 'bold' },
+        alternateRowStyles: { fillColor: [245, 248, 253] }
+      });
+      curY = (doc.lastAutoTable && doc.lastAutoTable.finalY ? doc.lastAutoTable.finalY + 8 : curY + 40);
+    }
+
     var body = (analytics.pertanyaan || []).map(function (q) {
       var ringkas = q.rata_rata_skala !== null
-        ? ('Skor: ' + q.rata_rata_skala)
-        : Object.keys(q.distribusi || {}).map(function (k) { return k + ': ' + q.distribusi[k]; }).join(', ');
-      return [q.nomor_urut, q.dimensi_aspek, q.tipe_pertanyaan, q.teks_pertanyaan, q.total_respon, ringkas || (q.isian ? q.isian.length + ' isian' : '-')];
+        ? ('Skala: ' + q.rata_rata_skala + (q.indeks_rapor !== null ? (' (Indeks ' + q.indeks_rapor + ')') : ''))
+        : formatDistReadable(q);
+      return [q.nomor_urut, q.dimensi_aspek, q.teks_pertanyaan, q.total_respon, ringkas];
     });
-    exportPdfTable(
-      'Laporan_Survei_Lingkungan_Belajar.pdf',
-      'Laporan Analisis Survei Lingkungan Belajar (Terisolasi)',
-      (schoolName || '') + ' • ' + (s.judul_survei || '') + ' • Total Selesai: ' + (s.total_responden_selesai || 0),
-      headers,
-      body
-    );
+    doc.autoTable({
+      startY: curY,
+      head: [['No', 'Indikator', 'Butir Pertanyaan', 'Respon', 'Hasil / Distribusi']],
+      body: body,
+      styles: { fontSize: 8, cellPadding: 2.5 },
+      headStyles: { fillColor: [37, 99, 235], textColor: 255, fontStyle: 'bold' },
+      alternateRowStyles: { fillColor: [248, 250, 252] }
+    });
+
+    doc.save('Rapor_Pendidikan_Survei_2027.pdf');
   }
 
   function exportPasswordSlipsPdf(slips, schoolName, title) {
