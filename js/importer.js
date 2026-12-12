@@ -249,17 +249,18 @@ window.FileImporter = (function () {
         resolve({ base64: dataUrl, mimeType: mimeType, filename: filename });
       };
       img.onload = function () {
-        var maxDim = 1200;
-        if (Math.max(img.width, img.height) <= maxDim && dataUrl.length <= 280000) {
+        var maxW = 1200;
+        var maxH = 2200;
+        if (img.width <= maxW && img.height <= maxH && dataUrl.length <= 320000) {
           resolve({ base64: dataUrl, mimeType: mimeType, filename: filename });
           return;
         }
-        var scale = Math.min(1, maxDim / Math.max(img.width, img.height));
+        var scale = Math.min(1, maxW / img.width, maxH / img.height);
         var canvas = document.createElement('canvas');
         canvas.width = Math.max(1, Math.round(img.width * scale));
         canvas.height = Math.max(1, Math.round(img.height * scale));
         canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
-        var outMime = (mimeType === 'image/png' && dataUrl.length < 700000) ? 'image/png' : 'image/jpeg';
+        var outMime = (mimeType === 'image/png' && dataUrl.length < 850000) ? 'image/png' : 'image/jpeg';
         resolve({
           base64: canvas.toDataURL(outMime, 0.86),
           mimeType: outMime,

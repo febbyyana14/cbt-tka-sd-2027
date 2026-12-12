@@ -18,7 +18,8 @@
       survei: 'daftar',
       pengaturan: 'branding',
       laporan: 'nilai',
-      guruSiswa: 'users'
+      guruSiswa: 'users',
+      dashChart: 'paket'
     },
     proktorFilterSekolah: '',
     proktorFilter: {
@@ -29,7 +30,9 @@
     paketUI: {
       mapelTab: 'Bahasa Indonesia',
       selectedId: '',
-      rightTab: 'soal'
+      rightTab: 'soal',
+      justSavedBanner: '',
+      previewDevice: 'desktop'
     },
     exam: null,          // State ujian aktif siswa
     surveyRun: null,     // State pengisian survei aktif
@@ -135,12 +138,14 @@
             canvas.height = maxDim;
             canvas.getContext('2d').drawImage(img, sx, sy, side, side, 0, 0, maxDim, maxDim);
           } else {
-            var scale = Math.min(1, maxDim / Math.max(w, h));
+            var maxW = maxDim;
+            var maxH = Math.round(maxDim * 1.85);
+            var scale = Math.min(1, maxW / w, maxH / h);
             canvas.width = Math.max(1, Math.round(w * scale));
             canvas.height = Math.max(1, Math.round(h * scale));
             canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
           }
-          var outType = squareCrop ? 'image/jpeg' : ((fileOrBlob.type === 'image/png') ? 'image/png' : 'image/jpeg');
+          var outType = squareCrop ? 'image/jpeg' : ((fileOrBlob.type === 'image/png' && reader.result.length < 850000) ? 'image/png' : 'image/jpeg');
           resolve({
             base64: canvas.toDataURL(outType, 0.86),
             mimeType: outType,
@@ -507,30 +512,30 @@
   // SHELL APLIKASI & NAVIGASI SIDEBAR / MOBILE
   // ============================================
   function getMenuItems(role) {
-    var items = [{ id: 'dashboard', label: 'Dashboard', icon: 'layout-dashboard' }];
+    var items = [{ id: 'dashboard', label: 'Dashboard', icon: 'layout-dashboard', group: 'Utama' }];
     if (role === 'Super Admin') {
-      items.push({ id: 'paket_ujian', label: 'Paket & Soal Ujian', icon: 'clipboard-list' });
+      items.push({ id: 'paket_ujian', label: 'Paket & Soal Ujian', icon: 'clipboard-list', group: 'Ujian & Evaluasi' });
     } else if (role === 'Guru') {
-      items.push({ id: 'paket_ujian', label: 'Paket & Simulasi Ujian', icon: 'clipboard-list' });
+      items.push({ id: 'paket_ujian', label: 'Paket & Simulasi Ujian', icon: 'clipboard-list', group: 'Ujian & Evaluasi' });
     }
     if (role === 'Guru') {
-      items.push({ id: 'kelola_siswa', label: 'Siswa Sekolah', icon: 'users' });
+      items.push({ id: 'kelola_siswa', label: 'Siswa Sekolah', icon: 'users', group: 'Ujian & Evaluasi' });
     }
     if (role === 'Super Admin' || role === 'Guru') {
-      items.push({ id: 'proktor', label: 'Monitoring Ujian', icon: 'monitor-check' });
+      items.push({ id: 'proktor', label: 'Monitoring Ujian', icon: 'monitor-check', group: 'Ujian & Evaluasi' });
     }
     if (role === 'Siswa') {
-      items.push({ id: 'ujian_siswa', label: 'Ujian TKA', icon: 'file-edit' });
+      items.push({ id: 'ujian_siswa', label: 'Ujian TKA', icon: 'file-edit', group: 'Ujian & Evaluasi' });
     }
-    items.push({ id: 'survei', label: 'Survei Lingkungan', icon: 'clipboard-check' });
+    items.push({ id: 'survei', label: 'Survei Lingkungan', icon: 'clipboard-check', group: 'Ujian & Evaluasi' });
     if (role === 'Super Admin' || role === 'Guru' || role === 'Siswa') {
-      items.push({ id: 'laporan', label: role === 'Siswa' ? 'Hasil Nilai' : 'Rekap & Grafik', icon: 'bar-chart-3' });
+      items.push({ id: 'laporan', label: role === 'Siswa' ? 'Hasil Nilai' : 'Rekap & Grafik', icon: 'bar-chart-3', group: 'Ujian & Evaluasi' });
     }
     if (role === 'Super Admin') {
-      items.push({ id: 'pengaturan', label: 'Pengaturan & Branding', icon: 'settings' });
+      items.push({ id: 'pengaturan', label: 'Pengaturan & Branding', icon: 'settings', group: 'Sistem & Akun' });
     }
-    items.push({ id: 'panduan', label: 'Panduan Penggunaan', icon: 'help-circle' });
-    items.push({ id: 'profil', label: 'Profil & Sandi', icon: 'user-cog' });
+    items.push({ id: 'panduan', label: 'Panduan Penggunaan', icon: 'help-circle', group: 'Sistem & Akun' });
+    items.push({ id: 'profil', label: 'Profil & Sandi', icon: 'user-cog', group: 'Sistem & Akun' });
     return items;
   }
 
@@ -555,8 +560,11 @@
     }
 
     var annCount = (state.boot.announcements || []).length;
+    var resetReqCount = (user.role !== 'Siswa' && state.boot.resetRequests) ? state.boot.resetRequests.length : 0;
+    var bellCount = annCount + resetReqCount;
     var initials = String(user.nama || 'U').split(' ').map(function (w) { return w[0]; }).slice(0, 2).join('').toUpperCase();
 
+    var prevNavGroup = '';
     var sidebarHtml =
       '<aside class="sidebar" id="sidebarNav">' +
         '<div class="sidebar-brand">' +
@@ -565,7 +573,12 @@
         '</div>' +
         '<div class="sidebar-nav">' +
           menus.map(function (m) {
-            return '<button class="nav-item ' + (state.activeRoute === m.id ? 'active' : '') + '" data-route="' + m.id + '">' +
+            var grpHtml = '';
+            if (m.group && m.group !== prevNavGroup) {
+              prevNavGroup = m.group;
+              grpHtml = '<div class="nav-group-label">' + esc(m.group) + '</div>';
+            }
+            return grpHtml + '<button class="nav-item ' + (state.activeRoute === m.id ? 'active' : '') + '" data-route="' + m.id + '">' +
               '<i data-lucide="' + m.icon + '"></i><span>' + esc(m.label) + '</span>' +
             '</button>';
           }).join('') +
@@ -600,9 +613,9 @@
             '<div class="topbar-right">' +
               '<button class="icon-btn" id="helpBtn" type="button" title="Panduan Penggunaan"><i data-lucide="help-circle"></i></button>' +
               '<button class="icon-btn" id="themeToggleBtn" type="button" title="Ubah Mode Terang/Gelap"><i data-lucide="sun-moon"></i></button>' +
-              '<button class="icon-btn" id="notifBtn" type="button" title="Pengumuman">' +
+              '<button class="icon-btn" id="notifBtn" type="button" title="Pengumuman &amp; Notifikasi">' +
                 '<i data-lucide="bell"></i>' +
-                (annCount > 0 ? '<span class="notif-dot">' + annCount + '</span>' : '') +
+                (bellCount > 0 ? '<span class="notif-dot">' + bellCount + '</span>' : '') +
               '</button>' +
               '<div class="user-pill" data-route="profil">' +
                 '<div class="user-avatar" id="topbarUserAvatar">' + renderAvatarHtml(user, initials) + '</div>' +
@@ -655,9 +668,19 @@
   }
 
   function showNotificationsModal() {
+    var user = (state.boot && state.boot.user) || {};
+    var resetReqs = (user.role !== 'Siswa' && state.boot.resetRequests) ? state.boot.resetRequests : [];
     var list = state.boot.announcements || [];
-    var html = !list.length
-      ? '<div class="empty-state"><p>Tidak ada pengumuman aktif saat ini.</p></div>'
+    var resetHtml = resetReqs.length
+      ? '<div class="card mb-12" style="border-left:4px solid #F59E0B;background:var(--kpi-amber-bg)">' +
+          '<div class="row between mb-12" style="margin-bottom:6px"><strong>🔑 ' + resetReqs.length + ' Permohonan Lupa Kata Sandi</strong><button type="button" class="btn btn-primary btn-sm" id="btnNotifGoReset">Proses Sekarang</button></div>' +
+          '<div class="text-sm text-muted">' + resetReqs.slice(0, 4).map(function (r) {
+            return '• <b>' + esc(r.username_nisn) + '</b>' + (r.nama_lengkap ? ' (' + esc(r.nama_lengkap) + ')' : '');
+          }).join('<br>') + '</div>' +
+        '</div>'
+      : '';
+    var annHtml = !list.length
+      ? (!resetHtml ? '<div class="empty-state"><p>Tidak ada pengumuman atau notifikasi aktif saat ini.</p></div>' : '')
       : list.map(function (a) {
           var badgeCls = a.jenis === 'Jadwal_Ujian' ? 'badge-ok' : (a.jenis === 'Pengingat_Survei' ? 'badge-purple' : 'badge-info');
           return '<div class="card mb-12">' +
@@ -665,7 +688,20 @@
             '<p style="margin:0">' + esc(a.isi_pesan) + '</p>' +
           '</div>';
         }).join('');
-    openModal('Pengumuman & Pemberitahuan', html, null, false);
+    openModal('Pengumuman & Notifikasi', resetHtml + annHtml, null, false);
+    var goResetBtn = document.getElementById('btnNotifGoReset');
+    if (goResetBtn) {
+      goResetBtn.onclick = function () {
+        closeModal();
+        if (user.role === 'Guru') {
+          state.activeRoute = 'kelola_siswa';
+        } else {
+          state.subTab.pengaturan = 'akun';
+          state.activeRoute = 'pengaturan';
+        }
+        renderAppShell();
+      };
+    }
   }
 
   function renderRoutePage() {
@@ -740,15 +776,35 @@
       return;
     }
 
-    // Dashboard Admin / Guru
+    // Dashboard Admin / Guru (Pro Dashboard)
     var isSuper = user.role === 'Super Admin';
     var isGuru = user.role === 'Guru';
-    var totalSoal = b.soalCount !== undefined ? b.soalCount : (b.soalList ? b.soalList.length : 0);
+    var allSoal = b.soalList || [];
+    var totalSoal = b.soalCount !== undefined ? b.soalCount : allSoal.length;
+    var biSoalCount = allSoal.filter(function (s) { return s.mapel === 'Bahasa Indonesia'; }).length;
+    var mtkSoalCount = allSoal.filter(function (s) { return s.mapel === 'Matematika'; }).length;
+    var biPaketCount = pakets.filter(function (p) { return p.mapel === 'Bahasa Indonesia'; }).length;
+    var mtkPaketCount = pakets.filter(function (p) { return p.mapel === 'Matematika'; }).length;
+
     var activePakets = pakets.filter(function (p) { return (p.effective_status || p.status_paket) === 'Aktif'; }).length;
+    var activeSurveis = surveis.filter(function (sv) { return sv.status_survei === 'Aktif'; }).length;
+
     var numericScores = hasil.map(function (h) { return Number(h.skor_akhir || 0); });
     var avg = numericScores.length ? (numericScores.reduce(function (a, x) { return a + x; }, 0) / numericScores.length).toFixed(1) : '0.0';
+    var maxScore = numericScores.length ? Math.max.apply(null, numericScores).toFixed(1) : '-';
+    var biHasil = hasil.filter(function (r) { return r.mapel === 'Bahasa Indonesia'; }).map(function (r) { return Number(r.skor_akhir || 0); });
+    var mtkHasil = hasil.filter(function (r) { return r.mapel === 'Matematika'; }).map(function (r) { return Number(r.skor_akhir || 0); });
+    var avgBiTxt = biHasil.length ? (biHasil.reduce(function (a, x) { return a + x; }, 0) / biHasil.length).toFixed(1) : '-';
+    var avgMtkTxt = mtkHasil.length ? (mtkHasil.reduce(function (a, x) { return a + x; }, 0) / mtkHasil.length).toFixed(1) : '-';
+
     var schools = b.schoolsSummary || [];
-    var siswaSekCount = (b.users || []).filter(function (u) { return u.peran === 'Siswa'; }).length;
+    var allUsers = b.users || [];
+    var guruCount = allUsers.filter(function (u) { return u.peran === 'Guru'; }).length;
+    var siswaArr = allUsers.filter(function (u) { return u.peran === 'Siswa'; });
+    var siswaSekCount = siswaArr.length;
+    var siswaAktifCount = siswaArr.filter(function (u) { return u.status_aktif !== false; }).length;
+    var monPeserta = (b.proktorMonitor && b.proktorMonitor.peserta) || [];
+    var onlineCount = monPeserta.filter(function (m) { return m.status_sesi === 'Sedang_Mengerjakan'; }).length;
     var resetReqs = b.resetRequests || [];
 
     var resetBannerHtml = resetReqs.length
@@ -759,6 +815,80 @@
           '</div>' +
         '</div>'
       : '';
+
+    var quickActionsHtml =
+      '<div class="quick-actions-bar">' +
+        '<div class="quick-actions-list">' +
+          '<span class="text-sm text-muted" style="font-weight:700;margin-right:4px">Aksi Cepat:</span>' +
+          (isSuper
+            ? '<button class="btn btn-primary btn-sm" id="qaNewPaket" type="button"><i data-lucide="plus"></i> Buat Paket</button>' +
+              '<button class="btn btn-sm" id="qaImportSoal" type="button"><i data-lucide="upload"></i> Import Soal (.docx/.xlsx)</button>' +
+              '<button class="btn btn-sm" id="qaAddSchool" type="button"><i data-lucide="building-2"></i> + Sekolah / Guru</button>' +
+              '<button class="btn btn-sm" id="qaAddAnn" type="button"><i data-lucide="megaphone"></i> Buat Pengumuman</button>'
+            : '<button class="btn btn-primary btn-sm" data-goto="paket_ujian" type="button"><i data-lucide="play-circle"></i> Simulasi &amp; Token</button>' +
+              '<button class="btn btn-sm" data-goto="kelola_siswa" type="button"><i data-lucide="user-plus"></i> Kelola Siswa</button>' +
+              '<button class="btn btn-sm" data-goto="proktor" type="button"><i data-lucide="monitor-check"></i> Monitoring Live</button>' +
+              '<button class="btn btn-sm" data-goto="laporan" type="button"><i data-lucide="bar-chart-3"></i> Rekap Nilai</button>') +
+        '</div>' +
+        '<div class="row" style="gap:6px">' +
+          (isGuru
+            ? '<span class="badge ' + (onlineCount > 0 ? 'badge-ok' : 'badge-draft') + '">' + onlineCount + ' sedang ujian</span>'
+            : '<span class="badge ' + (resetReqs.length > 0 ? 'badge-warn' : 'badge-info') + '">' + (resetReqs.length > 0 ? (resetReqs.length + ' lupa sandi') : (activeSurveis + ' survei aktif')) + '</span>') +
+        '</div>' +
+      '</div>';
+
+    var sortedPakets = pakets.slice().sort(function (a, x) {
+      var rank = function (p) {
+        var st = p.effective_status || p.status_paket || 'Draft';
+        return st === 'Aktif' ? 0 : (st === 'Terjadwal' ? 1 : 2);
+      };
+      return rank(a) - rank(x);
+    });
+
+    var sortedSurveis = surveis.slice().sort(function (a, x) {
+      return (a.status_survei === 'Aktif' ? 0 : 1) - (x.status_survei === 'Aktif' ? 0 : 1);
+    });
+
+    var jadwalCardItemsHtml = sortedPakets.length
+      ? sortedPakets.slice(0, 3).map(function (p) {
+          var effSt = p.effective_status || p.status_paket || 'Draft';
+          var stBadgeCls = effSt === 'Aktif' ? 'badge-ok' : (effSt === 'Terjadwal' ? 'badge-info' : 'badge-draft');
+          var isDraft = (effSt === 'Draft');
+          var tokTxt = p.wajib_token === false ? 'Tanpa Token' : (p.token_ujian || (p.jadwal_sekolah && p.jadwal_sekolah.token_ujian) || 'Belum aktif');
+          return '<div class="dash-list-row">' +
+            '<div style="min-width:0">' +
+              '<div class="row" style="gap:6px;margin-bottom:3px;flex-wrap:wrap">' +
+                '<strong style="font-size:13.5px">' + esc(p.nama_paket) + '</strong>' +
+                '<span class="badge ' + stBadgeCls + '" style="font-size:10.5px">' + esc(effSt.replace('_', ' ')) + '</span>' +
+              '</div>' +
+              '<div class="text-sm text-muted">' + esc(p.mapel) + ' • ' + (isDraft ? 'Belum dipublikasikan' : ('Token: <b>' + esc(tokTxt) + '</b>')) + '</div>' +
+            '</div>' +
+            (isDraft
+              ? '<button class="btn btn-sm" type="button" data-open-pkt="' + esc(p.id_paket) + '" data-open-mapel="' + esc(p.mapel) + '">Kelola</button>'
+              : '<button class="btn btn-sm btn-primary" type="button" data-goto="proktor">Pantau</button>') +
+          '</div>';
+        }).join('')
+      : '<p class="text-muted text-sm">Belum ada paket ujian.</p>';
+
+    var surveiDashHtml =
+      '<div style="margin-top:12px;padding-top:10px;border-top:1px dashed var(--border-color)">' +
+        '<div class="row between mb-12" style="margin-bottom:8px"><span class="text-sm" style="font-weight:700">Survei Lingkungan Belajar</span><button class="btn btn-sm" type="button" data-goto="survei" style="height:26px;font-size:11.5px;padding:0 10px">Lihat Semua</button></div>' +
+        (sortedSurveis.length
+          ? sortedSurveis.slice(0, 2).map(function (sv) {
+              var svCls = sv.status_survei === 'Aktif' ? 'badge-purple' : 'badge-draft';
+              return '<div class="dash-list-row">' +
+                '<div style="min-width:0">' +
+                  '<div class="row" style="gap:6px;margin-bottom:2px;flex-wrap:wrap">' +
+                    '<strong style="font-size:13px">' + esc(sv.judul_survei) + '</strong>' +
+                    '<span class="badge ' + svCls + '" style="font-size:10.5px">' + esc(sv.status_survei || 'Draft') + '</span>' +
+                  '</div>' +
+                  '<div class="text-sm text-muted">' + (sv.jumlah_pertanyaan || 0) + ' butir • ' + esc(sv.mode_rahasia || 'Anonim') + '</div>' +
+                '</div>' +
+                '<button class="btn btn-sm" type="button" data-goto="survei">' + (sv.status_survei === 'Aktif' ? 'Pantau' : 'Kelola') + '</button>' +
+              '</div>';
+            }).join('')
+          : '<div class="text-sm text-muted">Belum ada survei aktif.</div>') +
+      '</div>';
 
     var schoolsMonitorHtml = isSuper
       ? '<div class="card mt-16">' +
@@ -778,45 +908,77 @@
               '</tbody></table></div>'
             : '<p class="text-muted">Belum ada sekolah terdaftar. Tambahkan akun Guru di Pengaturan &rarr; Akun &amp; Keamanan.</p>') +
         '</div>'
-      : '';
+      : '<div class="card mt-16">' +
+          '<div class="card-head"><h3>Aktivitas Ujian Siswa Sekolah Anda</h3><button class="btn btn-sm btn-primary" data-goto="proktor">Buka Monitoring Penuh</button></div>' +
+          (monPeserta.length
+            ? '<div class="tbl-wrap"><table class="tbl"><thead><tr><th>Nama Siswa</th><th>Kelas</th><th>Paket</th><th>Status</th><th>Login Terakhir</th></tr></thead><tbody>' +
+              monPeserta.slice(0, 6).map(function (m) {
+                var stCls = m.status_sesi === 'Selesai' ? 'badge-ok' : (m.status_sesi === 'Sedang_Mengerjakan' ? 'badge-warn' : 'badge-draft');
+                return '<tr><td><b>' + esc(m.nama_lengkap) + '</b></td><td>' + esc(m.kelas_rombel || '-') + '</td><td>' + esc(m.nama_paket || '-') + '</td><td><span class="badge ' + stCls + '">' + esc((m.status_sesi || '-').replace('_', ' ')) + '</span></td><td>' + esc(fmtShortTime(m.last_login || m.waktu_mulai)) + '</td></tr>';
+              }).join('') +
+              '</tbody></table></div>'
+            : '<p class="text-muted text-sm">Belum ada sesi ujian siswa yang berjalan di sekolah Anda.</p>') +
+        '</div>';
+
+    var chartMode = state.subTab.dashChart || 'paket';
+    if (!isSuper && chartMode === 'sekolah') chartMode = 'paket';
 
     c.innerHTML =
       resetBannerHtml +
+      quickActionsHtml +
       '<div class="kpi-grid">' +
         (isGuru
-          ? '<div class="kpi-card kpi-blue"><div class="kpi-icon"><i data-lucide="book-open"></i></div><div><div class="kpi-val">' + pakets.length + '</div><div class="kpi-lbl">Paket Ujian TKA</div><div class="kpi-sub">Try Out &amp; Prediksi Pusat</div></div></div>'
-          : '<div class="kpi-card kpi-blue"><div class="kpi-icon"><i data-lucide="book-open"></i></div><div><div class="kpi-val">' + esc(totalSoal) + '</div><div class="kpi-lbl">Soal Bank TKA</div><div class="kpi-sub">Bahasa Indonesia &amp; Matematika</div></div></div>') +
-        '<div class="kpi-card kpi-green"><div class="kpi-icon"><i data-lucide="clipboard-list"></i></div><div><div class="kpi-val">' + activePakets + '</div><div class="kpi-lbl">' + (isGuru ? 'Paket Aktif Sekolah' : 'Paket Ujian Aktif') + '</div><div class="kpi-sub">Total ' + pakets.length + ' paket tersedia</div></div></div>' +
+          ? '<div class="kpi-card kpi-blue kpi-clickable" data-kpi-go="paket_ujian"><div class="kpi-icon"><i data-lucide="book-open"></i></div><div><div class="kpi-val">' + pakets.length + '</div><div class="kpi-lbl">Paket Ujian TKA</div><div class="kpi-sub">' + biPaketCount + ' B. Indo • ' + mtkPaketCount + ' Matematika</div></div></div>'
+          : '<div class="kpi-card kpi-blue kpi-clickable" data-kpi-go="paket_ujian"><div class="kpi-icon"><i data-lucide="book-open"></i></div><div><div class="kpi-val">' + esc(totalSoal) + '</div><div class="kpi-lbl">Soal Bank TKA</div><div class="kpi-sub">' + biSoalCount + ' B. Indo • ' + mtkSoalCount + ' Matematika</div></div></div>') +
+        '<div class="kpi-card kpi-green kpi-clickable" data-kpi-go="paket_ujian"><div class="kpi-icon"><i data-lucide="clipboard-list"></i></div><div><div class="kpi-val">' + activePakets + '</div><div class="kpi-lbl">' + (isGuru ? 'Paket Aktif Sekolah' : 'Paket Ujian Aktif') + '</div><div class="kpi-sub">Total ' + pakets.length + ' paket • ' + activeSurveis + ' survei aktif</div></div></div>' +
         (isSuper
-          ? '<div class="kpi-card kpi-amber"><div class="kpi-icon"><i data-lucide="building-2"></i></div><div><div class="kpi-val">' + schools.length + '</div><div class="kpi-lbl">Sekolah Pembeli</div><div class="kpi-sub">' + ((b.users || []).length) + ' total pengguna</div></div></div>'
-          : (isGuru
-              ? '<div class="kpi-card kpi-amber"><div class="kpi-icon"><i data-lucide="users"></i></div><div><div class="kpi-val">' + siswaSekCount + '</div><div class="kpi-lbl">Siswa Sekolah Anda</div><div class="kpi-sub">' + esc(user.nama_sekolah || 'Sekolah Saya') + '</div></div></div>'
-              : '<div class="kpi-card kpi-amber"><div class="kpi-icon"><i data-lucide="clipboard-check"></i></div><div><div class="kpi-val">' + surveis.length + '</div><div class="kpi-lbl">Survei Lingkungan</div><div class="kpi-sub">Penyimpanan Terisolasi</div></div></div>')) +
-        '<div class="kpi-card kpi-purple"><div class="kpi-icon"><i data-lucide="award"></i></div><div><div class="kpi-val">' + esc(avg) + '</div><div class="kpi-lbl">Rata-rata Skor TKA</div><div class="kpi-sub">' + hasil.length + ' pengerjaan siswa</div></div></div>' +
+          ? '<div class="kpi-card kpi-amber kpi-clickable" data-kpi-go="pengaturan" data-kpi-tab="akun"><div class="kpi-icon"><i data-lucide="building-2"></i></div><div><div class="kpi-val">' + schools.length + '</div><div class="kpi-lbl">Sekolah Pembeli</div><div class="kpi-sub">' + guruCount + ' Guru • ' + siswaAktifCount + ' Siswa aktif</div></div></div>'
+          : '<div class="kpi-card kpi-amber kpi-clickable" data-kpi-go="kelola_siswa"><div class="kpi-icon"><i data-lucide="users"></i></div><div><div class="kpi-val">' + siswaSekCount + '</div><div class="kpi-lbl">Siswa Sekolah Anda</div><div class="kpi-sub">' + onlineCount + ' sedang ujian • ' + siswaAktifCount + ' aktif</div></div></div>') +
+        '<div class="kpi-card kpi-purple kpi-clickable" data-kpi-go="laporan"><div class="kpi-icon"><i data-lucide="award"></i></div><div><div class="kpi-val">' + esc(avg) + '</div><div class="kpi-lbl">Rata-rata Skor TKA</div><div class="kpi-sub">' + (hasil.length ? ('B. Indo: ' + avgBiTxt + ' • Mtk: ' + avgMtkTxt + ' (' + hasil.length + 'x)') : 'Belum ada siswa submit') + '</div></div></div>' +
       '</div>' +
       '<div class="grid-dash">' +
         '<div class="card">' +
-          '<div class="card-head"><h3>Progres &amp; Statistik TKA (Bahasa Indonesia vs Matematika)</h3>' +
-            '<span class="badge badge-info">Grafik Capaian</span>' +
+          '<div class="card-head">' +
+            '<h3>Progres &amp; Statistik TKA</h3>' +
+            '<div class="seg-pills">' +
+              '<button type="button" class="seg-pill ' + (chartMode === 'paket' ? 'active' : '') + '" data-dash-cmode="paket">Per Paket</button>' +
+              '<button type="button" class="seg-pill ' + (chartMode === 'mapel' ? 'active' : '') + '" data-dash-cmode="mapel">Per Mapel</button>' +
+              (isSuper ? '<button type="button" class="seg-pill ' + (chartMode === 'sekolah' ? 'active' : '') + '" data-dash-cmode="sekolah">Per Sekolah</button>' : '') +
+            '</div>' +
           '</div>' +
-          '<div style="height:270px;position:relative"><canvas id="dashChart"></canvas></div>' +
+          '<div class="row mb-12" style="gap:8px;flex-wrap:wrap">' +
+            '<span class="badge badge-info">Total Submit: ' + hasil.length + '</span>' +
+            '<span class="badge badge-ok">Skor Tertinggi: ' + esc(maxScore) + '</span>' +
+            '<span class="badge badge-draft">B. Indo: ' + esc(avgBiTxt) + ' (' + biHasil.length + ')</span>' +
+            '<span class="badge badge-draft">Mtk: ' + esc(avgMtkTxt) + ' (' + mtkHasil.length + ')</span>' +
+          '</div>' +
+          '<div style="height:260px;position:relative">' +
+            '<canvas id="dashChart"></canvas>' +
+            (!hasil.length
+              ? '<div class="chart-empty-overlay">' +
+                  '<i data-lucide="bar-chart-3" style="width:34px;height:34px;color:var(--brand-accent);margin-bottom:8px"></i>' +
+                  '<strong>Belum Ada Pengerjaan Ujian Selesai</strong>' +
+                  '<p class="text-sm text-muted" style="max-width:340px;margin:6px 0 12px">Grafik capaian rata-rata skor dan jumlah peserta per paket maupun per mapel akan tampil otomatis begitu ada siswa menyelesaikan ujian.</p>' +
+                  '<div class="row" style="gap:8px">' +
+                    '<button type="button" class="btn btn-sm btn-primary" data-goto="' + (isGuru ? 'paket_ujian' : 'proktor') + '">' + (isGuru ? 'Coba Simulasi Soal' : 'Pantau Ujian') + '</button>' +
+                    '<button type="button" class="btn btn-sm" data-goto="laporan">Lihat Rekap Nilai</button>' +
+                  '</div>' +
+                '</div>'
+              : '') +
+          '</div>' +
         '</div>' +
         '<div style="display:grid;gap:18px">' +
           '<div class="card">' +
-            '<div class="card-head"><h3>' + (isGuru ? 'Jadwal &amp; Token Sekolah' : 'Jadwal Ujian &amp; Survei Aktif') + '</h3>' +
-              (isGuru ? '<div class="row" style="gap:6px"><button class="btn btn-sm btn-primary" data-goto="paket_ujian">Simulasi &amp; Atur Token</button><button class="btn btn-sm" data-goto="kelola_siswa">Siswa</button></div>' : '') +
+            '<div class="card-head"><h3>' + (isGuru ? 'Jadwal, Token &amp; Survei' : 'Jadwal Ujian &amp; Survei Aktif') + '</h3>' +
+              (isGuru
+                ? '<div class="row" style="gap:6px"><button class="btn btn-sm btn-primary" data-goto="paket_ujian">Simulasi &amp; Token</button><button class="btn btn-sm" data-goto="kelola_siswa">Siswa</button></div>'
+                : '<button class="btn btn-sm" data-goto="paket_ujian">Kelola Paket</button>') +
             '</div>' +
-            (pakets.length ? pakets.slice(0, 4).map(function (p) {
-              var effSt = p.effective_status || p.status_paket || 'Draft';
-              var tokTxt = p.wajib_token === false ? 'Tanpa Token' : (p.token_ujian || (p.jadwal_sekolah && p.jadwal_sekolah.token_ujian) || 'Belum aktif');
-              return '<div class="row between mb-12" style="padding-bottom:10px;border-bottom:1px solid var(--border-color)">' +
-                '<div><strong>' + esc(p.nama_paket) + '</strong><div class="text-sm text-muted">' + esc(p.mapel) + ' • ' + esc(effSt.replace('_', ' ')) + ' • Token: <b>' + esc(tokTxt) + '</b></div></div>' +
-                '<button class="btn btn-sm" data-goto="proktor">Pantau</button>' +
-              '</div>';
-            }).join('') : '<p class="text-muted">Belum ada paket ujian.</p>') +
+            jadwalCardItemsHtml +
+            surveiDashHtml +
           '</div>' +
           '<div class="card">' +
-            '<div class="card-head"><h3>Pengumuman Sekolah</h3></div>' +
+            '<div class="card-head"><h3>Pengumuman Sekolah</h3>' + (isSuper ? '<button class="btn btn-sm" id="btnDashManageAnn" type="button">+ Kelola</button>' : '') + '</div>' +
             renderAnnCards(anns) +
           '</div>' +
         '</div>' +
@@ -829,13 +991,79 @@
         if (isGuru) {
           state.activeRoute = 'kelola_siswa';
         } else {
-          state.subTab.pengaturan = 'users';
+          state.subTab.pengaturan = 'akun';
           state.activeRoute = 'pengaturan';
         }
         renderAppShell();
       };
     }
 
+    var qaNewP = document.getElementById('qaNewPaket');
+    if (qaNewP) qaNewP.onclick = function () {
+      state.activeRoute = 'paket_ujian';
+      renderAppShell();
+      openCreatePaketModal(state.paketUI.mapelTab || 'Bahasa Indonesia');
+    };
+    var qaImpS = document.getElementById('qaImportSoal');
+    if (qaImpS) qaImpS.onclick = function () {
+      if (pakets.length) {
+        var targetP = pakets.find(function (p) { return p.id_paket === state.paketUI.selectedId; }) || pakets[0];
+        state.paketUI.mapelTab = targetP.mapel || 'Bahasa Indonesia';
+        state.paketUI.selectedId = targetP.id_paket;
+        state.paketUI.rightTab = 'soal';
+        state.activeRoute = 'paket_ujian';
+        renderAppShell();
+        openBulkImportSoalModal(targetP);
+      } else {
+        state.activeRoute = 'paket_ujian';
+        renderAppShell();
+        toast('Buat paket ujian terlebih dahulu lalu klik Import Soal.', 'info');
+        openCreatePaketModal('Bahasa Indonesia');
+      }
+    };
+    var qaAddS = document.getElementById('qaAddSchool');
+    if (qaAddS) qaAddS.onclick = function () {
+      state.subTab.pengaturan = 'akun';
+      state.activeRoute = 'pengaturan';
+      renderAppShell();
+    };
+    var qaAnn = document.getElementById('qaAddAnn');
+    if (qaAnn) qaAnn.onclick = function () {
+      state.subTab.pengaturan = 'pengumuman';
+      state.activeRoute = 'pengaturan';
+      renderAppShell();
+    };
+    var mngAnnBtn = document.getElementById('btnDashManageAnn');
+    if (mngAnnBtn) mngAnnBtn.onclick = function () {
+      state.subTab.pengaturan = 'pengumuman';
+      state.activeRoute = 'pengaturan';
+      renderAppShell();
+    };
+
+    c.querySelectorAll('[data-kpi-go]').forEach(function (el) {
+      el.onclick = function () {
+        var route = el.getAttribute('data-kpi-go');
+        var tab = el.getAttribute('data-kpi-tab');
+        if (route === 'pengaturan' && tab) state.subTab.pengaturan = tab;
+        state.activeRoute = route;
+        renderAppShell();
+      };
+    });
+    c.querySelectorAll('[data-open-pkt]').forEach(function (el) {
+      el.onclick = function () {
+        state.paketUI.mapelTab = el.getAttribute('data-open-mapel') || 'Bahasa Indonesia';
+        state.paketUI.selectedId = el.getAttribute('data-open-pkt');
+        state.paketUI.rightTab = 'soal';
+        state.activeRoute = 'paket_ujian';
+        renderAppShell();
+      };
+    });
+    c.querySelectorAll('[data-dash-cmode]').forEach(function (btn) {
+      btn.onclick = function () {
+        state.subTab.dashChart = btn.getAttribute('data-dash-cmode');
+        renderDashboard(c);
+      };
+    });
     c.querySelectorAll('[data-goto]').forEach(function (el) {
       el.onclick = function () { state.activeRoute = el.getAttribute('data-goto'); renderAppShell(); };
     });
@@ -847,42 +1075,114 @@
       };
     });
 
-    renderDashboardChart(hasil);
+    if (hasil.length) {
+      renderDashboardChart(hasil, pakets, chartMode);
+    }
+    refreshIcons();
   }
 
-  function renderDashboardChart(hasil) {
+  function renderDashboardChart(hasil, pakets, mode) {
     var canvas = document.getElementById('dashChart');
     if (!canvas || !window.Chart) return;
-    var bi = hasil.filter(function (r) { return r.mapel === 'Bahasa Indonesia'; }).map(function (r) { return Number(r.skor_akhir || 0); });
-    var mtk = hasil.filter(function (r) { return r.mapel === 'Matematika'; }).map(function (r) { return Number(r.skor_akhir || 0); });
-    var avgBi = bi.length ? (bi.reduce(function (a, b) { return a + b; }, 0) / bi.length) : 0;
-    var avgMtk = mtk.length ? (mtk.reduce(function (a, b) { return a + b; }, 0) / mtk.length) : 0;
+    if (state.chartInstances.dash) state.chartInstances.dash.destroy();
 
+    var labels = [];
+    var avgData = [];
+    var countData = [];
+    var barColors = [];
+
+    if (mode === 'sekolah') {
+      var sekMap = {};
+      hasil.forEach(function (r) {
+        var name = String(r.nama_sekolah || r.id_sekolah || 'Pusat');
+        if (!sekMap[name]) sekMap[name] = { sum: 0, cnt: 0 };
+        sekMap[name].sum += Number(r.skor_akhir || 0);
+        sekMap[name].cnt++;
+      });
+      Object.keys(sekMap).slice(0, 8).forEach(function (k, idx) {
+        labels.push(k.length > 18 ? k.slice(0, 17) + '…' : k);
+        avgData.push(Number((sekMap[k].sum / sekMap[k].cnt).toFixed(1)));
+        countData.push(sekMap[k].cnt);
+        barColors.push(idx % 2 === 0 ? '#2563EB' : '#10B981');
+      });
+    } else if (mode === 'paket') {
+      var pktMap = {};
+      hasil.forEach(function (r) {
+        var key = String(r.id_paket || r.nama_paket || 'Paket');
+        if (!pktMap[key]) pktMap[key] = { label: r.nama_paket || key, mapel: r.mapel, sum: 0, cnt: 0 };
+        pktMap[key].sum += Number(r.skor_akhir || 0);
+        pktMap[key].cnt++;
+      });
+      var pktList = (pakets || []).filter(function (p) { return pktMap[p.id_paket]; });
+      if (!pktList.length) {
+        Object.keys(pktMap).forEach(function (k) { pktList.push({ id_paket: k, nama_paket: pktMap[k].label, mapel: pktMap[k].mapel }); });
+      }
+      pktList.slice(0, 6).forEach(function (p) {
+        var st = pktMap[p.id_paket] || { sum: 0, cnt: 0 };
+        var nm = String(p.nama_paket || 'Paket');
+        labels.push(nm.length > 20 ? nm.slice(0, 19) + '…' : nm);
+        avgData.push(st.cnt ? Number((st.sum / st.cnt).toFixed(1)) : 0);
+        countData.push(st.cnt);
+        barColors.push(p.mapel === 'Matematika' ? '#10B981' : '#2563EB');
+      });
+    } else {
+      var bi = hasil.filter(function (r) { return r.mapel === 'Bahasa Indonesia'; }).map(function (r) { return Number(r.skor_akhir || 0); });
+      var mtk = hasil.filter(function (r) { return r.mapel === 'Matematika'; }).map(function (r) { return Number(r.skor_akhir || 0); });
+      labels = ['Bahasa Indonesia', 'Matematika'];
+      avgData = [
+        bi.length ? Number((bi.reduce(function (a, b) { return a + b; }, 0) / bi.length).toFixed(1)) : 0,
+        mtk.length ? Number((mtk.reduce(function (a, b) { return a + b; }, 0) / mtk.length).toFixed(1)) : 0
+      ];
+      countData = [bi.length, mtk.length];
+      barColors = ['#2563EB', '#10B981'];
+    }
+
+    var maxParticipants = Math.max.apply(null, [5].concat(countData));
     state.chartInstances.dash = new window.Chart(canvas, {
       type: 'bar',
       data: {
-        labels: ['Bahasa Indonesia', 'Matematika'],
+        labels: labels,
         datasets: [
           {
-            label: 'Rata-rata Skor',
-            data: [avgBi.toFixed(1), avgMtk.toFixed(1)],
-            backgroundColor: ['#2563EB', '#10B981'],
-            borderRadius: 10,
-            barThickness: 48
+            label: 'Rata-rata Skor (0–100)',
+            data: avgData,
+            yAxisID: 'y',
+            backgroundColor: barColors,
+            borderRadius: 8,
+            maxBarThickness: 44
           },
           {
             label: 'Jumlah Peserta Submit',
-            data: [bi.length, mtk.length],
-            backgroundColor: ['#93C5FD', '#6EE7B7'],
-            borderRadius: 10,
-            barThickness: 48
+            data: countData,
+            yAxisID: 'y1',
+            backgroundColor: '#93C5FD',
+            borderRadius: 8,
+            maxBarThickness: 44
           }
         ]
       },
       options: {
         responsive: true,
         maintainAspectRatio: false,
-        scales: { y: { beginAtZero: true, max: 100 } }
+        interaction: { mode: 'index', intersect: false },
+        scales: {
+          y: {
+            type: 'linear',
+            position: 'left',
+            beginAtZero: true,
+            max: 100,
+            title: { display: true, text: 'Skor' }
+          },
+          y1: {
+            type: 'linear',
+            position: 'right',
+            beginAtZero: true,
+            suggestedMax: Math.max(5, Math.ceil(maxParticipants * 1.25)),
+            ticks: { precision: 0 },
+            grid: { drawOnChartArea: false },
+            title: { display: true, text: 'Peserta' }
+          }
+        }
       }
     });
   }
@@ -940,14 +1240,194 @@
   // ============================================
   // HALAMAN 3: PAKET & SOAL UJIAN TERPADU (OPSI 3 — GAYA GOOGLE FORM / QUIZIZZ)
   // ============================================
+  function renderZoomableImg(src, imgCls, label, wrapMarginCls) {
+    if (!src) return '';
+    return '<div class="' + (wrapMarginCls || 'mb-12') + '">' +
+      '<div class="soal-img-frame">' +
+        '<img src="' + esc(src) + '" class="' + esc(imgCls || 'soal-img-admin') + '" loading="lazy" data-zoom-s="' + esc(src) + '" data-zoom-lbl="' + esc(label || 'Gambar Soal') + '" alt="' + esc(label || 'Gambar Soal') + '">' +
+        '<div class="soal-img-actions">' +
+          '<button type="button" class="btn btn-sm" style="height:26px;font-size:11px;padding:0 10px" data-zoom-s="' + esc(src) + '" data-zoom-lbl="' + esc(label || 'Gambar Soal') + '">🔍 Perbesar</button>' +
+        '</div>' +
+      '</div>' +
+    '</div>';
+  }
+
+  function bindZoomImgs(containerEl) {
+    if (!containerEl) return;
+    containerEl.querySelectorAll('[data-zoom-s]').forEach(function (el) {
+      el.onclick = function (ev) {
+        if (ev && ev.stopPropagation) ev.stopPropagation();
+        openImageLightbox(el.getAttribute('data-zoom-s'), el.getAttribute('data-zoom-lbl') || 'Gambar Soal');
+      };
+    });
+  }
+
   function openImageLightbox(src, title) {
     if (!src) return;
-    openModal(
-      title || 'Pratinjau Gambar Soal',
-      '<div style="text-align:center"><img src="' + esc(src) + '" alt="Gambar Soal" style="max-width:100%;max-height:70vh;border-radius:12px;border:1px solid var(--border-color)"></div>',
-      null,
-      true
-    );
+    var lbRoot = document.getElementById('lightboxRoot');
+    if (!lbRoot) {
+      lbRoot = document.createElement('div');
+      lbRoot.id = 'lightboxRoot';
+      document.body.appendChild(lbRoot);
+    }
+    var zoomMode = 'fit';
+
+    function closeLb() {
+      lbRoot.innerHTML = '';
+      document.removeEventListener('keydown', onLbKey);
+    }
+    function onLbKey(ev) {
+      if (ev.key === 'Escape') closeLb();
+    }
+
+    lbRoot.innerHTML =
+      '<div class="lightbox-backdrop" id="lbBackdrop">' +
+        '<div class="lightbox-box" role="dialog" aria-modal="true">' +
+          '<div class="modal-head">' +
+            '<h3>' + esc(title || 'Pratinjau Gambar Soal') + '</h3>' +
+            '<div class="row" style="gap:8px">' +
+              '<div class="seg-pills">' +
+                '<button type="button" class="seg-pill active" data-lb-zoom="fit">Fit Layar</button>' +
+                '<button type="button" class="seg-pill" data-lb-zoom="150">150%</button>' +
+                '<button type="button" class="seg-pill" data-lb-zoom="200">200%</button>' +
+              '</div>' +
+              '<button class="icon-btn" id="lbCloseBtn" type="button" title="Tutup"><i data-lucide="x"></i></button>' +
+            '</div>' +
+          '</div>' +
+          '<div class="modal-body">' +
+            '<div class="lightbox-stage">' +
+              '<img id="lbZoomImg" src="' + esc(src) + '" class="zoom-fit" alt="Gambar Soal">' +
+              '<div id="lbImgErr" class="hidden text-sm text-muted mt-12">Gambar tidak dapat dimuat otomatis. Pastikan akses gambar Google Drive bersifat publik atau coba muat ulang.</div>' +
+            '</div>' +
+          '</div>' +
+        '</div>' +
+      '</div>';
+
+    var imgEl = document.getElementById('lbZoomImg');
+    if (imgEl) {
+      imgEl.onerror = function () {
+        var er = document.getElementById('lbImgErr');
+        if (er) er.classList.remove('hidden');
+      };
+    }
+    lbRoot.querySelectorAll('[data-lb-zoom]').forEach(function (btn) {
+      btn.onclick = function () {
+        zoomMode = btn.getAttribute('data-lb-zoom');
+        if (imgEl) imgEl.className = 'zoom-' + zoomMode;
+        lbRoot.querySelectorAll('[data-lb-zoom]').forEach(function (b) {
+          b.classList.toggle('active', b === btn);
+        });
+      };
+    });
+    document.getElementById('lbCloseBtn').onclick = closeLb;
+    document.getElementById('lbBackdrop').onclick = function (ev) {
+      if (ev.target && ev.target.id === 'lbBackdrop') closeLb();
+    };
+    document.addEventListener('keydown', onLbKey);
+    refreshIcons();
+  }
+
+  function openPaketPreviewModal(paket, pktSoal) {
+    if (!pktSoal || !pktSoal.length) {
+      toast('Paket ini belum memiliki soal untuk dipratinjau.', 'info');
+      return;
+    }
+    var pvIdx = 0;
+    var showKey = true;
+
+    function drawPvBody() {
+      var q = pktSoal[pvIdx];
+      var dev = state.paketUI.previewDevice || 'desktop';
+      var kunciArr = String(q.kunci_jawaban || '').toUpperCase().split(/[,;\s]+/).filter(Boolean);
+
+      var navNumsHtml =
+        '<div class="row mb-12" style="gap:5px;flex-wrap:wrap">' +
+          pktSoal.map(function (item, i) {
+            return '<button type="button" class="btn btn-sm ' + (i === pvIdx ? 'btn-primary' : '') + '" data-pv-idx="' + i + '" style="min-width:34px;height:30px;padding:0 8px">' + (i + 1) + '</button>';
+          }).join('') +
+        '</div>';
+
+      var opsHtml = '';
+      if (q.tipe_soal === 'Isian_Singkat') {
+        opsHtml = showKey
+          ? '<div class="mt-12"><span class="badge badge-ok">Kunci Isian: ' + esc(q.kunci_jawaban) + '</span></div>'
+          : '<div class="field mt-12"><label>Kolom Jawaban Siswa:</label><input class="input" disabled placeholder="Ketik jawaban singkat..."></div>';
+      } else {
+        var ops = [
+          { k: 'A', v: q.opsi_a, img: q.gambar_opsi_a },
+          { k: 'B', v: q.opsi_b, img: q.gambar_opsi_b },
+          { k: 'C', v: q.opsi_c, img: q.gambar_opsi_c },
+          { k: 'D', v: q.opsi_d, img: q.gambar_opsi_d }
+        ].filter(function (o) { return String(o.v || '').trim() !== '' || String(o.img || '').trim() !== ''; });
+        opsHtml = ops.map(function (o) {
+          var isK = showKey && kunciArr.indexOf(o.k) > -1;
+          return '<div class="option-card ' + (isK ? 'selected' : '') + '" style="cursor:default">' +
+            '<div class="option-key">' + esc(o.k) + '</div>' +
+            '<div style="flex:1;min-width:0">' +
+              (o.v ? '<div style="font-size:15px">' + esc(o.v) + (isK ? ' <span class="badge badge-ok" style="margin-left:6px">Kunci ✓</span>' : '') + '</div>' : (isK ? '<span class="badge badge-ok mb-12">Kunci ✓</span>' : '')) +
+              (o.img ? '<div style="' + (o.v ? 'margin-top:8px' : '') + '"><img src="' + esc(o.img) + '" class="option-img" data-zoom-s="' + esc(o.img) + '" data-zoom-lbl="Opsi ' + esc(o.k) + ' (Soal No. ' + (pvIdx + 1) + ')" alt="Opsi ' + esc(o.k) + '"><button type="button" class="btn btn-sm" data-zoom-s="' + esc(o.img) + '" data-zoom-lbl="Opsi ' + esc(o.k) + ' (Soal No. ' + (pvIdx + 1) + ')" style="margin-top:6px;height:26px;font-size:11px">🔍 Perbesar</button></div>' : '') +
+            '</div>' +
+          '</div>';
+        }).join('');
+      }
+
+      var bodyEl = document.getElementById('modalBody');
+      if (!bodyEl) return;
+      bodyEl.innerHTML =
+        '<div class="row between mb-12" style="gap:8px;flex-wrap:wrap">' +
+          '<div class="row" style="gap:8px;flex-wrap:wrap">' +
+            '<div class="seg-pills">' +
+              '<button type="button" class="seg-pill ' + (dev === 'desktop' ? 'active' : '') + '" data-pv-dev="desktop">🖥️ Desktop</button>' +
+              '<button type="button" class="seg-pill ' + (dev === 'phone' ? 'active' : '') + '" data-pv-dev="phone">📱 Simulasi HP</button>' +
+            '</div>' +
+            '<label class="text-sm" style="display:inline-flex;align-items:center;gap:5px;cursor:pointer"><input type="checkbox" id="pvShowKeyChk" ' + (showKey ? 'checked' : '') + '> Kunci &amp; Pembahasan</label>' +
+          '</div>' +
+          '<button type="button" class="btn btn-sm btn-navy" id="pvEditCurBtn"><i data-lucide="pencil"></i> Edit Soal Ini</button>' +
+        '</div>' +
+        navNumsHtml +
+        '<div id="pvViewport" class="' + (dev === 'phone' ? 'preview-phone-shell' : '') + '">' +
+          '<div class="card">' +
+            '<div class="row between mb-12">' +
+              '<strong>Soal No. ' + (pvIdx + 1) + ' <span class="text-sm text-muted">dari ' + pktSoal.length + '</span></strong>' +
+              '<span class="badge badge-info">' + esc((q.tipe_soal || 'PG').replace('_', ' ')) + '</span>' +
+            '</div>' +
+            renderZoomableImg(q.url_gambar_drive, 'soal-img-exam', 'Gambar Soal No. ' + (pvIdx + 1), 'mb-16') +
+            '<div class="soal-text-body" style="font-size:15px;margin-bottom:16px">' + formatSoalText(q.pertanyaan_html) + '</div>' +
+            '<div>' + opsHtml + '</div>' +
+            (showKey && q.pembahasan ? '<div class="text-sm text-muted mt-12" style="padding:10px 12px;border-radius:10px;background:var(--bg-subtle)"><b>Pembahasan:</b> ' + esc(q.pembahasan) + '</div>' : '') +
+            '<div class="row between mt-12" style="padding-top:14px;border-top:1px solid var(--border-color)">' +
+              '<button type="button" class="btn btn-sm" id="pvPrevBtn" ' + (pvIdx === 0 ? 'disabled' : '') + '>← Sebelumnya</button>' +
+              '<button type="button" class="btn btn-sm btn-primary" id="pvNextBtn" ' + (pvIdx >= pktSoal.length - 1 ? 'disabled' : '') + '>Selanjutnya →</button>' +
+            '</div>' +
+          '</div>' +
+        '</div>';
+
+      bindZoomImgs(bodyEl);
+      bodyEl.querySelectorAll('[data-pv-dev]').forEach(function (btn) {
+        btn.onclick = function () {
+          state.paketUI.previewDevice = btn.getAttribute('data-pv-dev');
+          drawPvBody();
+        };
+      });
+      bodyEl.querySelectorAll('[data-pv-idx]').forEach(function (btn) {
+        btn.onclick = function () {
+          pvIdx = Number(btn.getAttribute('data-pv-idx'));
+          drawPvBody();
+        };
+      });
+      var keyChk = document.getElementById('pvShowKeyChk');
+      if (keyChk) keyChk.onchange = function () { showKey = keyChk.checked; drawPvBody(); };
+      var pBtn = document.getElementById('pvPrevBtn');
+      if (pBtn) pBtn.onclick = function () { if (pvIdx > 0) { pvIdx--; drawPvBody(); } };
+      var nBtn = document.getElementById('pvNextBtn');
+      if (nBtn) nBtn.onclick = function () { if (pvIdx < pktSoal.length - 1) { pvIdx++; drawPvBody(); } };
+      var edBtn = document.getElementById('pvEditCurBtn');
+      if (edBtn) edBtn.onclick = function () { openSoalEditorModal(q, paket); };
+      refreshIcons();
+    }
+
+    openModal('Pratinjau Layar Siswa — ' + paket.nama_paket, '<div></div>', '<button class="btn" onclick="document.getElementById(\'modalCloseBtn\').click()">Tutup Pratinjau</button>', true);
+    drawPvBody();
   }
 
   function parsePaketIds(p) {
@@ -1185,11 +1665,36 @@
               '<button class="btn btn-primary" id="btnAddSoalPaket"><i data-lucide="plus"></i> Tambah Soal</button>' +
               '<button class="btn btn-navy" id="btnImportSoalPaket"><i data-lucide="upload"></i> Import Soal</button>' +
               '<button class="btn" id="btnDlTplPaket"><i data-lucide="download"></i> Unduh Template Soal</button>' +
+              '<button class="btn" id="btnPreviewPaket"><i data-lucide="eye"></i> Pratinjau Layar Siswa</button>' +
             '</div>' +
             (pktSoal.length > 3 ? '<input class="input" id="searchPktSoal" placeholder="Cari soal di paket ini..." style="max-width:220px;height:36px">' : '') +
           '</div>' +
+          '<div id="paketJustSavedArea"></div>' +
           '<div id="paketSoalCardsWrap"></div>' +
         '</div>';
+
+      function drawJustSavedBanner() {
+        var area = document.getElementById('paketJustSavedArea');
+        if (!area) return;
+        if (state.paketUI.justSavedBanner === curP.id_paket && pktSoal.length) {
+          area.innerHTML =
+            '<div class="card mb-16" style="padding:12px 14px;border-left:4px solid var(--brand-accent);background:var(--kpi-blue-bg)">' +
+              '<div class="row between" style="gap:8px;flex-wrap:wrap">' +
+                '<div class="text-sm"><b>✨ Soal berhasil masuk ke paket!</b> Cek keterbacaan gambar &amp; posisi pilihan di tampilan siswa:</div>' +
+                '<div class="row" style="gap:6px">' +
+                  '<button type="button" class="btn btn-primary btn-sm" id="btnBannerPreviewNow"><i data-lucide="eye"></i> Pratinjau (Desktop / HP)</button>' +
+                  '<button type="button" class="btn btn-sm" id="btnBannerDismiss">Tutup</button>' +
+                '</div>' +
+              '</div>' +
+            '</div>';
+          var bPrev = document.getElementById('btnBannerPreviewNow');
+          if (bPrev) bPrev.onclick = function () { openPaketPreviewModal(curP, pktSoal); };
+          var bDis = document.getElementById('btnBannerDismiss');
+          if (bDis) bDis.onclick = function () { state.paketUI.justSavedBanner = ''; area.innerHTML = ''; };
+        } else {
+          area.innerHTML = '';
+        }
+      }
 
       function drawSoalCards() {
         var qEl = document.getElementById('searchPktSoal');
@@ -1225,7 +1730,7 @@
               var isK = kunci.indexOf(o.k) > -1;
               return '<div class="opsi-mini ' + (isK ? 'is-key' : '') + '">' +
                 '<div><b>' + o.k + '.</b> ' + esc(o.v || '') + (isK ? ' ✓' : '') + '</div>' +
-                (o.img ? '<img src="' + esc(o.img) + '" class="opsi-mini-img" data-zoom-s="' + esc(o.img) + '" alt="Opsi ' + o.k + '">' : '') +
+                (o.img ? '<img src="' + esc(o.img) + '" class="opsi-mini-img" loading="lazy" data-zoom-s="' + esc(o.img) + '" data-zoom-lbl="Opsi ' + o.k + ' (Soal No. ' + (idx + 1) + ')" alt="Opsi ' + o.k + '">' : '') +
               '</div>';
             }).join('') + '</div>';
           }
@@ -1246,16 +1751,14 @@
               '</div>' +
               actBtnsHtml +
             '</div>' +
-            (s.url_gambar_drive ? '<div class="mb-12"><img src="' + esc(s.url_gambar_drive) + '" class="img-thumb-preview" style="width:160px;height:auto;max-height:120px" data-zoom-s="' + esc(s.url_gambar_drive) + '" alt="Gambar Soal"></div>' : '') +
+            renderZoomableImg(s.url_gambar_drive, 'soal-img-admin', 'Gambar Soal No. ' + (idx + 1), 'mb-12') +
             '<div class="soal-text-body">' + formatSoalText(s.pertanyaan_html) + '</div>' +
             opsiHtml +
             (s.pembahasan ? '<div class="text-sm text-muted mt-12" style="padding-top:8px;border-top:1px dashed var(--border-color)"><b>Pembahasan:</b> ' + esc(s.pembahasan) + '</div>' : '') +
           '</div>';
         }).join('');
 
-        wrap.querySelectorAll('[data-zoom-s]').forEach(function (img) {
-          img.onclick = function () { openImageLightbox(img.getAttribute('data-zoom-s'), 'Gambar Soal'); };
-        });
+        bindZoomImgs(wrap);
         wrap.querySelectorAll('[data-edit-s]').forEach(function (b) {
           b.onclick = function () { openSoalEditorModal(soalMap[b.getAttribute('data-edit-s')], curP); };
         });
@@ -1326,6 +1829,9 @@
           FileImporter.downloadTemplateSoal(curP.mapel, curP.nama_paket);
         };
       };
+      var prevPktBtn = document.getElementById('btnPreviewPaket');
+      if (prevPktBtn) prevPktBtn.onclick = function () { openPaketPreviewModal(curP, pktSoal); };
+      drawJustSavedBanner();
       drawSoalCards();
     } else if (isGuruRole) {
       // Tab 2 khusus Guru: Jadwal, Token & Aturan Sekolah
@@ -1537,7 +2043,7 @@
           '<button type="button" class="btn btn-danger btn-sm ' + (imgVal ? '' : 'hidden') + '" style="height:26px;font-size:11px;padding:0 8px" id="sfDelOptImg' + ltr + '">Hapus</button>' +
         '</div>' +
         '<input type="hidden" id="sfOptImgUrl' + ltr + '" value="' + esc(imgVal) + '">' +
-        '<div id="sfOptImgPrev' + ltr + '" class="mt-12" style="margin-top:6px">' + (imgVal ? '<img src="' + esc(imgVal) + '" class="opsi-mini-img" alt="Opsi ' + ltr + '">' : '') + '</div>' +
+        '<div id="sfOptImgPrev' + ltr + '" class="mt-12" style="margin-top:6px">' + (imgVal ? '<img src="' + esc(imgVal) + '" class="opsi-mini-img" data-zoom-s="' + esc(imgVal) + '" data-zoom-lbl="Gambar Opsi ' + ltr + '" alt="Opsi ' + ltr + '">' : '') + '</div>' +
       '</div>';
     }
 
@@ -1562,7 +2068,7 @@
             '<button type="button" class="btn btn-danger btn-sm ' + (s.url_gambar_drive ? '' : 'hidden') + '" id="sfDelImg">Hapus Gambar</button>' +
           '</div>' +
           '<input type="hidden" id="sfGambarUrl" value="' + esc(s.url_gambar_drive) + '">' +
-          '<div id="sfGambarPrev" class="mt-12">' + (s.url_gambar_drive ? '<img src="' + esc(s.url_gambar_drive) + '" style="max-height:130px;border-radius:10px;border:1px solid var(--border-color)">' : '') + '</div>' +
+          '<div id="sfGambarPrev" class="mt-12">' + renderZoomableImg(s.url_gambar_drive, 'soal-img-admin', 'Gambar Badan Soal', '') + '</div>' +
         '</div>' +
         '<div class="grid-2 mb-16">' +
           optInputCard('A') + optInputCard('B') + optInputCard('C') + optInputCard('D') +
@@ -1607,11 +2113,13 @@
         }
         if (slot === 'soal') {
           document.getElementById('sfGambarUrl').value = res.data.url;
-          document.getElementById('sfGambarPrev').innerHTML = '<img src="' + esc(res.data.url) + '" style="max-height:130px;border-radius:10px;border:1px solid var(--border-color)">';
+          document.getElementById('sfGambarPrev').innerHTML = renderZoomableImg(res.data.url, 'soal-img-admin', 'Gambar Badan Soal', '');
+          bindZoomImgs(document.getElementById('sfGambarPrev'));
           document.getElementById('sfDelImg').classList.remove('hidden');
         } else {
           document.getElementById('sfOptImgUrl' + slot).value = res.data.url;
-          document.getElementById('sfOptImgPrev' + slot).innerHTML = '<img src="' + esc(res.data.url) + '" class="opsi-mini-img" alt="Opsi ' + slot + '">';
+          document.getElementById('sfOptImgPrev' + slot).innerHTML = '<img src="' + esc(res.data.url) + '" class="opsi-mini-img" data-zoom-s="' + esc(res.data.url) + '" data-zoom-lbl="Gambar Opsi ' + slot + '" alt="Opsi ' + slot + '">';
+          bindZoomImgs(document.getElementById('sfOptImgPrev' + slot));
           document.getElementById('sfDelOptImg' + slot).classList.remove('hidden');
         }
         toast('Gambar berhasil diunggah!');
@@ -1619,6 +2127,8 @@
         toast(err.message, 'err');
       }
     }
+
+    bindZoomImgs(document.getElementById('soalForm'));
 
     document.getElementById('sfGambarFile').onchange = function (ev) {
       var file = ev.target.files[0];
@@ -1672,15 +2182,17 @@
           img: document.getElementById('sfOptImgUrl' + ltr).value
         };
       }).filter(function (o) { return o.v !== '' || o.img !== ''; });
-      document.getElementById('sfLivePreview').innerHTML =
+      var pvEl = document.getElementById('sfLivePreview');
+      pvEl.innerHTML =
         '<div class="soal-card-item mt-12">' +
           '<div class="text-sm text-muted mb-12"><b>Pratinjau Tampilan di Layar Siswa:</b></div>' +
-          (gUrl ? '<div class="mb-12"><img src="' + esc(gUrl) + '" style="max-height:160px;border-radius:10px;border:1px solid var(--border-color)"></div>' : '') +
+          renderZoomableImg(gUrl, 'soal-img-exam', 'Pratinjau Gambar Soal', 'mb-12') +
           '<div class="soal-text-body">' + formatSoalText(qTxt) + '</div>' +
           (tp !== 'Isian_Singkat' ? '<div class="opsi-grid-mini">' + ops.map(function (o) {
-            return '<div class="opsi-mini"><div><b>' + o.k + '.</b> ' + esc(o.v) + '</div>' + (o.img ? '<img src="' + esc(o.img) + '" class="opsi-mini-img" alt="Opsi">' : '') + '</div>';
+            return '<div class="opsi-mini"><div><b>' + o.k + '.</b> ' + esc(o.v) + '</div>' + (o.img ? '<img src="' + esc(o.img) + '" class="opsi-mini-img" data-zoom-s="' + esc(o.img) + '" data-zoom-lbl="Opsi ' + o.k + '" alt="Opsi">' : '') + '</div>';
           }).join('') + '</div>' : '') +
         '</div>';
+      bindZoomImgs(pvEl);
     };
 
     var mb = document.getElementById('modalBody');
@@ -1725,6 +2237,7 @@
       var res = await ApiClient.call('saveSoal', payload);
       if (!res.success) { toast(res.message, 'err'); return; }
       closeModal();
+      state.paketUI.justSavedBanner = targetPaket ? targetPaket.id_paket : '';
       toast('Soal berhasil disimpan!');
       await refreshBoot(true);
       renderRoutePage();
@@ -1734,7 +2247,8 @@
   function openBulkImportSoalModal(targetPaket) {
     var parsedRows = [];
     var activePaste = { idx: -1, slot: 'soal' };
-    var previewCardIdx = -1;
+    var expandedCards = {};
+    var expandAllCards = false;
     var defMapel = targetPaket ? targetPaket.mapel : 'Bahasa Indonesia';
     var defKat = targetPaket ? targetPaket.nama_paket : 'Umum';
 
@@ -1784,7 +2298,8 @@
           parsedRows[i] = FileImporter.validateSoalRow(r.data, i);
         });
         activePaste = { idx: parsedRows.length ? 0 : -1, slot: 'soal' };
-        previewCardIdx = -1;
+        expandedCards = {};
+        expandAllCards = false;
         drawPreview();
       } catch (err) {
         area.innerHTML = '<div class="badge badge-bad">' + esc(err.message) + '</div>';
@@ -1832,9 +2347,12 @@
       area.innerHTML =
         '<div class="row between mb-12" style="gap:8px;flex-wrap:wrap">' +
           '<div class="row" style="gap:8px"><span class="badge badge-ok">Siap Disimpan: ' + validCount + '</span><span class="badge badge-bad">Perlu Perbaikan: ' + (parsedRows.length - validCount) + '</span></div>' +
-          '<span class="text-sm text-muted">Klik kolom/opsi lalu <code>Ctrl + V</code> untuk tempel gambar • Klik <b>Kartu</b> untuk pratinjau tampilan siswa</span>' +
+          '<div class="row" style="gap:8px;flex-wrap:wrap">' +
+            '<span class="text-sm text-muted">Klik kolom/opsi lalu <code>Ctrl + V</code> untuk tempel gambar</span>' +
+            '<button type="button" class="btn btn-sm" id="btnToggleAllImpCards"><i data-lucide="eye"></i> ' + (expandAllCards ? 'Tutup Semua Kartu' : 'Buka Semua Kartu Pratinjau') + '</button>' +
+          '</div>' +
         '</div>' +
-        '<div class="tbl-wrap" style="max-height:400px"><table class="tbl"><thead><tr><th>#</th><th>Status</th><th>Gambar Soal</th><th>Pertanyaan &amp; Opsi (Teks + Gambar)</th><th>Tipe &amp; Kunci</th><th>Kartu</th></tr></thead><tbody>' +
+        '<div class="tbl-wrap" style="max-height:420px"><table class="tbl"><thead><tr><th>#</th><th>Status</th><th>Gambar Soal</th><th>Pertanyaan &amp; Opsi (Teks + Gambar)</th><th>Tipe &amp; Kunci</th><th>Kartu</th></tr></thead><tbody>' +
         parsedRows.map(function (r, idx) {
           var d = r.data;
           var imgSrc = d._imageBase64 || d.url_gambar_drive;
@@ -1872,10 +2390,11 @@
           );
 
           var rowCls = (idx === activePaste.idx ? 'imp-row-active ' : '');
-          var cardPreviewHtml = (previewCardIdx === idx)
+          var isCardOpen = expandAllCards || !!expandedCards[idx];
+          var cardPreviewHtml = isCardOpen
             ? '<tr><td colspan="6" style="background:var(--bg-surface)"><div class="soal-card-item">' +
                 '<div class="row between mb-12"><span class="badge badge-info">Pratinjau Siswa — Soal #' + r.rowNum + ' (' + esc(d.tipe_soal.replace('_', ' ')) + ')</span><button type="button" class="btn btn-sm" data-imp-prev="' + idx + '">Tutup Pratinjau</button></div>' +
-                (imgSrc ? '<div class="mb-12"><img src="' + esc(imgSrc) + '" style="max-height:150px;border-radius:10px;border:1px solid var(--border-color)"></div>' : '') +
+                renderZoomableImg(imgSrc, 'soal-img-admin', 'Pratinjau Gambar Soal #' + r.rowNum, 'mb-12') +
                 '<div class="soal-text-body">' + formatSoalText(d.pertanyaan_html) + '</div>' +
                 (d.tipe_soal !== 'Isian_Singkat'
                   ? '<div class="opsi-grid-mini">' + ['A', 'B', 'C', 'D'].map(function (ltr) {
@@ -1885,7 +2404,7 @@
                       if (!ov && !oImg) return '';
                       var isK = kunciArr.indexOf(ltr) > -1;
                       return '<div class="opsi-mini ' + (isK ? 'is-key' : '') + '"><div><b>' + ltr + '.</b> ' + esc(ov || '') + (isK ? ' ✓' : '') + '</div>' +
-                        (oImg ? '<img src="' + esc(oImg) + '" class="opsi-mini-img" alt="Opsi">' : '') +
+                        (oImg ? '<img src="' + esc(oImg) + '" class="opsi-mini-img" data-zoom-s="' + esc(oImg) + '" data-zoom-lbl="Opsi ' + ltr + ' (Soal #' + r.rowNum + ')" alt="Opsi">' : '') +
                       '</div>';
                     }).join('') + '</div>'
                   : '<div class="mt-12"><span class="badge badge-ok">Kunci Isian: ' + esc(d.kunci_jawaban) + '</span></div>') +
@@ -1939,14 +2458,28 @@
           toast('Tekan Ctrl+V untuk menempel gambar ke Soal #' + (activePaste.idx + 1) + ' Opsi ' + activePaste.slot, 'info');
         };
       });
+      var toggleAllBtn = document.getElementById('btnToggleAllImpCards');
+      if (toggleAllBtn) {
+        toggleAllBtn.onclick = function () {
+          expandAllCards = !expandAllCards;
+          if (!expandAllCards) expandedCards = {};
+          drawPreview();
+        };
+      }
       area.querySelectorAll('[data-imp-prev]').forEach(function (btn) {
         btn.onclick = function (ev) {
           ev.stopPropagation();
           var i = Number(btn.getAttribute('data-imp-prev'));
-          previewCardIdx = (previewCardIdx === i) ? -1 : i;
+          if (expandAllCards) {
+            expandAllCards = false;
+            parsedRows.forEach(function (_, idx2) { expandedCards[idx2] = (idx2 !== i); });
+          } else {
+            expandedCards[i] = !expandedCards[i];
+          }
           drawPreview();
         };
       });
+      bindZoomImgs(area);
       area.querySelectorAll('[data-zoom-imp]').forEach(function (img) {
         img.onclick = function (ev) {
           ev.stopPropagation();
@@ -2130,6 +2663,7 @@
       });
       if (!res.success) { toast(res.message, 'err'); btn.disabled = false; btn.textContent = 'Simpan & Masukkan ke Paket Ini'; return; }
       closeModal();
+      state.paketUI.justSavedBanner = targetPaket ? targetPaket.id_paket : '';
       toast(res.message);
       await refreshBoot(true);
       renderRoutePage();
@@ -2617,7 +3151,7 @@
             '<div class="option-key">' + esc(o.kode) + '</div>' +
             '<div style="flex:1;min-width:0">' +
               (o.teks ? '<div style="font-size:' + ex.fontSize + 'px">' + esc(o.teks) + '</div>' : '') +
-              (o.gambar ? '<div style="' + (o.teks ? 'margin-top:8px' : '') + '"><img src="' + esc(o.gambar) + '" class="option-img" alt="Opsi ' + esc(o.kode) + '"><button type="button" class="btn btn-sm" data-zoom-examimg="' + esc(o.gambar) + '" data-zoom-lbl="Opsi ' + esc(o.kode) + '" style="margin-top:6px;height:26px;font-size:11px">🔍 Perbesar</button></div>' : '') +
+              (o.gambar ? '<div style="' + (o.teks ? 'margin-top:8px' : '') + '"><img src="' + esc(o.gambar) + '" class="option-img" loading="lazy" data-zoom-examimg="' + esc(o.gambar) + '" data-zoom-lbl="Opsi ' + esc(o.kode) + ' (Soal No. ' + (ex.idx + 1) + ')" alt="Opsi ' + esc(o.kode) + '"><button type="button" class="btn btn-sm" data-zoom-examimg="' + esc(o.gambar) + '" data-zoom-lbl="Opsi ' + esc(o.kode) + ' (Soal No. ' + (ex.idx + 1) + ')" style="margin-top:6px;height:26px;font-size:11px">🔍 Perbesar</button></div>' : '') +
             '</div>' +
           '</div>';
         }).join('');
@@ -2643,7 +3177,7 @@
               '<h2 style="font-size:18px">Soal No. ' + (ex.idx + 1) + ' <span class="text-sm text-muted">dari ' + ex.soal.length + '</span></h2>' +
               '<span class="badge badge-info">' + esc(q.tipe_soal.replace('_', ' ')) + '</span>' +
             '</div>' +
-            (q.url_gambar_drive ? '<div class="mb-16"><img src="' + esc(q.url_gambar_drive) + '" alt="Gambar Soal" style="max-width:100%;max-height:300px;border-radius:12px;border:1px solid var(--border-color)"></div>' : '') +
+            renderZoomableImg(q.url_gambar_drive, 'soal-img-exam', 'Gambar Soal No. ' + (ex.idx + 1), 'mb-16') +
             '<div class="soal-text-body" style="font-size:' + ex.fontSize + 'px;margin-bottom:20px">' + formatSoalText(q.pertanyaan_html) + '</div>' +
             '<div>' + optionsHtml + '</div>' +
             '<div class="row between mt-12" style="padding-top:16px;border-top:1px solid var(--border-color)">' +
@@ -2688,6 +3222,7 @@
         };
       });
 
+      bindZoomImgs(root);
       root.querySelectorAll('[data-zoom-examimg]').forEach(function (btn) {
         btn.onclick = function (ev) {
           ev.stopPropagation();
