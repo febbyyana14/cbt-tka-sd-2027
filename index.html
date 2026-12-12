@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="id" data-theme="light">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <title id="pageTitle">CBT TKA SD 2027 — Computer Based Test &amp; Survei</title>
+  <meta name="description" id="pageDesc" content="Computer Based Test Tes Kemampuan Akademik &amp; Survei Lingkungan Belajar Sekolah Dasar">
+  <link id="pageFavicon" rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'><rect width='64' height='64' rx='16' fill='%230F275C'/><text x='50%' y='55%' dominant-baseline='middle' text-anchor='middle' font-size='32' fill='white' font-family='sans-serif' font-weight='bold'>T</text></svg>">
+
+  <!-- Google Fonts: Plus Jakarta Sans & Inter -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet">
+
+  <!-- Stylesheet -->
+  <link rel="stylesheet" href="css/style.css">
+
+  <!-- Icons, Charts, Importer & Exporter Libraries (Deferred / CDN) -->
+  <script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js" defer></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js" defer></script>
+  <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js" defer></script>
+  <script src="https://cdn.jsdelivr.net/npm/mammoth@1.8.0/mammoth.browser.min.js" defer></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js" defer></script>
+  <script src="https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js" defer></script>
+  <script src="https://cdn.jsdelivr.net/npm/jspdf-autotable@3.8.2/dist/jspdf.plugin.autotable.min.js" defer></script>
+</head>
+<body>
+  <div id="app">
+    <!-- Loading awal sebelum JavaScript siap -->
+    <div class="boot-splash">
+      <div class="boot-card">
+        <div class="boot-spinner"></div>
+        <h2>CBT TKA SD 2027</h2>
+        <p>Menyiapkan ruang evaluasi &amp; survei...</p>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast Container -->
+  <div id="toastRoot" class="toast-root" aria-live="polite"></div>
+
+  <!-- Modal Container -->
+  <div id="modalRoot"></div>
+
+  <!-- Konfigurasi & Modul JS -->
+  <script src="js/config.js"></script>
+  <script src="js/api.js"></script>
+  <script src="js/importer.js"></script>
+  <script src="js/exporter.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>
