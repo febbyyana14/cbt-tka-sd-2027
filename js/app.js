@@ -5474,13 +5474,20 @@
           '</div>' +
           '<span class="badge badge-info">Administrasi Terpusat</span>' +
         '</div>' +
-        '<div class="tabs settings-tabs">' +
+        '<div class="tabs settings-tabs" role="tablist" aria-label="Kategori Pengaturan">' +
           tabs.map(function (t) {
-            return '<button type="button" class="tab-btn ' + (state.subTab.pengaturan === t.id ? 'active' : '') + '" data-ptab="' + t.id + '">' + esc(t.label) + '</button>';
+            var isAct = state.subTab.pengaturan === t.id;
+            return '<button type="button" role="tab" aria-selected="' + (isAct ? 'true' : 'false') + '" class="tab-btn ' + (isAct ? 'active' : '') + '" data-ptab="' + t.id + '">' + esc(t.label) + '</button>';
           }).join('') +
         '</div>' +
         '<div id="pengaturanBody"></div>' +
       '</div>';
+
+    var tabsWrap = c.querySelector('.settings-tabs');
+    var activeTabEl = tabsWrap && tabsWrap.querySelector('.tab-btn.active');
+    if (tabsWrap && activeTabEl && tabsWrap.scrollWidth > tabsWrap.clientWidth) {
+      tabsWrap.scrollLeft = Math.max(0, activeTabEl.offsetLeft - 16);
+    }
 
     c.querySelectorAll('[data-ptab]').forEach(function (b) {
       b.onclick = function () {
@@ -5717,30 +5724,56 @@
       var favLogo = (d.assets.favicon_url && d.assets.favicon_url.action !== 'delete') ? d.assets.favicon_url.previewUrl : '';
 
       var elTabTitle = document.getElementById('pvTabTitle');
-      if (elTabTitle) elTabTitle.textContent = appName + ' — ' + schName;
+      if (elTabTitle) {
+        elTabTitle.textContent = appName + ' — ' + webName;
+        elTabTitle.title = appName + ' — ' + webName;
+      }
       var elTabFav = document.getElementById('pvTabFav');
-      if (elTabFav) elTabFav.innerHTML = favLogo ? '<img src="' + esc(favLogo) + '" alt="Fav">' : esc(appName.charAt(0).toUpperCase() || 'T');
+      if (elTabFav) elTabFav.innerHTML = favLogo ? '<img src="' + esc(favLogo) + '" alt="Favicon">' : esc(appName.charAt(0).toUpperCase() || 'T');
 
       var elSbLogo = document.getElementById('pvSbLogo');
-      if (elSbLogo) elSbLogo.innerHTML = appLogo ? '<img src="' + esc(appLogo) + '" alt="Logo">' : 'TKA';
+      if (elSbLogo) elSbLogo.innerHTML = appLogo ? '<img src="' + esc(appLogo) + '" alt="Logo Aplikasi">' : 'TKA';
       var elSbApp = document.getElementById('pvSbApp');
       if (elSbApp) elSbApp.textContent = appName;
       var elSbSch = document.getElementById('pvSbSch');
       if (elSbSch) elSbSch.textContent = schName;
 
       var elTbCrumb = document.getElementById('pvTbCrumb');
-      if (elTbCrumb) elTbCrumb.textContent = webName;
-      var elTbApp = document.getElementById('pvTbApp');
-      if (elTbApp) elTbApp.textContent = appName + ' • ' + schName;
+      if (elTbCrumb) elTbCrumb.textContent = webName + ' • ' + schName;
+      var elTbSch = document.getElementById('pvTbSch');
+      if (elTbSch) {
+        elTbSch.textContent = schName;
+        elTbSch.title = schName;
+      }
       var elSchBadge = document.getElementById('pvSchBadge');
-      if (elSchBadge) elSchBadge.innerHTML = schLogo ? '<img src="' + esc(schLogo) + '" alt="Sekolah">' : 'SD';
+      if (elSchBadge) elSchBadge.innerHTML = schLogo ? '<img src="' + esc(schLogo) + '" alt="Logo Sekolah">' : 'SD';
 
+      var elPortalTag = document.getElementById('pvPortalTag');
+      if (elPortalTag) elPortalTag.textContent = webName;
       var elCardTitle = document.getElementById('pvCardTitle');
-      if (elCardTitle) elCardTitle.textContent = webName;
+      if (elCardTitle) elCardTitle.textContent = appName;
       var elCardDesc = document.getElementById('pvCardDesc');
       if (elCardDesc) elCardDesc.textContent = descTxt;
       var elFoot = document.getElementById('pvFootTxt');
-      if (elFoot) elFoot.textContent = footTxt;
+      if (elFoot) {
+        elFoot.textContent = footTxt;
+        elFoot.title = footTxt;
+      }
+
+      var isDirtyNow = computeBrandDraftDirty(d);
+      var noticeBox = document.getElementById('pvTempNotice');
+      var stateBadge = document.getElementById('pvStateBadge');
+      var tempText = document.getElementById('pvTempText');
+      if (noticeBox) noticeBox.classList.toggle('is-dirty', isDirtyNow);
+      if (stateBadge) {
+        stateBadge.className = 'badge ' + (isDirtyNow ? 'badge-warn' : 'badge-info');
+        stateBadge.textContent = isDirtyNow ? 'Pratinjau Sementara (Belum Disimpan)' : 'Pratinjau Sementara';
+      }
+      if (tempText) {
+        tempText.innerHTML = isDirtyNow
+          ? 'Perubahan ini masih sementara dan <b>belum diterapkan permanen</b> sebelum menekan <b>Simpan Perubahan</b>.'
+          : 'Panel ini hanya pratinjau sementara dan tidak mengubah aplikasi secara permanen sebelum Anda menekan <b>Simpan Perubahan</b>.';
+      }
 
       body.querySelectorAll('[data-pv-mode-btn]').forEach(function (b) {
         b.classList.toggle('active', b.getAttribute('data-pv-mode-btn') === d.previewTheme);
@@ -6064,23 +6097,23 @@
             '<div class="brand-section-head">' +
               '<div class="brand-section-title-wrap">' +
                 '<div class="brand-section-ico"><i data-lucide="building-2"></i></div>' +
-                '<div><h3>1. Identitas Portal &amp; Sekolah</h3><p>Nama utama, tagline website, identitas sekolah penyelenggara, dan informasi footer aplikasi.</p></div>' +
+                '<div><h3>1. Identitas Portal &amp; Sekolah</h3><p>Identitas utama portal, sekolah penyelenggara, dan teks footer.</p></div>' +
               '</div>' +
             '</div>' +
             '<div class="grid-2">' +
-              '<div class="field"><label for="brApp">Nama Aplikasi <span style="color:var(--danger)">*</span></label><input class="input" id="brApp" value="' + esc(d.form.nama_aplikasi) + '" required><span class="field-hint">Ditampilkan di sidebar kiri, tab browser, dan login.</span></div>' +
-              '<div class="field"><label for="brWeb">Nama Website / Tagline</label><input class="input" id="brWeb" value="' + esc(d.form.nama_website) + '"><span class="field-hint">Subjudul portal evaluasi di halaman depan.</span></div>' +
-              '<div class="field"><label for="brSekolah">Identitas Sekolah</label><input class="input" id="brSekolah" value="' + esc(d.form.identitas_sekolah) + '"><span class="field-hint">Ditampilkan di bawah nama aplikasi &amp; laporan PDF.</span></div>' +
-              '<div class="field"><label for="brFooter">Teks Footer</label><input class="input" id="brFooter" value="' + esc(d.form.teks_footer) + '"><span class="field-hint">Catatan hak cipta di bagian paling bawah aplikasi.</span></div>' +
+              '<div class="field"><label for="brApp">Nama Aplikasi <span style="color:var(--danger)">*</span></label><input class="input" id="brApp" value="' + esc(d.form.nama_aplikasi) + '" required><span class="field-hint">Judul di sidebar, login &amp; tab browser.</span></div>' +
+              '<div class="field"><label for="brWeb">Tagline / Subjudul Portal</label><input class="input" id="brWeb" value="' + esc(d.form.nama_website) + '"><span class="field-hint">Subjudul singkat di bawah nama aplikasi &amp; halaman masuk.</span></div>' +
+              '<div class="field"><label for="brSekolah">Identitas Sekolah</label><input class="input" id="brSekolah" value="' + esc(d.form.identitas_sekolah) + '"><span class="field-hint">Nama sekolah di header &amp; laporan PDF.</span></div>' +
+              '<div class="field"><label for="brFooter">Teks Footer</label><input class="input" id="brFooter" value="' + esc(d.form.teks_footer) + '"><span class="field-hint">Hak cipta di bagian bawah aplikasi.</span></div>' +
             '</div>' +
-            '<div class="field" style="margin-bottom:0"><label for="brDesc">Deskripsi Aplikasi</label><textarea class="textarea" id="brDesc" rows="2" style="min-height:76px">' + esc(d.form.deskripsi_aplikasi) + '</textarea><span class="field-hint">Ringkasan fungsi portal pada layar masuk &amp; metadata SEO.</span></div>' +
+            '<div class="field" style="margin-bottom:0"><label for="brDesc">Deskripsi Aplikasi</label><textarea class="textarea" id="brDesc" rows="2" style="min-height:74px">' + esc(d.form.deskripsi_aplikasi) + '</textarea><span class="field-hint">Ringkasan singkat portal di layar masuk.</span></div>' +
           '</div>' +
 
           '<div class="card brand-section-card">' +
             '<div class="brand-section-head">' +
               '<div class="brand-section-title-wrap">' +
                 '<div class="brand-section-ico"><i data-lucide="palette"></i></div>' +
-                '<div><h3>2. Warna Tema &amp; Mode Tampilan</h3><p>Gunakan color picker, kode HEX presisi, atau preset warna pendidikan RUANG ADYNA.</p></div>' +
+                '<div><h3>2. Warna Tema &amp; Mode Tampilan</h3><p>Atur warna sidebar, warna aksen tombol, dan tema bawaan.</p></div>' +
               '</div>' +
             '</div>' +
             '<div class="grid-2 mb-12">' +
@@ -6092,7 +6125,7 @@
                     '<input type="text" class="input hex-code-input" id="brPrimaryHex" value="' + esc(d.form.warna_utama) + '" maxlength="7" placeholder="#0F275C" spellcheck="false">' +
                   '</div>' +
                   '<div class="field-err" id="brPrimaryErr"></div>' +
-                  '<span class="field-hint">Menentukan latar sidebar navigasi &amp; panel login.</span>' +
+                  '<span class="field-hint">Warna sidebar navigasi &amp; panel masuk.</span>' +
                 '</div>' +
               '</div>' +
               '<div class="color-field-card">' +
@@ -6103,7 +6136,7 @@
                     '<input type="text" class="input hex-code-input" id="brAccentHex" value="' + esc(d.form.warna_aksen) + '" maxlength="7" placeholder="#2563EB" spellcheck="false">' +
                   '</div>' +
                   '<div class="field-err" id="brAccentErr"></div>' +
-                  '<span class="field-hint">Menentukan warna tombol utama, tab aktif, dan link.</span>' +
+                  '<span class="field-hint">Warna tombol utama, menu aktif &amp; tautan.</span>' +
                 '</div>' +
               '</div>' +
             '</div>' +
@@ -6113,7 +6146,7 @@
                 '<option value="light" ' + (d.form.mode_tampilan === 'light' ? 'selected' : '') + '>Mode Terang (Light)</option>' +
                 '<option value="dark" ' + (d.form.mode_tampilan === 'dark' ? 'selected' : '') + '>Mode Gelap (Dark)</option>' +
               '</select>' +
-              '<span class="field-hint">Mode awal saat pengguna membuka aplikasi pertama kali.</span>' +
+              '<span class="field-hint">Tema awal saat portal pertama kali dibuka.</span>' +
             '</div>' +
             '<div class="brand-preset-block">' +
               '<div class="text-sm" style="font-weight:700">Pilihan Palet Preset Cepat</div>' +
@@ -6132,7 +6165,7 @@
             '<div class="brand-section-head">' +
               '<div class="brand-section-title-wrap">' +
                 '<div class="brand-section-ico"><i data-lucide="image"></i></div>' +
-                '<div><h3>3. Aset Visual (Logo &amp; Favicon)</h3><p>Pratinjau gambar langsung di browser sebelum diunggah. Logo lama tidak diganti sebelum unggahan baru berhasil.</p></div>' +
+                '<div><h3>3. Aset Visual (Logo &amp; Favicon)</h3><p>Logo lama tetap aman hingga unggahan baru berhasil disimpan.</p></div>' +
               '</div>' +
             '</div>' +
             '<div class="asset-grid" id="brandAssetGrid"></div>' +
@@ -6148,14 +6181,21 @@
 
         '<aside class="brand-preview-col" aria-label="Live Branding Preview">' +
           '<div class="card brand-preview-card">' +
-            '<div class="row between mb-12" style="gap:8px;flex-wrap:wrap">' +
+            '<div class="pv-card-head">' +
               '<div>' +
                 '<h3 style="font-size:15px">Live Branding Preview</h3>' +
-                '<div class="field-hint">Terisolasi—belum diterapkan sebelum disimpan</div>' +
+                '<div class="pv-card-sub">Simulasi tampilan antarmuka RUANG ADYNA</div>' +
               '</div>' +
-              '<div class="seg-pills">' +
+              '<div class="seg-pills" role="group" aria-label="Mode pratinjau">' +
                 '<button type="button" class="seg-pill" data-pv-mode-btn="light">Terang</button>' +
                 '<button type="button" class="seg-pill" data-pv-mode-btn="dark">Gelap</button>' +
+              '</div>' +
+            '</div>' +
+            '<div class="pv-temp-notice" id="pvTempNotice" role="status">' +
+              '<i data-lucide="eye"></i>' +
+              '<div class="pv-temp-copy">' +
+                '<span class="badge badge-info" id="pvStateBadge">Pratinjau Sementara</span>' +
+                '<span id="pvTempText">Panel ini hanya pratinjau sementara dan tidak mengubah aplikasi secara permanen sebelum Anda menekan <b>Simpan Perubahan</b>.</span>' +
               '</div>' +
             '</div>' +
             '<div class="brand-preview-stage" id="brandPreviewStage" data-pv-theme="' + esc(d.previewTheme) + '">' +
@@ -6165,34 +6205,51 @@
               '</div>' +
               '<div class="pv-shell">' +
                 '<div class="pv-sidebar">' +
-                  '<div class="pv-sb-brand">' +
-                    '<div class="pv-sb-logo" id="pvSbLogo">TKA</div>' +
-                    '<div class="pv-sb-txt"><strong id="pvSbApp"></strong><small id="pvSbSch"></small></div>' +
+                  '<div>' +
+                    '<div class="pv-sb-brand">' +
+                      '<div class="pv-sb-logo" id="pvSbLogo">TKA</div>' +
+                      '<div class="pv-sb-txt"><strong id="pvSbApp"></strong><small id="pvSbSch"></small></div>' +
+                    '</div>' +
+                    '<div class="pv-nav-group">MENU UTAMA</div>' +
+                    '<div class="pv-nav-list">' +
+                      '<div class="pv-nav-item active"><span class="pv-nav-dot"></span><span>Dashboard</span></div>' +
+                      '<div class="pv-nav-item"><span class="pv-nav-dot"></span><span>Paket &amp; Soal</span></div>' +
+                      '<div class="pv-nav-item"><span class="pv-nav-dot"></span><span>Monitoring</span></div>' +
+                      '<div class="pv-nav-item"><span class="pv-nav-dot"></span><span>Survei CBT</span></div>' +
+                      '<div class="pv-nav-item"><span class="pv-nav-dot"></span><span>Pengaturan</span></div>' +
+                    '</div>' +
                   '</div>' +
-                  '<div class="pv-nav-list">' +
-                    '<div class="pv-nav-item active">Dashboard</div>' +
-                    '<div class="pv-nav-item">Paket &amp; Soal</div>' +
-                    '<div class="pv-nav-item">Survei CBT</div>' +
-                    '<div class="pv-nav-item">Pengaturan</div>' +
-                  '</div>' +
+                  '<div class="pv-sb-exit"><span class="pv-nav-dot"></span><span>Keluar</span></div>' +
                 '</div>' +
                 '<div class="pv-main">' +
                   '<div class="pv-topbar">' +
-                    '<div class="pv-tb-title"><div id="pvTbCrumb"></div><strong id="pvTbApp"></strong></div>' +
-                    '<div class="pv-school-badge" id="pvSchBadge">SD</div>' +
+                    '<div class="pv-tb-title"><strong>Selamat Datang, Admin</strong><div id="pvTbCrumb"></div></div>' +
+                    '<div class="pv-tb-right">' +
+                      '<span class="pv-tb-icon" aria-hidden="true"></span>' +
+                      '<span class="pv-tb-icon" aria-hidden="true"></span>' +
+                      '<div class="pv-school-chip" title="Identitas &amp; Logo Sekolah">' +
+                        '<div class="pv-school-badge" id="pvSchBadge">SD</div>' +
+                        '<span id="pvTbSch"></span>' +
+                      '</div>' +
+                    '</div>' +
                   '</div>' +
                   '<div class="pv-body">' +
+                    '<div class="pv-kpi-mini">' +
+                      '<div class="pv-kpi-box is-accent"><span>Bank Soal</span><strong>120</strong></div>' +
+                      '<div class="pv-kpi-box is-mint"><span>Paket Aktif</span><strong>4</strong></div>' +
+                      '<div class="pv-kpi-box is-amber"><span>Sekolah</span><strong>18</strong></div>' +
+                    '</div>' +
                     '<div class="pv-card">' +
+                      '<div class="pv-card-top">' +
+                        '<span class="pv-portal-pill" id="pvPortalTag"></span>' +
+                        '<span class="pv-status-dot">Aktif</span>' +
+                      '</div>' +
                       '<h4 id="pvCardTitle"></h4>' +
                       '<p id="pvCardDesc"></p>' +
                       '<div class="pv-btn-row">' +
                         '<button type="button" class="pv-btn-primary" tabindex="-1">Mulai Ujian</button>' +
                         '<button type="button" class="pv-btn-ghost" tabindex="-1">Panduan</button>' +
                       '</div>' +
-                    '</div>' +
-                    '<div class="pv-kpi-mini">' +
-                      '<div class="pv-kpi-box"><span>Bank Soal</span><strong>120</strong></div>' +
-                      '<div class="pv-kpi-box"><span>Sekolah Aktif</span><strong>18</strong></div>' +
                     '</div>' +
                   '</div>' +
                   '<div class="pv-footer" id="pvFootTxt"></div>' +
