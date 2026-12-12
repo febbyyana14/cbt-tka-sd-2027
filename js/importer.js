@@ -23,8 +23,20 @@ window.FileImporter = (function () {
     for (var p = 1; p <= pdf.numPages; p++) {
       var page = await pdf.getPage(p);
       var tc = await page.getTextContent();
-      var line = tc.items.map(function (it) { return it.str; }).join(' ');
-      pages.push(line);
+      var lines = [];
+      var curLine = '';
+      var lastY = null;
+      tc.items.forEach(function (it) {
+        var y = (it.transform && it.transform.length >= 6) ? it.transform[5] : null;
+        if (lastY !== null && y !== null && Math.abs(y - lastY) > 2) {
+          if (curLine.trim()) lines.push(curLine.trim());
+          curLine = '';
+        }
+        curLine += it.str + (it.hasEOL ? '\n' : ' ');
+        if (y !== null) lastY = y;
+      });
+      if (curLine.trim()) lines.push(curLine.trim());
+      pages.push(lines.join('\n'));
     }
     return pages.join('\n');
   }
