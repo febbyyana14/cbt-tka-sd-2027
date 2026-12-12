@@ -33,6 +33,23 @@ window.ReportExporter = (function () {
     doc.save(filename);
   }
 
+  function fmtWaktu(iso) {
+    if (!iso) return '-';
+    try {
+      return new Date(iso).toLocaleString('id-ID', {
+        day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit'
+      });
+    } catch (e) { return String(iso).slice(0, 16); }
+  }
+
+  function fmtDur(detik) {
+    var d = Number(detik || 0);
+    if (!d) return '-';
+    var m = Math.floor(d / 60);
+    var s = d % 60;
+    return m + ' mnt ' + (s ? (s + ' dtk') : '');
+  }
+
   function exportTkaResultsExcel(results, schoolName) {
     var rows = (results || []).map(function (r, idx) {
       return {
@@ -41,26 +58,31 @@ window.ReportExporter = (function () {
         Kelas: r.kelas_rombel,
         Paket_Ujian: r.nama_paket,
         Mata_Pelajaran: r.mapel,
+        Percobaan_Ke: r.percobaan_ke || 1,
         Skor_Akhir: r.skor_akhir,
         Benar: r.jumlah_benar,
         Salah: r.jumlah_salah,
-        Waktu_Kumpul: r.waktu_submit
+        Waktu_Mulai: fmtWaktu(r.waktu_mulai),
+        Waktu_Selesai: fmtWaktu(r.waktu_submit),
+        Durasi_Pengerjaan: fmtDur(r.durasi_detik)
       };
     });
     exportExcel('Rekap_Nilai_TKA_' + (schoolName || 'SD').replace(/\s+/g, '_') + '.xlsx', 'Rekap_Nilai_TKA', rows);
   }
 
   function exportTkaResultsPdf(results, schoolName) {
-    var headers = ['No', 'Nama Siswa', 'Kelas', 'Paket Ujian', 'Mapel', 'Skor', 'Benar/Salah'];
+    var headers = ['No', 'Nama Siswa', 'Kelas', 'Paket', 'Perc.', 'Skor', 'B / S', 'Mulai - Selesai', 'Durasi'];
     var body = (results || []).map(function (r, idx) {
       return [
         idx + 1,
         r.nama_siswa,
         r.kelas_rombel || '-',
         r.nama_paket,
-        r.mapel,
+        '#' + (r.percobaan_ke || 1),
         r.skor_akhir,
-        r.jumlah_benar + ' / ' + r.jumlah_salah
+        r.jumlah_benar + ' / ' + r.jumlah_salah,
+        fmtWaktu(r.waktu_mulai) + ' -> ' + fmtWaktu(r.waktu_submit),
+        fmtDur(r.durasi_detik)
       ];
     });
     exportPdfTable(

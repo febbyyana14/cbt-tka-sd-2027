@@ -21,6 +21,11 @@
       guruSiswa: 'users'
     },
     proktorFilterSekolah: '',
+    proktorFilter: {
+      q: '',
+      kelas: '',
+      status: ''
+    },
     paketUI: {
       mapelTab: 'Bahasa Indonesia',
       selectedId: '',
@@ -42,6 +47,23 @@
     return String(str === undefined || str === null ? '' : str)
       .replace(/&/g, '&amp;').replace(/</g, '&lt;')
       .replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  }
+
+  function fmtShortTime(iso) {
+    if (!iso) return '-';
+    var d = new Date(iso);
+    if (isNaN(d.getTime())) return String(iso);
+    var p = function (n) { return (n < 10 ? '0' : '') + n; };
+    return p(d.getDate()) + '/' + p(d.getMonth() + 1) + ' ' + p(d.getHours()) + ':' + p(d.getMinutes());
+  }
+
+  function fmtDurSec(sec) {
+    var s = Number(sec || 0);
+    if (!s || s < 0) return '-';
+    var m = Math.floor(s / 60);
+    var rem = s % 60;
+    if (m <= 0) return rem + ' dtk';
+    return m + ' mnt' + (rem ? ' ' + rem + ' dtk' : '');
   }
 
   function toast(msg, type) {
@@ -224,6 +246,8 @@
     destroyCharts();
     var s = getSettings();
     var hasConfig = !!ApiClient.getGasUrl();
+    var savedUser = ApiClient.getSavedUsername();
+    var remActive = ApiClient.isRememberActive() || !!savedUser;
 
     root.innerHTML =
       '<div class="login-shell">' +
@@ -241,8 +265,9 @@
               '</div>' +
               '<p style="font-size:14px;opacity:.92;margin:0">' + esc(s.deskripsi_aplikasi || '') + '</p>' +
               '<div class="login-ann-list">' +
-                '<div class="login-ann-item"><strong>📘 Evaluasi TKA SD 2027</strong><span>Bahasa Indonesia &amp; Matematika dengan timer otomatis dan koreksi instan.</span></div>' +
+                '<div class="login-ann-item"><strong>📘 Evaluasi TKA SD 2027</strong><span>Bahasa Indonesia &amp; Matematika dengan timer otomatis, koreksi instan, dan simulasi guru.</span></div>' +
                 '<div class="login-ann-item"><strong>🛡️ Survei Lingkungan Belajar</strong><span>Modul survei digital terpisah dengan jaminan kerahasiaan responden.</span></div>' +
+                '<div class="login-ann-item"><strong>🧭 Cara Penggunaan Singkat</strong><span>1) Masuk dengan akun Anda • 2) Guru aktifkan token &amp; coba simulasi • 3) Siswa kerjakan ujian &amp; lihat hasil.</span></div>' +
               '</div>' +
             '</div>' +
             '<div style="font-size:12px;opacity:.75">' + esc(s.nama_website || '') + ' • Tahun Ajaran ' + esc(s.tahun_ajaran_aktif || '2026/2027') + '</div>' +
@@ -253,8 +278,14 @@
             (!hasConfig ? '<div class="badge badge-warn mb-16" style="padding:10px 14px;border-radius:10px;white-space:normal">⚠️ <b>GAS_URL</b> di <code>js/config.js</code> belum diisi. Isi URL Web App Apps Script terlebih dahulu.</div>' : '') +
             (bannerErr ? '<div class="badge badge-bad mb-16" style="padding:10px 14px;border-radius:10px;white-space:normal">' + esc(bannerErr) + '</div>' : '') +
             '<form id="loginForm">' +
-              '<div class="field"><label for="loginUser">Username / NISN</label><input class="input" id="loginUser" placeholder="Masukkan NISN atau username" required autocomplete="username"></div>' +
+              '<div class="field"><label for="loginUser">Username / NISN</label><input class="input" id="loginUser" value="' + esc(savedUser) + '" placeholder="Masukkan NISN atau username" required autocomplete="username"></div>' +
               renderPasswordField('loginPass', 'Kata Sandi', 'Masukkan kata sandi', 'required autocomplete="current-password"') +
+              '<div class="row between mb-16" style="gap:8px;flex-wrap:wrap">' +
+                '<label style="display:flex;align-items:center;gap:6px;margin:0;font-size:13px;font-weight:500;cursor:pointer">' +
+                  '<input type="checkbox" id="loginRemember" ' + (remActive ? 'checked' : '') + '> Ingat saya di perangkat ini' +
+                '</label>' +
+                '<button type="button" id="btnForgotPw" style="background:none;border:0;padding:0;color:var(--brand);font-size:13px;font-weight:600;cursor:pointer">Lupa Kata Sandi?</button>' +
+              '</div>' +
               '<div id="loginErr" class="field-err mb-12"></div>' +
               '<button class="btn btn-primary btn-lg" id="loginBtn" type="submit" style="width:100%">Masuk Sekarang</button>' +
             '</form>' +
@@ -265,17 +296,22 @@
 
     bindPasswordToggles(root);
 
+    document.getElementById('btnForgotPw').onclick = openForgotPasswordModal;
+
     document.getElementById('loginForm').onsubmit = async function (e) {
       e.preventDefault();
       var btn = document.getElementById('loginBtn');
       var errEl = document.getElementById('loginErr');
+      var uname = document.getElementById('loginUser').value.trim();
+      var remember = !!document.getElementById('loginRemember').checked;
       errEl.textContent = '';
       btn.disabled = true;
       btn.textContent = 'Memverifikasi...';
 
       var res = await ApiClient.call('login', {
-        username: document.getElementById('loginUser').value.trim(),
-        password: document.getElementById('loginPass').value
+        username: uname,
+        password: document.getElementById('loginPass').value,
+        rememberMe: remember
       });
 
       btn.disabled = false;
@@ -285,9 +321,52 @@
         errEl.textContent = res.message || 'Login gagal.';
         return;
       }
-      ApiClient.setToken(res.data.token);
+      ApiClient.setSavedUsername(remember ? uname : '');
+      ApiClient.setToken(res.data.token, remember);
       toast('Selamat datang, ' + res.data.user.nama + '!');
       await refreshBoot(false);
+    };
+  }
+
+  function openForgotPasswordModal() {
+    openModal(
+      'Bantuan Lupa Kata Sandi',
+      '<div class="badge badge-info mb-16" style="padding:10px 14px;border-radius:10px;white-space:normal;display:flex">' +
+        'Demi keamanan akun ujian, kata sandi hanya di-reset oleh Guru sekolah Anda (untuk Siswa) atau Admin Pusat (untuk Guru). Kirim permintaan di bawah agar muncul notifikasi reset 1-klik di dashboard Guru/Admin.' +
+      '</div>' +
+      '<form id="forgotPwForm">' +
+        '<div class="field"><label>Username / NISN Akun</label><input class="input" id="fpUser" value="' + esc((document.getElementById('loginUser') || {}).value || '') + '" placeholder="Contoh: 20270001 atau guru_sd01" required></div>' +
+        '<div class="grid-2">' +
+          '<div class="field"><label>Nama Lengkap</label><input class="input" id="fpNama" placeholder="Nama lengkap Anda" required></div>' +
+          '<div class="field"><label>Peran Akun</label><select class="select" id="fpPeran"><option value="Siswa">Siswa</option><option value="Guru">Guru</option></select></div>' +
+        '</div>' +
+        '<div class="field"><label>Keterangan / Nama Sekolah / Kelas (Opsional)</label><input class="input" id="fpCat" placeholder="Contoh: Kelas 6A SD Nusantara, lupa sandi"></div>' +
+        '<div id="fpResult" class="mb-12"></div>' +
+        '<button class="btn btn-primary" id="fpSubmitBtn" type="submit" style="width:100%">Kirim Permintaan Reset Sandi</button>' +
+      '</form>',
+      null,
+      false
+    );
+
+    document.getElementById('forgotPwForm').onsubmit = async function (e) {
+      e.preventDefault();
+      var btn = document.getElementById('fpSubmitBtn');
+      var out = document.getElementById('fpResult');
+      btn.disabled = true;
+      btn.textContent = 'Mengirim...';
+      var res = await ApiClient.call('requestPasswordHelp', {
+        username_nisn: document.getElementById('fpUser').value.trim(),
+        nama_lengkap: document.getElementById('fpNama').value.trim(),
+        peran: document.getElementById('fpPeran').value,
+        catatan: document.getElementById('fpCat').value.trim()
+      });
+      btn.disabled = false;
+      btn.textContent = 'Kirim Permintaan Reset Sandi';
+      if (res.success) {
+        out.innerHTML = '<div class="badge badge-ok" style="padding:10px 14px;border-radius:10px;white-space:normal">' + esc(res.message) + '</div>';
+      } else {
+        out.innerHTML = '<div class="badge badge-bad" style="padding:10px 14px;border-radius:10px;white-space:normal">' + esc(res.message || 'Gagal mengirim permintaan.') + '</div>';
+      }
     };
   }
 
@@ -331,14 +410,16 @@
   // ============================================
   function getMenuItems(role) {
     var items = [{ id: 'dashboard', label: 'Dashboard', icon: 'layout-dashboard' }];
-    if (role === 'Super Admin' || role === 'Guru') {
+    if (role === 'Super Admin') {
       items.push({ id: 'paket_ujian', label: 'Paket & Soal Ujian', icon: 'clipboard-list' });
+    } else if (role === 'Guru') {
+      items.push({ id: 'paket_ujian', label: 'Paket & Simulasi Ujian', icon: 'clipboard-list' });
     }
     if (role === 'Guru') {
       items.push({ id: 'kelola_siswa', label: 'Siswa Sekolah', icon: 'users' });
     }
-    if (role === 'Super Admin' || role === 'Proktor' || role === 'Guru') {
-      items.push({ id: 'proktor', label: 'Ruang Proktor', icon: 'monitor-check' });
+    if (role === 'Super Admin' || role === 'Guru' || role === 'Proktor') {
+      items.push({ id: 'proktor', label: 'Monitoring Ujian', icon: 'monitor-check' });
     }
     if (role === 'Siswa') {
       items.push({ id: 'ujian_siswa', label: 'Ujian TKA', icon: 'file-edit' });
@@ -350,6 +431,7 @@
     if (role === 'Super Admin') {
       items.push({ id: 'pengaturan', label: 'Pengaturan & Branding', icon: 'settings' });
     }
+    items.push({ id: 'panduan', label: 'Panduan Penggunaan', icon: 'help-circle' });
     items.push({ id: 'profil', label: 'Profil & Sandi', icon: 'user-cog' });
     return items;
   }
@@ -418,6 +500,7 @@
               '</div>' +
             '</div>' +
             '<div class="topbar-right">' +
+              '<button class="icon-btn" id="helpBtn" type="button" title="Panduan Penggunaan"><i data-lucide="help-circle"></i></button>' +
               '<button class="icon-btn" id="themeToggleBtn" type="button" title="Ubah Mode Terang/Gelap"><i data-lucide="sun-moon"></i></button>' +
               '<button class="icon-btn" id="notifBtn" type="button" title="Pengumuman">' +
                 '<i data-lucide="bell"></i>' +
@@ -450,6 +533,10 @@
 
     document.getElementById('menuToggleBtn').onclick = function () {
       document.getElementById('sidebarNav').classList.toggle('open');
+    };
+    document.getElementById('helpBtn').onclick = function () {
+      state.activeRoute = 'panduan';
+      renderAppShell();
     };
     document.getElementById('themeToggleBtn').onclick = toggleThemeMode;
     document.getElementById('notifBtn').onclick = showNotificationsModal;
@@ -498,6 +585,7 @@
       case 'survei': renderSurveiModule(c); break;
       case 'laporan': renderLaporanModule(c); break;
       case 'pengaturan': renderPengaturanModule(c); break;
+      case 'panduan': renderPanduanPage(c); break;
       case 'profil': renderProfilPage(c); break;
       default: renderDashboard(c);
     }
@@ -524,9 +612,12 @@
         '<div class="student-hero">' +
           '<div>' +
             '<h2 style="font-size:20px;font-weight:800;margin-bottom:4px">Semangat Belajar &amp; Ujian CBT TKA 2027! 🚀</h2>' +
-            '<p style="margin:0;color:var(--text-secondary)">Selesaikan tryout Bahasa Indonesia &amp; Matematika serta isi Survei Lingkungan Belajar dengan tenang.</p>' +
+            '<p style="margin:0;color:var(--text-secondary)">1) Pilih Paket Try Out / Prediksi • 2) Kerjakan dengan tenang (boleh kerjakan ulang jika diizinkan guru) • 3) Cek Hasil Nilai &amp; Survei.</p>' +
           '</div>' +
-          '<button class="btn btn-primary" id="btnGoUjian"><i data-lucide="play-circle"></i> Mulai Ujian</button>' +
+          '<div class="row" style="gap:8px">' +
+            '<button class="btn" id="btnGoGuide"><i data-lucide="help-circle"></i> Panduan</button>' +
+            '<button class="btn btn-primary" id="btnGoUjian"><i data-lucide="play-circle"></i> Mulai Ujian</button>' +
+          '</div>' +
         '</div>' +
         '<div class="kpi-grid">' +
           '<div class="kpi-card kpi-blue"><div class="kpi-icon"><i data-lucide="book-open"></i></div><div><div class="kpi-val">' + pakets.length + '</div><div class="kpi-lbl">Paket Ujian TKA</div><div class="kpi-sub">' + doneExams + ' selesai</div></div></div>' +
@@ -546,31 +637,41 @@
         '</div>';
 
       document.getElementById('btnGoUjian').onclick = function () { state.activeRoute = 'ujian_siswa'; renderAppShell(); };
+      document.getElementById('btnGoGuide').onclick = function () { state.activeRoute = 'panduan'; renderAppShell(); };
       bindStudentQuickActions(c);
       return;
     }
 
-    // Dashboard Admin / Guru / Proktor
+    // Dashboard Admin / Guru
     var isSuper = user.role === 'Super Admin';
     var isGuru = user.role === 'Guru';
-    var totalSoal = b.soalCount !== undefined ? b.soalCount : (b.soalList ? b.soalList.length : '-');
+    var totalSoal = b.soalCount !== undefined ? b.soalCount : (b.soalList ? b.soalList.length : 0);
     var activePakets = pakets.filter(function (p) { return (p.effective_status || p.status_paket) === 'Aktif'; }).length;
     var numericScores = hasil.map(function (h) { return Number(h.skor_akhir || 0); });
     var avg = numericScores.length ? (numericScores.reduce(function (a, x) { return a + x; }, 0) / numericScores.length).toFixed(1) : '0.0';
     var schools = b.schoolsSummary || [];
     var siswaSekCount = (b.users || []).filter(function (u) { return u.peran === 'Siswa'; }).length;
+    var resetReqs = b.resetRequests || [];
+
+    var resetBannerHtml = resetReqs.length
+      ? '<div class="card mb-16" style="border-left:4px solid #F59E0B;background:var(--kpi-amber-bg)">' +
+          '<div class="row between" style="gap:10px;flex-wrap:wrap">' +
+            '<div><strong>🔔 Ada ' + resetReqs.length + ' Permintaan Bantuan Lupa Kata Sandi</strong><div class="text-sm text-muted">Pemohon: ' + resetReqs.slice(0, 3).map(function (r) { return esc(r.username_nisn + (r.nama_lengkap ? ' (' + r.nama_lengkap + ')' : '')); }).join(', ') + '</div></div>' +
+            '<button class="btn btn-primary btn-sm" id="btnDashResetGo" type="button">' + (isGuru ? 'Proses di Siswa Sekolah' : 'Proses di Manajemen Akun') + '</button>' +
+          '</div>' +
+        '</div>'
+      : '';
 
     var schoolsMonitorHtml = isSuper
       ? '<div class="card mt-16">' +
           '<div class="card-head"><h3>Monitoring Sekolah &amp; Pengguna Se-Indonesia (' + schools.length + ' Sekolah)</h3><button class="btn btn-sm btn-primary" data-goto="pengaturan">Kelola Pembeli / Guru</button></div>' +
           (schools.length
-            ? '<div class="tbl-wrap"><table class="tbl"><thead><tr><th>Nama Sekolah</th><th>Kode Sekolah</th><th>Guru</th><th>Proktor</th><th>Siswa</th><th>Akun Aktif</th><th>Aksi</th></tr></thead><tbody>' +
+            ? '<div class="tbl-wrap"><table class="tbl"><thead><tr><th>Nama Sekolah</th><th>Kode Sekolah</th><th>Guru</th><th>Siswa</th><th>Akun Aktif</th><th>Aksi</th></tr></thead><tbody>' +
               schools.map(function (sk) {
                 return '<tr>' +
                   '<td><b>' + esc(sk.nama_sekolah) + '</b></td>' +
                   '<td><code>' + esc(sk.id_sekolah) + '</code></td>' +
                   '<td>' + sk.jumlah_guru + '</td>' +
-                  '<td>' + sk.jumlah_proktor + '</td>' +
                   '<td><b>' + sk.jumlah_siswa + '</b></td>' +
                   '<td><span class="badge badge-ok">' + sk.akun_aktif + '/' + sk.total_akun + '</span></td>' +
                   '<td><button class="btn btn-sm" data-prok-sek="' + esc(sk.id_sekolah) + '">Pantau Sesi</button></td>' +
@@ -582,15 +683,18 @@
       : '';
 
     c.innerHTML =
+      resetBannerHtml +
       '<div class="kpi-grid">' +
-        '<div class="kpi-card kpi-blue"><div class="kpi-icon"><i data-lucide="book-open"></i></div><div><div class="kpi-val">' + esc(totalSoal) + '</div><div class="kpi-lbl">Soal Bank TKA</div><div class="kpi-sub">Bahasa Indonesia &amp; Matematika</div></div></div>' +
+        (isGuru
+          ? '<div class="kpi-card kpi-blue"><div class="kpi-icon"><i data-lucide="book-open"></i></div><div><div class="kpi-val">' + pakets.length + '</div><div class="kpi-lbl">Paket Ujian TKA</div><div class="kpi-sub">Try Out &amp; Prediksi Pusat</div></div></div>'
+          : '<div class="kpi-card kpi-blue"><div class="kpi-icon"><i data-lucide="book-open"></i></div><div><div class="kpi-val">' + esc(totalSoal) + '</div><div class="kpi-lbl">Soal Bank TKA</div><div class="kpi-sub">Bahasa Indonesia &amp; Matematika</div></div></div>') +
         '<div class="kpi-card kpi-green"><div class="kpi-icon"><i data-lucide="clipboard-list"></i></div><div><div class="kpi-val">' + activePakets + '</div><div class="kpi-lbl">' + (isGuru ? 'Paket Aktif Sekolah' : 'Paket Ujian Aktif') + '</div><div class="kpi-sub">Total ' + pakets.length + ' paket tersedia</div></div></div>' +
         (isSuper
           ? '<div class="kpi-card kpi-amber"><div class="kpi-icon"><i data-lucide="building-2"></i></div><div><div class="kpi-val">' + schools.length + '</div><div class="kpi-lbl">Sekolah Pembeli</div><div class="kpi-sub">' + ((b.users || []).length) + ' total pengguna</div></div></div>'
           : (isGuru
               ? '<div class="kpi-card kpi-amber"><div class="kpi-icon"><i data-lucide="users"></i></div><div><div class="kpi-val">' + siswaSekCount + '</div><div class="kpi-lbl">Siswa Sekolah Anda</div><div class="kpi-sub">' + esc(user.nama_sekolah || 'Sekolah Saya') + '</div></div></div>'
               : '<div class="kpi-card kpi-amber"><div class="kpi-icon"><i data-lucide="clipboard-check"></i></div><div><div class="kpi-val">' + surveis.length + '</div><div class="kpi-lbl">Survei Lingkungan</div><div class="kpi-sub">Penyimpanan Terisolasi</div></div></div>')) +
-        '<div class="kpi-card kpi-purple"><div class="kpi-icon"><i data-lucide="award"></i></div><div><div class="kpi-val">' + esc(avg) + '</div><div class="kpi-lbl">Rata-rata Skor TKA</div><div class="kpi-sub">' + hasil.length + ' peserta terkumpul</div></div></div>' +
+        '<div class="kpi-card kpi-purple"><div class="kpi-icon"><i data-lucide="award"></i></div><div><div class="kpi-val">' + esc(avg) + '</div><div class="kpi-lbl">Rata-rata Skor TKA</div><div class="kpi-sub">' + hasil.length + ' pengerjaan siswa</div></div></div>' +
       '</div>' +
       '<div class="grid-dash">' +
         '<div class="card">' +
@@ -601,10 +705,12 @@
         '</div>' +
         '<div style="display:grid;gap:18px">' +
           '<div class="card">' +
-            '<div class="card-head"><h3>' + (isGuru ? 'Jadwal &amp; Token Ujian Sekolah' : 'Jadwal Ujian &amp; Survei Aktif') + '</h3>' + (isGuru ? '<button class="btn btn-sm" data-goto="kelola_siswa">Kelola Siswa</button>' : '') + '</div>' +
+            '<div class="card-head"><h3>' + (isGuru ? 'Jadwal &amp; Token Sekolah' : 'Jadwal Ujian &amp; Survei Aktif') + '</h3>' +
+              (isGuru ? '<div class="row" style="gap:6px"><button class="btn btn-sm btn-primary" data-goto="paket_ujian">Simulasi &amp; Atur Token</button><button class="btn btn-sm" data-goto="kelola_siswa">Siswa</button></div>' : '') +
+            '</div>' +
             (pakets.length ? pakets.slice(0, 4).map(function (p) {
               var effSt = p.effective_status || p.status_paket || 'Draft';
-              var tokTxt = p.token_ujian || (p.jadwal_sekolah && p.jadwal_sekolah.token_ujian) || 'Belum aktif';
+              var tokTxt = p.wajib_token === false ? 'Tanpa Token' : (p.token_ujian || (p.jadwal_sekolah && p.jadwal_sekolah.token_ujian) || 'Belum aktif');
               return '<div class="row between mb-12" style="padding-bottom:10px;border-bottom:1px solid var(--border-color)">' +
                 '<div><strong>' + esc(p.nama_paket) + '</strong><div class="text-sm text-muted">' + esc(p.mapel) + ' • ' + esc(effSt.replace('_', ' ')) + ' • Token: <b>' + esc(tokTxt) + '</b></div></div>' +
                 '<button class="btn btn-sm" data-goto="proktor">Pantau</button>' +
@@ -618,6 +724,19 @@
         '</div>' +
       '</div>' +
       schoolsMonitorHtml;
+
+    var rstBtn = document.getElementById('btnDashResetGo');
+    if (rstBtn) {
+      rstBtn.onclick = function () {
+        if (isGuru) {
+          state.activeRoute = 'kelola_siswa';
+        } else {
+          state.subTab.pengaturan = 'users';
+          state.activeRoute = 'pengaturan';
+        }
+        renderAppShell();
+      };
+    }
 
     c.querySelectorAll('[data-goto]').forEach(function (el) {
       el.onclick = function () { state.activeRoute = el.getAttribute('data-goto'); renderAppShell(); };
@@ -684,10 +803,21 @@
   function renderQuickStudentCards(pakets, surveis) {
     var html = '';
     pakets.forEach(function (p) {
-      var isDone = p.status_sesi_siswa === 'Selesai';
-      html += '<div class="row between mb-12" style="padding:12px;border:1px solid var(--border-color);border-radius:12px">' +
-        '<div><strong>' + esc(p.nama_paket) + '</strong><div class="text-sm text-muted">' + esc(p.mapel) + ' • ' + p.jumlah_soal + ' soal • ' + p.durasi_menit + ' mnt</div></div>' +
-        (isDone ? '<span class="badge badge-ok">Selesai</span>' : '<button class="btn btn-primary btn-sm" data-start-exam="' + esc(p.id_paket) + '">Kerjakan</button>') +
+      var st = p.status_sesi_siswa || 'Belum_Mulai';
+      var tries = Number(p.jumlah_percobaan || 0);
+      var btnHtml = '';
+      if (st === 'Sedang_Mengerjakan') {
+        btnHtml = '<button class="btn btn-primary btn-sm" data-start-exam="' + esc(p.id_paket) + '">Lanjutkan</button>';
+      } else if (st === 'Selesai' && p.izinkan_ulang !== false) {
+        btnHtml = '<div class="row" style="gap:6px"><span class="badge badge-ok">Selesai' + (tries ? ' (' + tries + 'x)' : '') + '</span><button class="btn btn-sm" data-start-exam="' + esc(p.id_paket) + '">Kerjakan Ulang</button></div>';
+      } else if (st === 'Selesai') {
+        btnHtml = '<span class="badge badge-ok">Selesai' + (tries ? ' (' + tries + 'x)' : '') + '</span>';
+      } else {
+        btnHtml = '<button class="btn btn-primary btn-sm" data-start-exam="' + esc(p.id_paket) + '">Kerjakan</button>';
+      }
+      html += '<div class="row between mb-12" style="padding:12px;border:1px solid var(--border-color);border-radius:12px;gap:8px;flex-wrap:wrap">' +
+        '<div><strong>' + esc(p.nama_paket) + '</strong><div class="text-sm text-muted">' + esc(p.mapel) + ' • ' + p.jumlah_soal + ' soal • ' + p.durasi_menit + ' mnt' + (p.wajib_token === false ? ' • Tanpa Token' : '') + '</div></div>' +
+        btnHtml +
       '</div>';
     });
     surveis.forEach(function (sv) {
@@ -731,6 +861,8 @@
   }
 
   function renderPaketUjian(c) {
+    var user = (state.boot && state.boot.user) || {};
+    var isSuperAdmin = user.role === 'Super Admin';
     var pakets = state.boot.pakets || [];
     var allSoal = state.boot.soalList || [];
     var soalMap = {};
@@ -752,10 +884,12 @@
       '<div class="card mb-20">' +
         '<div class="row between">' +
           '<div>' +
-            '<h3 style="font-size:18px">Paket &amp; Soal Ujian TKA SD 2027</h3>' +
-            '<p class="text-sm text-muted" style="margin:2px 0 0">Buat atau pilih paket (Try Out 1–3, Prediksi TKA 1–5), lalu langsung tambah atau impor soal di dalamnya.</p>' +
+            '<h3 style="font-size:18px">' + (isSuperAdmin ? 'Paket &amp; Soal Ujian TKA SD 2027' : 'Paket &amp; Simulasi Ujian TKA SD 2027') + '</h3>' +
+            '<p class="text-sm text-muted" style="margin:2px 0 0">' + (isSuperAdmin
+              ? 'Buat atau pilih paket (Try Out 1–3, Prediksi TKA 1–5), lalu langsung tambah atau impor soal di dalamnya.'
+              : 'Bank soal dikelola terpusat oleh Admin. Pilih paket untuk mencoba soal (Simulasi Guru) atau mengatur jadwal &amp; token sekolah Anda.') + '</p>' +
           '</div>' +
-          '<button class="btn btn-primary" id="btnNewPaket"><i data-lucide="plus"></i> Buat Paket Baru</button>' +
+          (isSuperAdmin ? '<button class="btn btn-primary" id="btnNewPaket"><i data-lucide="plus"></i> Buat Paket Baru</button>' : '') +
         '</div>' +
       '</div>' +
       '<div class="paket-workspace">' +
@@ -767,7 +901,7 @@
           '<div class="paket-list" id="paketSidebarList">' +
             (filteredPakets.length
               ? filteredPakets.map(function (p) {
-                  var cnt = parsePaketIds(p).length;
+                  var cnt = p.jumlah_soal !== undefined ? Number(p.jumlah_soal || 0) : parsePaketIds(p).length;
                   var activeCls = (curP && curP.id_paket === p.id_paket) ? 'active' : '';
                   var effSt = p.effective_status || p.status_paket || 'Draft';
                   var stBadge = effSt === 'Aktif' ? 'badge-ok' : (effSt === 'Terjadwal' ? 'badge-info' : 'badge-draft');
@@ -782,7 +916,7 @@
                     '</div>' +
                   '</button>';
                 }).join('')
-              : '<div class="empty-state" style="padding:24px 10px"><p class="text-sm">Belum ada paket ' + esc(mapelTab) + '.</p><button type="button" class="btn btn-primary btn-sm" id="btnNewPaketEmpty">+ Buat Paket ' + esc(mapelTab) + '</button></div>') +
+              : '<div class="empty-state" style="padding:24px 10px"><p class="text-sm">Belum ada paket ' + esc(mapelTab) + '.</p>' + (isSuperAdmin ? '<button type="button" class="btn btn-primary btn-sm" id="btnNewPaketEmpty">+ Buat Paket ' + esc(mapelTab) + '</button>' : '') + '</div>') +
           '</div>' +
         '</div>' +
         '<div id="paketRightPane"></div>' +
@@ -801,7 +935,8 @@
         renderPaketUjian(c);
       };
     });
-    document.getElementById('btnNewPaket').onclick = function () { openCreatePaketModal(mapelTab); };
+    var newBtn = document.getElementById('btnNewPaket');
+    if (newBtn) newBtn.onclick = function () { openCreatePaketModal(mapelTab); };
     var empBtn = document.getElementById('btnNewPaketEmpty');
     if (empBtn) empBtn.onclick = function () { openCreatePaketModal(mapelTab); };
 
@@ -812,25 +947,31 @@
   function drawRightPane(curP, soalMap, allSoal, parentContainer) {
     var pane = document.getElementById('paketRightPane');
     if (!pane) return;
+    var user = state.boot.user;
+    var isGuruRole = (user.role === 'Guru');
+
     if (!curP) {
       pane.innerHTML =
         '<div class="card empty-state">' +
           '<div class="empty-icon"><i data-lucide="clipboard-list"></i></div>' +
-          '<h3>Pilih atau Buat Paket Ujian</h3>' +
-          '<p>Klik salah satu paket di sebelah kiri, atau klik <b>+ Buat Paket Baru</b> untuk membuat Try Out 1–3 atau Prediksi TKA 1–5.</p>' +
+          '<h3>' + (isGuruRole ? 'Pilih Paket Ujian' : 'Pilih atau Buat Paket Ujian') + '</h3>' +
+          '<p>' + (isGuruRole
+            ? 'Klik salah satu paket di sebelah kiri untuk mencoba Simulasi Guru atau mengaktifkan jadwal &amp; token siswa sekolah.'
+            : 'Klik salah satu paket di sebelah kiri, atau klik <b>+ Buat Paket Baru</b> untuk membuat Try Out 1–3 atau Prediksi TKA 1–5.') + '</p>' +
         '</div>';
       return;
     }
 
-    var user = state.boot.user;
-    var isMasterReadOnly = (user.role === 'Guru' && !!curP.is_master);
     var jSek = curP.jadwal_sekolah || null;
     var pktSoalIds = parsePaketIds(curP);
     var pktSoal = pktSoalIds.map(function (id) { return soalMap[String(id)]; }).filter(Boolean);
+    var totalSoalCount = curP.jumlah_soal !== undefined ? Number(curP.jumlah_soal || 0) : pktSoal.length;
     var rTab = state.paketUI.rightTab || 'soal';
     var effSt = curP.effective_status || curP.status_paket || 'Draft';
     var stBadge = effSt === 'Aktif' ? 'badge-ok' : (effSt === 'Terjadwal' ? 'badge-info' : 'badge-draft');
-    var shownToken = jSek ? jSek.token_ujian : (isMasterReadOnly ? 'Belum Diaktifkan' : (curP.token_ujian || '-'));
+    var wajibTok = jSek ? jSek.wajib_token !== false : (curP.wajib_token !== false);
+    var izinUlang = jSek ? jSek.izinkan_ulang !== false : (curP.izinkan_ulang !== false);
+    var shownToken = !wajibTok ? 'Tanpa Token' : (jSek ? (jSek.token_ujian || 'Belum Diaktifkan') : (isGuruRole ? 'Belum Diaktifkan' : (curP.token_ujian || '-')));
 
     pane.innerHTML =
       '<div class="card mb-16">' +
@@ -844,13 +985,13 @@
             '</div>' +
             '<h2 style="font-size:19px">' + esc(curP.nama_paket) + '</h2>' +
           '</div>' +
-          (isMasterReadOnly
-            ? '<span class="badge badge-draft">Soal Hanya-Baca (Pusat)</span>'
+          (isGuruRole
+            ? '<span class="badge badge-info">Bank Soal Pusat</span>'
             : '<button class="btn btn-danger btn-sm" id="btnDeleteActivePaket"><i data-lucide="trash-2"></i> Hapus Paket</button>') +
         '</div>' +
         '<div class="tabs" style="margin-bottom:0">' +
-          '<button type="button" class="tab-btn ' + (rTab === 'soal' ? 'active' : '') + '" data-rtab="soal">1. Daftar Soal (' + pktSoal.length + ')</button>' +
-          '<button type="button" class="tab-btn ' + (rTab === 'pengaturan' ? 'active' : '') + '" data-rtab="pengaturan">' + (isMasterReadOnly ? '2. Aktivasi &amp; Token Sekolah Saya' : '2. Pengaturan Ujian') + '</button>' +
+          '<button type="button" class="tab-btn ' + (rTab === 'soal' ? 'active' : '') + '" data-rtab="soal">' + (isGuruRole ? '1. Simulasi Guru &amp; Ringkasan' : ('1. Daftar Soal (' + pktSoal.length + ')')) + '</button>' +
+          '<button type="button" class="tab-btn ' + (rTab === 'pengaturan' ? 'active' : '') + '" data-rtab="pengaturan">' + (isGuruRole ? '2. Jadwal, Token &amp; Aturan Sekolah' : '2. Pengaturan Ujian') + '</button>' +
         '</div>' +
       '</div>' +
       '<div id="paketRightBody"></div>';
@@ -878,23 +1019,77 @@
     }
 
     var body = document.getElementById('paketRightBody');
+    if (rTab === 'soal' && isGuruRole) {
+      var mySims = (state.boot.hasilSimulasi || []).filter(function (h) { return h.id_paket === curP.id_paket; });
+      body.innerHTML =
+        '<div class="card mb-16">' +
+          '<h3 style="margin-bottom:8px">Mode Simulasi Guru (Pratinjau Pengalaman Siswa)</h3>' +
+          '<p class="text-sm text-muted mb-16">Soal dibuat oleh Admin Pusat agar terstandar dan rahasia. Sebagai Guru, Anda dapat mencoba langsung mengerjakan paket ini untuk meninjau kualitas soal, timer, serta melihat kunci &amp; pembahasan setelah selesai—tanpa masuk ke nilai resmi siswa.</p>' +
+          '<div class="grid-3 mb-16">' +
+            '<div style="padding:12px;border-radius:12px;background:var(--bg-subtle)"><div class="text-sm text-muted">Jumlah Soal</div><strong>' + totalSoalCount + ' Butir Soal</strong></div>' +
+            '<div style="padding:12px;border-radius:12px;background:var(--bg-subtle)"><div class="text-sm text-muted">Durasi Ujian</div><strong>' + ((jSek && jSek.durasi_menit) || curP.durasi_menit || 60) + ' Menit</strong></div>' +
+            '<div style="padding:12px;border-radius:12px;background:var(--bg-subtle)"><div class="text-sm text-muted">Aturan Sekolah</div><strong>' + (wajibTok ? 'Wajib Token' : 'Tanpa Token') + ' • ' + (izinUlang ? 'Boleh Ulang' : '1x Saja') + '</strong></div>' +
+          '</div>' +
+          '<div class="row" style="gap:10px;flex-wrap:wrap">' +
+            '<button class="btn btn-primary btn-lg" id="btnStartGuruSim" type="button"' + (totalSoalCount ? '' : ' disabled') + '><i data-lucide="play-circle"></i> ' + (totalSoalCount ? 'Coba Kerjakan Soal (Simulasi Guru)' : 'Soal Belum Tersedia') + '</button>' +
+            '<button class="btn" id="btnGoActivateSchool" type="button"><i data-lucide="settings"></i> Atur Jadwal &amp; Token Sekolah</button>' +
+          '</div>' +
+        '</div>' +
+        '<div class="card">' +
+          '<div class="card-head"><h3>Riwayat Simulasi Anda pada Paket Ini</h3><span class="badge badge-info">Terpisah dari Nilai Siswa</span></div>' +
+          (mySims.length
+            ? '<div class="tbl-wrap"><table class="tbl"><thead><tr><th>Percobaan</th><th>Waktu Mulai</th><th>Selesai</th><th>Durasi</th><th>Benar/Total</th><th>Skor</th></tr></thead><tbody>' +
+              mySims.map(function (h) {
+                return '<tr>' +
+                  '<td><span class="badge badge-draft">#' + esc(h.percobaan_ke || 1) + '</span></td>' +
+                  '<td>' + esc(fmtShortTime(h.waktu_mulai)) + '</td>' +
+                  '<td>' + esc(fmtShortTime(h.waktu_submit)) + '</td>' +
+                  '<td>' + esc(fmtDurSec(h.durasi_detik)) + '</td>' +
+                  '<td>' + esc(h.jumlah_benar) + '/' + esc(h.total_soal) + '</td>' +
+                  '<td><b>' + esc(h.skor_akhir) + '</b></td>' +
+                '</tr>';
+              }).join('') +
+              '</tbody></table></div>'
+            : '<p class="text-muted text-sm">Anda belum mencoba mengerjakan simulasi untuk paket ini. Klik tombol biru di atas untuk mencoba.</p>') +
+        '</div>';
+
+      var simBtn = document.getElementById('btnStartGuruSim');
+      if (simBtn) {
+        simBtn.onclick = async function () {
+          simBtn.disabled = true;
+          simBtn.textContent = 'Memuat soal simulasi...';
+          var res = await ApiClient.call('startExamSession', { id_paket: curP.id_paket, token_ujian: '' });
+          if (!res.success) {
+            toast(res.message || 'Gagal memulai simulasi.', 'err');
+            simBtn.disabled = false;
+            simBtn.textContent = 'Coba Kerjakan Soal (Simulasi Guru)';
+            return;
+          }
+          launchExamRunner(res.data);
+        };
+      }
+      var goActBtnGuru = document.getElementById('btnGoActivateSchool');
+      if (goActBtnGuru) {
+        goActBtnGuru.onclick = function () {
+          state.paketUI.rightTab = 'pengaturan';
+          drawRightPane(curP, soalMap, allSoal, parentContainer);
+          refreshIcons();
+        };
+      }
+      return;
+    }
+
     if (rTab === 'soal') {
       body.innerHTML =
         '<div class="card">' +
-          (isMasterReadOnly
-            ? '<div class="row between mb-16" style="padding:12px;border-radius:12px;background:var(--bg-subtle)">' +
-                '<div class="text-sm"><b>Paket Soal Master dari Admin Pusat.</b> Soal sudah siap diujikan ke siswa <b>' + esc(user.nama_sekolah || 'sekolah Anda') + '</b>. Klik tombol di samping untuk mengaktifkan jadwal &amp; membuat token sekolah Anda sendiri.</div>' +
-                '<button class="btn btn-primary btn-sm" id="btnGoActivateSchool" type="button">Atur Token &amp; Aktifkan</button>' +
-              '</div>' +
-              (pktSoal.length > 3 ? '<div class="mb-16"><input class="input" id="searchPktSoal" placeholder="Cari soal di paket ini..." style="max-width:260px;height:36px"></div>' : '')
-            : '<div class="row between mb-16">' +
-                '<div class="row">' +
-                  '<button class="btn btn-primary" id="btnAddSoalPaket"><i data-lucide="plus"></i> Tambah Soal</button>' +
-                  '<button class="btn btn-navy" id="btnImportSoalPaket"><i data-lucide="upload"></i> Import Soal</button>' +
-                  '<button class="btn" id="btnCopySoalPaket"><i data-lucide="copy"></i> Ambil dari Paket Lain</button>' +
-                '</div>' +
-                (pktSoal.length > 3 ? '<input class="input" id="searchPktSoal" placeholder="Cari soal di paket ini..." style="max-width:220px;height:36px">' : '') +
-              '</div>') +
+          '<div class="row between mb-16">' +
+            '<div class="row">' +
+              '<button class="btn btn-primary" id="btnAddSoalPaket"><i data-lucide="plus"></i> Tambah Soal</button>' +
+              '<button class="btn btn-navy" id="btnImportSoalPaket"><i data-lucide="upload"></i> Import Soal</button>' +
+              '<button class="btn" id="btnCopySoalPaket"><i data-lucide="copy"></i> Ambil dari Paket Lain</button>' +
+            '</div>' +
+            (pktSoal.length > 3 ? '<input class="input" id="searchPktSoal" placeholder="Cari soal di paket ini..." style="max-width:220px;height:36px">' : '') +
+          '</div>' +
           '<div id="paketSoalCardsWrap"></div>' +
         '</div>';
 
@@ -932,14 +1127,12 @@
             }).join('') + '</div>';
           }
 
-          var canEditThisSoal = (user.role === 'Super Admin' || !s.is_master);
-          var actBtnsHtml = isMasterReadOnly
-            ? '<span class="badge badge-info">Master Pusat</span>'
-            : '<div class="row">' +
-                (canEditThisSoal ? '<button class="btn btn-sm" data-edit-s="' + esc(s.id_soal) + '">Edit</button>' : '') +
-                '<button class="btn btn-sm" data-rem-s="' + esc(s.id_soal) + '" title="Keluarkan dari paket ini saja">Keluarkan</button>' +
-                (canEditThisSoal ? '<button class="btn btn-danger btn-sm" data-del-s="' + esc(s.id_soal) + '" title="Hapus permanen">Hapus</button>' : '') +
-              '</div>';
+          var actBtnsHtml =
+            '<div class="row">' +
+              '<button class="btn btn-sm" data-edit-s="' + esc(s.id_soal) + '">Edit</button>' +
+              '<button class="btn btn-sm" data-rem-s="' + esc(s.id_soal) + '" title="Keluarkan dari paket ini saja">Keluarkan</button>' +
+              '<button class="btn btn-danger btn-sm" data-del-s="' + esc(s.id_soal) + '" title="Hapus permanen">Hapus</button>' +
+            '</div>';
 
           return '<div class="soal-card-item">' +
             '<div class="row between mb-12">' +
@@ -972,6 +1165,7 @@
               jadwal_mulai: curP.jadwal_mulai, jadwal_selesai: curP.jadwal_selesai,
               token_ujian: curP.token_ujian, acak_soal: curP.acak_soal, acak_opsi: curP.acak_opsi,
               tampilkan_nilai: curP.tampilkan_nilai, tampilkan_pembahasan: curP.tampilkan_pembahasan,
+              izinkan_ulang: curP.izinkan_ulang !== false,
               daftar_id_soal: nextIds
             });
             if (res.success) { toast('Soal dikeluarkan dari paket.'); await refreshBoot(true); renderPaketUjian(parentContainer); }
@@ -992,14 +1186,6 @@
       if (document.getElementById('searchPktSoal')) {
         document.getElementById('searchPktSoal').oninput = drawSoalCards;
       }
-      var goActBtn = document.getElementById('btnGoActivateSchool');
-      if (goActBtn) {
-        goActBtn.onclick = function () {
-          state.paketUI.rightTab = 'pengaturan';
-          drawRightPane(curP, soalMap, allSoal, parentContainer);
-          refreshIcons();
-        };
-      }
       var addSoalBtn = document.getElementById('btnAddSoalPaket');
       if (addSoalBtn) addSoalBtn.onclick = function () { openSoalEditorModal(null, curP); };
       var impSoalBtn = document.getElementById('btnImportSoalPaket');
@@ -1007,8 +1193,8 @@
       var cpSoalBtn = document.getElementById('btnCopySoalPaket');
       if (cpSoalBtn) cpSoalBtn.onclick = function () { openCopyFromOtherModal(curP, allSoal, parentContainer); };
       drawSoalCards();
-    } else if (isMasterReadOnly) {
-      // Tab 2 khusus Guru pada Paket Master Pusat: Aktivasi & Token Sekolah Saya
+    } else if (isGuruRole) {
+      // Tab 2 khusus Guru: Jadwal, Token & Aturan Sekolah
       var stVal = (jSek && jSek.status_jadwal) || 'Nonaktif';
       var durVal = (jSek && jSek.durasi_menit) || curP.durasi_menit || 60;
       var tokVal = (jSek && jSek.token_ujian) || '';
@@ -1028,9 +1214,11 @@
               '<div class="field"><label>Jadwal Selesai (Opsional)</label><input class="input" id="skSelesai" type="datetime-local" value="' + esc(selVal) + '"></div>' +
             '</div>' +
             '<div class="field"><label>Token Ujian Sekolah Ini</label><div class="row"><input class="input" id="skToken" value="' + esc(tokVal) + '" placeholder="Kosong = buat otomatis 6 huruf" style="max-width:240px;text-transform:uppercase;font-weight:700"><button type="button" class="btn btn-sm" id="btnGenTokenSekolah">Acak Token Baru</button></div></div>' +
-            '<div class="row mb-16">' +
-              '<label><input type="checkbox" id="skTampilNilai" ' + (tnVal ? 'checked' : '') + '> Tampilkan Nilai ke Siswa Sekolah</label>' +
+            '<div class="row mb-16" style="gap:16px;flex-wrap:wrap">' +
+              '<label><input type="checkbox" id="skTampilNilai" ' + (tnVal ? 'checked' : '') + '> Tampilkan Nilai ke Siswa</label>' +
               '<label><input type="checkbox" id="skTampilBahas" ' + (tbVal ? 'checked' : '') + '> Tampilkan Pembahasan</label>' +
+              '<label><input type="checkbox" id="skIzinkanUlang" ' + (izinUlang ? 'checked' : '') + '> Izinkan Kerjakan Ulang</label>' +
+              '<label><input type="checkbox" id="skWajibToken" ' + (wajibTok ? 'checked' : '') + '> Wajib Masukkan Token</label>' +
             '</div>' +
             '<button class="btn btn-primary" type="submit">Simpan &amp; Terapkan untuk Sekolah Saya</button>' +
           '</form>' +
@@ -1053,15 +1241,17 @@
           jadwal_selesai: document.getElementById('skSelesai').value,
           token_ujian: document.getElementById('skToken').value.trim().toUpperCase(),
           tampilkan_nilai: document.getElementById('skTampilNilai').checked,
-          tampilkan_pembahasan: document.getElementById('skTampilBahas').checked
+          tampilkan_pembahasan: document.getElementById('skTampilBahas').checked,
+          izinkan_ulang: document.getElementById('skIzinkanUlang').checked,
+          wajib_token: document.getElementById('skWajibToken').checked
         });
         if (!res.success) { toast(res.message, 'err'); return; }
-        toast(res.message + ' Token: ' + res.data.token_ujian);
+        toast(res.message + (res.data && res.data.wajib_token ? (' Token: ' + res.data.token_ujian) : ''));
         await refreshBoot(true);
         renderPaketUjian(parentContainer);
       };
     } else {
-      // Tab 2: Pengaturan Ujian Inline
+      // Tab 2: Pengaturan Ujian Inline (Super Admin)
       body.innerHTML =
         '<div class="card">' +
           '<form id="pktInlineForm">' +
@@ -1074,11 +1264,12 @@
               '<div class="field"><label>Jadwal Selesai (Opsional)</label><input class="input" id="pkSelesai" type="datetime-local" value="' + esc(curP.jadwal_selesai) + '"></div>' +
             '</div>' +
             '<div class="field"><label>Token Ujian</label><div class="row"><input class="input" id="pkToken" value="' + esc(curP.token_ujian) + '" style="max-width:200px;text-transform:uppercase;font-weight:700"><button type="button" class="btn btn-sm" id="btnGenTokenInline">Acak Token</button></div></div>' +
-            '<div class="row mb-16">' +
+            '<div class="row mb-16" style="gap:16px;flex-wrap:wrap">' +
               '<label><input type="checkbox" id="pkAcakSoal" ' + (curP.acak_soal ? 'checked' : '') + '> Acak Urutan Soal</label>' +
               '<label><input type="checkbox" id="pkAcakOpsi" ' + (curP.acak_opsi ? 'checked' : '') + '> Acak Opsi Jawaban</label>' +
               '<label><input type="checkbox" id="pkTampilNilai" ' + (curP.tampilkan_nilai ? 'checked' : '') + '> Tampilkan Nilai ke Siswa</label>' +
               '<label><input type="checkbox" id="pkTampilBahas" ' + (curP.tampilkan_pembahasan ? 'checked' : '') + '> Tampilkan Pembahasan</label>' +
+              '<label><input type="checkbox" id="pkIzinkanUlang" ' + (curP.izinkan_ulang !== false ? 'checked' : '') + '> Izinkan Kerjakan Ulang</label>' +
             '</div>' +
             '<button class="btn btn-primary" type="submit">Simpan Pengaturan Ujian</button>' +
           '</form>' +
@@ -1107,6 +1298,7 @@
           acak_opsi: document.getElementById('pkAcakOpsi').checked,
           tampilkan_nilai: document.getElementById('pkTampilNilai').checked,
           tampilkan_pembahasan: document.getElementById('pkTampilBahas').checked,
+          izinkan_ulang: document.getElementById('pkIzinkanUlang').checked,
           daftar_id_soal: pktSoalIds
         });
         if (!res.success) { toast(res.message, 'err'); return; }
@@ -1172,6 +1364,7 @@
         acak_soal: true,
         acak_opsi: false,
         tampilkan_nilai: true,
+        izinkan_ulang: true,
         daftar_id_soal: []
       });
       if (!res.success) { toast(res.message, 'err'); return; }
@@ -1539,7 +1732,7 @@
   }
 
   // ============================================
-  // HALAMAN 5: RUANG KONTROL PROKTOR (REAL-TIME + POLLING ADAPTIF)
+  // HALAMAN 5: MONITORING UJIAN, TOKEN & RIWAYAT PESERTA
   // ============================================
   function renderProktorRoom(c) {
     var user = state.boot.user;
@@ -1547,15 +1740,24 @@
     var pakets = state.boot.pakets || [];
     var mon = (!isSuper || !state.proktorFilterSekolah) ? (state.boot.proktorMonitor || null) : null;
     c.innerHTML =
-      '<div class="card mb-20">' +
-        '<div class="row between" style="gap:12px">' +
-          '<div><h3 style="font-size:18px">Ruang Kontrol Proktor &amp; Pengawas</h3><p class="text-sm text-muted" style="margin:2px 0 0">' + (isSuper ? 'Pantau peserta per sekolah atau se-Indonesia, kelola token sesi, dan reset login peserta.' : 'Pantau peserta ' + esc(user.nama_sekolah || 'sekolah Anda') + ', kelola token sekolah, dan reset login peserta.') + '</p></div>' +
-          '<div class="row" style="gap:8px">' +
-            (isSuper ? '<select class="select" id="prokSekSel" style="max-width:250px">' + schoolOptionsHtml(state.proktorFilterSekolah) + '</select>' : '') +
-            '<select class="select" id="prokPaketSel" style="max-width:300px">' +
+      '<div class="card mb-16">' +
+        '<div class="row between" style="gap:12px;flex-wrap:wrap">' +
+          '<div>' +
+            '<h3 style="font-size:18px">Monitoring Ujian, Token &amp; Riwayat Peserta</h3>' +
+            '<p class="text-sm text-muted" style="margin:2px 0 0">' + (isSuper
+              ? 'Pantau jam login, waktu mulai-selesai, durasi, dan riwayat pengerjaan peserta se-Indonesia.'
+              : 'Pantau siswa ' + esc(user.nama_sekolah || 'sekolah Anda') + ': jam login, waktu mulai-selesai, token sesi, serta bantu reset sandi/login.') + '</p>' +
+          '</div>' +
+          '<div class="row" style="gap:8px;flex-wrap:wrap">' +
+            (isSuper ? '<select class="select" id="prokSekSel" style="max-width:240px">' + schoolOptionsHtml(state.proktorFilterSekolah) + '</select>' : '') +
+            '<select class="select" id="prokPaketSel" style="max-width:270px">' +
               pakets.map(function (p) { return '<option value="' + esc(p.id_paket) + '">' + esc(p.nama_paket) + '</option>'; }).join('') +
             '</select>' +
+            '<button class="btn btn-sm" id="btnRefreshProk" type="button"><i data-lucide="refresh-cw"></i> Segarkan</button>' +
           '</div>' +
+        '</div>' +
+        '<div class="text-sm text-muted mt-12" style="padding:10px 12px;border-radius:10px;background:var(--bg-subtle)">' +
+          '<b>Langkah Cepat:</b> 1) Pilih paket ujian • 2) Terbitkan token &amp; klik <b>Mode Proyektor</b> untuk ditampilkan di kelas • 3) Cek <b>Login Terakhir</b> &amp; <b>Riwayat</b> untuk memantau siswa jika mengakses dari rumah • 4) Gunakan <b>Reset Sandi</b> / <b>Reset Login</b> jika siswa terkendala.' +
         '</div>' +
       '</div>' +
       '<div id="proktorBody"><div class="skeleton" style="height:220px"></div></div>';
@@ -1570,11 +1772,43 @@
       drawMonitor();
     }
 
+    function openRiwayatModal(u) {
+      var list = u.riwayat_sesi || [];
+      var rowsHtml = !list.length
+        ? '<p class="text-muted">Siswa ini belum pernah membuka paket ujian ini.</p>'
+        : '<div class="tbl-wrap"><table class="tbl"><thead><tr><th>Percobaan</th><th>Status</th><th>Waktu Mulai</th><th>Waktu Selesai</th><th>Durasi</th><th>Terjawab</th><th>Pindah Tab</th><th>Skor</th></tr></thead><tbody>' +
+          list.map(function (rw) {
+            var stCls = rw.status_sesi === 'Selesai' ? 'badge-ok' : 'badge-warn';
+            return '<tr>' +
+              '<td><span class="badge badge-info">#' + esc(rw.percobaan_ke || 1) + '</span></td>' +
+              '<td><span class="badge ' + stCls + '">' + esc(String(rw.status_sesi || '').replace('_', ' ')) + '</span></td>' +
+              '<td>' + esc(fmtShortTime(rw.waktu_mulai)) + '</td>' +
+              '<td>' + esc(fmtShortTime(rw.waktu_selesai)) + '</td>' +
+              '<td>' + esc(fmtDurSec(rw.durasi_detik)) + '</td>' +
+              '<td>' + esc(rw.terjawab) + '/' + esc(rw.total_soal) + '</td>' +
+              '<td>' + (rw.jumlah_pelanggaran > 0 ? '<span class="badge badge-bad">' + rw.jumlah_pelanggaran + 'x</span>' : '-') + '</td>' +
+              '<td><b>' + (rw.skor_akhir !== null ? esc(rw.skor_akhir) : '-') + '</b></td>' +
+            '</tr>';
+          }).join('') +
+          '</tbody></table></div>';
+
+      openModal(
+        'Riwayat Pengerjaan: ' + u.nama_lengkap,
+        '<div class="row between mb-16" style="padding:10px 12px;border-radius:10px;background:var(--bg-subtle);flex-wrap:wrap;gap:8px">' +
+          '<div><b>NISN:</b> <code>' + esc(u.username_nisn) + '</code> • <b>Kelas:</b> ' + esc(u.kelas_rombel || '-') + '</div>' +
+          '<div><b>Login Terakhir Akun:</b> ' + esc(fmtShortTime(u.last_login)) + '</div>' +
+        '</div>' +
+        rowsHtml,
+        null,
+        true
+      );
+    }
+
     function drawMonitor() {
       var body = document.getElementById('proktorBody');
       if (!body) return;
       if (!mon || !mon.paket) {
-        body.innerHTML = '<div class="card empty-state"><p>Belum ada paket ujian aktif untuk dipantau.</p></div>';
+        body.innerHTML = '<div class="card empty-state"><p>Belum ada paket ujian untuk dipantau.</p></div>';
         return;
       }
       var p = mon.paket;
@@ -1583,46 +1817,129 @@
         pktSelEl.value = p.id_paket;
       }
       var peserta = mon.peserta || [];
+      var permReqs = mon.permintaan_reset || [];
       var cntDone = peserta.filter(function (x) { return x.status_sesi === 'Selesai'; }).length;
       var cntRun = peserta.filter(function (x) { return x.status_sesi === 'Sedang_Mengerjakan'; }).length;
+      var cntWait = peserta.length - cntDone - cntRun;
       var idSek = document.getElementById('prokSekSel') ? document.getElementById('prokSekSel').value : '';
       var showSekCol = isSuper && !idSek;
 
+      // Daftar kelas unik untuk filter lokal
+      var kelasMap = {};
+      peserta.forEach(function (u) { if (u.kelas_rombel) kelasMap[u.kelas_rombel] = true; });
+      var kelasList = Object.keys(kelasMap).sort();
+
+      var pf = state.proktorFilter || { q: '', kelas: '', status: '' };
+      var qLow = String(pf.q || '').toLowerCase();
+      var shownPeserta = peserta.filter(function (u) {
+        if (pf.kelas && String(u.kelas_rombel || '') !== pf.kelas) return false;
+        if (pf.status && String(u.status_sesi || '') !== pf.status) return false;
+        if (qLow && (String(u.nama_lengkap) + ' ' + String(u.username_nisn) + ' ' + String(u.kelas_rombel || '') + ' ' + String(u.nama_sekolah || '')).toLowerCase().indexOf(qLow) === -1) return false;
+        return true;
+      });
+
+      var permHtml = permReqs.length
+        ? '<div class="card mb-16" style="border-left:4px solid #F59E0B;background:var(--kpi-amber-bg)">' +
+            '<div class="card-head" style="margin-bottom:8px"><h3>🔔 Permintaan Lupa Kata Sandi (' + permReqs.length + ')</h3><span class="badge badge-warn">Otomatis hilang setelah direset</span></div>' +
+            '<div style="display:grid;gap:8px">' +
+              permReqs.map(function (rq) {
+                return '<div class="row between" style="padding:8px 10px;border-radius:10px;background:var(--bg-card);gap:8px;flex-wrap:wrap">' +
+                  '<div><b>' + esc(rq.nama_lengkap) + '</b> (<code>' + esc(rq.username_nisn) + '</code>' + (rq.kelas_rombel ? ' • Kelas ' + esc(rq.kelas_rombel) : '') + ')' +
+                    '<div class="text-sm text-muted">' + esc(fmtShortTime(rq.waktu)) + (rq.catatan ? ' • "' + esc(rq.catatan) + '"' : '') + '</div></div>' +
+                  (rq.id_user
+                    ? '<button class="btn btn-primary btn-sm" data-rst-pw="' + esc(rq.id_user) + '">Buat Sandi Sementara</button>'
+                    : '<span class="badge badge-draft">Belum terdaftar</span>') +
+                '</div>';
+              }).join('') +
+            '</div>' +
+          '</div>'
+        : '';
+
+      var canToggleSek = (!isSuper || !!idSek);
+      var isSekAktif = p.status_paket === 'Aktif';
+      var tokenMainTxt = p.wajib_token === false ? 'BEBAS TOKEN' : (p.token_ujian || 'BELUM AKTIF');
+
       body.innerHTML =
-        (p.needs_activation ? '<div class="card mb-16" style="border-left:4px solid #F59E0B"><div class="row between"><span><b>Paket ini belum diaktifkan untuk sekolah Anda.</b> Klik tombol di bawah untuk langsung menerbitkan token &amp; membuka akses siswa sekolah Anda.</span><button class="btn btn-primary btn-sm" id="btnQuickActivateProk">Aktifkan &amp; Buat Token</button></div></div>' : '') +
+        permHtml +
+        (p.needs_activation ? '<div class="card mb-16" style="border-left:4px solid #F59E0B"><div class="row between" style="gap:8px;flex-wrap:wrap"><span><b>Paket ini belum diaktifkan untuk sekolah Anda.</b> Klik tombol di samping untuk menerbitkan token &amp; membuka akses siswa.</span><button class="btn btn-primary btn-sm" id="btnQuickActivateProk">Aktifkan &amp; Buat Token</button></div></div>' : '') +
         '<div class="grid-2 mb-20">' +
           '<div class="card" style="background:var(--brand-primary);color:#FFFFFF">' +
-            '<div class="row between">' +
-              '<div><div style="font-size:12px;opacity:.8">TOKEN SESI UJIAN' + (isSuper && idSek ? ' SEKOLAH' : '') + '</div><div style="font-size:32px;font-weight:800;letter-spacing:.12em">' + esc(p.token_ujian || 'BELUM AKTIF') + '</div></div>' +
-              '<button class="btn btn-primary" id="btnRotateToken"><i data-lucide="refresh-cw"></i> ' + (p.needs_activation ? 'Terbitkan Token' : 'Acak Token Baru') + '</button>' +
+            '<div class="row between" style="gap:10px;flex-wrap:wrap;align-items:flex-start">' +
+              '<div>' +
+                '<div class="row" style="gap:6px;margin-bottom:4px;flex-wrap:wrap">' +
+                  '<span style="font-size:12px;opacity:.85">TOKEN SESI UJIAN</span>' +
+                  '<span class="badge" style="background:rgba(255,255,255,.18);color:#fff">' + (p.wajib_token === false ? 'Tanpa Token' : 'Wajib Token') + '</span>' +
+                  '<span class="badge" style="background:rgba(255,255,255,.18);color:#fff">' + (p.izinkan_ulang !== false ? 'Boleh Ulang' : '1x Saja') + '</span>' +
+                '</div>' +
+                '<div style="font-size:30px;font-weight:800;letter-spacing:.12em">' + esc(tokenMainTxt) + '</div>' +
+              '</div>' +
+              '<div class="row" style="gap:6px;flex-wrap:wrap">' +
+                '<button class="btn btn-primary btn-sm" id="btnRotateToken"><i data-lucide="refresh-cw"></i> ' + (p.needs_activation ? 'Terbitkan' : 'Acak Token') + '</button>' +
+                '<button class="btn btn-sm" id="btnProyektorToken" style="background:rgba(255,255,255,.18);color:#fff;border-color:rgba(255,255,255,.3)">Mode Proyektor</button>' +
+                (canToggleSek ? '<button class="btn btn-sm" id="btnToggleSekSesi" style="background:rgba(255,255,255,.18);color:#fff;border-color:rgba(255,255,255,.3)">' + (isSekAktif ? 'Tutup Sesi' : 'Buka Sesi') + '</button>' : '') +
+              '</div>' +
             '</div>' +
           '</div>' +
           '<div class="card">' +
-            '<div class="row between">' +
+            '<div class="row between" style="gap:12px;flex-wrap:wrap">' +
               '<div><div class="text-sm text-muted">Sedang Mengerjakan</div><div style="font-size:26px;font-weight:800;color:var(--brand-accent)">' + cntRun + '</div></div>' +
               '<div><div class="text-sm text-muted">Selesai</div><div style="font-size:26px;font-weight:800;color:#10B981">' + cntDone + '</div></div>' +
-              '<div><div class="text-sm text-muted">Total Peserta</div><div style="font-size:26px;font-weight:800">' + peserta.length + '</div></div>' +
+              '<div><div class="text-sm text-muted">Belum Mulai</div><div style="font-size:26px;font-weight:800;color:var(--text-secondary)">' + cntWait + '</div></div>' +
+              '<div><div class="text-sm text-muted">Total Siswa</div><div style="font-size:26px;font-weight:800">' + peserta.length + '</div></div>' +
             '</div>' +
           '</div>' +
         '</div>' +
-        '<div class="card"><div class="tbl-wrap"><table class="tbl"><thead><tr><th>NISN</th><th>Nama Siswa</th>' + (showSekCol ? '<th>Sekolah</th>' : '') + '<th>Kelas</th><th>Status</th><th>Progres</th><th>Pelanggaran</th><th>Aksi</th></tr></thead><tbody>' +
-        peserta.map(function (u) {
-          var badge = u.status_sesi === 'Selesai' ? 'badge-ok' : (u.status_sesi === 'Sedang_Mengerjakan' ? 'badge-info' : 'badge-draft');
-          var pct = u.total_soal ? Math.round((u.terjawab / u.total_soal) * 100) : 0;
-          return '<tr>' +
-            '<td><code>' + esc(u.username_nisn) + '</code></td>' +
-            '<td><b>' + esc(u.nama_lengkap) + '</b></td>' +
-            (showSekCol ? '<td><span class="badge badge-draft">' + esc(u.nama_sekolah || '-') + '</span></td>' : '') +
-            '<td>' + esc(u.kelas_rombel || '-') + '</td>' +
-            '<td><span class="badge ' + badge + '">' + esc(u.status_sesi.replace('_', ' ')) + '</span></td>' +
-            '<td style="min-width:140px"><div class="text-sm">' + u.terjawab + '/' + u.total_soal + ' (' + pct + '%)</div><div class="prog-track"><div class="prog-fill" style="width:' + pct + '%"></div></div></td>' +
-            '<td>' + (u.jumlah_pelanggaran > 0 ? '<span class="badge badge-bad">' + u.jumlah_pelanggaran + 'x</span>' : '-') + '</td>' +
-            '<td><div class="row">' +
-              (u.status_sesi === 'Sedang_Mengerjakan' ? '<button class="btn btn-sm" data-rst-ses="' + esc(u.id_siswa) + '">Reset Login</button><button class="btn btn-danger btn-sm" data-end-ses="' + esc(u.id_siswa) + '">Akhiri</button>' : '-') +
-            '</div></td>' +
-          '</tr>';
-        }).join('') +
-        '</tbody></table></div></div>';
+        '<div class="card">' +
+          '<div class="row mb-16" style="gap:8px;flex-wrap:wrap">' +
+            '<input class="input" id="prokSearchInp" value="' + esc(pf.q) + '" placeholder="Cari nama / NISN siswa..." style="max-width:240px">' +
+            '<select class="select" id="prokKelasSel" style="max-width:160px"><option value="">Semua Kelas</option>' + kelasList.map(function (kl) { return '<option value="' + esc(kl) + '" ' + (pf.kelas === kl ? 'selected' : '') + '>Kelas ' + esc(kl) + '</option>'; }).join('') + '</select>' +
+            '<select class="select" id="prokStatusSel" style="max-width:190px"><option value="">Semua Status</option><option value="Belum_Mulai" ' + (pf.status === 'Belum_Mulai' ? 'selected' : '') + '>Belum Mulai</option><option value="Sedang_Mengerjakan" ' + (pf.status === 'Sedang_Mengerjakan' ? 'selected' : '') + '>Sedang Mengerjakan</option><option value="Selesai" ' + (pf.status === 'Selesai' ? 'selected' : '') + '>Selesai</option></select>' +
+          '</div>' +
+          '<div class="tbl-wrap"><table class="tbl"><thead><tr><th>NISN</th><th>Nama Siswa</th>' + (showSekCol ? '<th>Sekolah</th>' : '') + '<th>Kelas</th><th>Login Terakhir</th><th>Status &amp; Progres</th><th>Riwayat &amp; Durasi</th><th>Aksi</th></tr></thead><tbody>' +
+          (shownPeserta.length ? shownPeserta.map(function (u) {
+            var badge = u.status_sesi === 'Selesai' ? 'badge-ok' : (u.status_sesi === 'Sedang_Mengerjakan' ? 'badge-info' : 'badge-draft');
+            var pct = u.total_soal ? Math.round((u.terjawab / u.total_soal) * 100) : 0;
+            var tryInfo = u.jumlah_percobaan > 0
+              ? '<div class="text-sm"><b>Perc. #' + esc(u.percobaan_ke || 1) + '</b> • ' + esc(fmtShortTime(u.waktu_mulai)) + ' &rarr; ' + esc(u.status_sesi === 'Selesai' ? fmtShortTime(u.waktu_selesai) : 'Aktif') + '</div>' +
+                '<div class="text-sm text-muted">Durasi: ' + esc(fmtDurSec(u.durasi_detik)) +
+                  (u.skor_terakhir !== null ? ' • Skor: <b>' + esc(u.skor_terakhir) + '</b>' : '') +
+                  (u.jumlah_pelanggaran > 0 ? ' • <span class="badge badge-bad">' + u.jumlah_pelanggaran + 'x pindah tab</span>' : '') +
+                '</div>'
+              : '<span class="text-sm text-muted">Belum pernah mencoba</span>';
+
+            return '<tr>' +
+              '<td><code>' + esc(u.username_nisn) + '</code></td>' +
+              '<td><b>' + esc(u.nama_lengkap) + '</b></td>' +
+              (showSekCol ? '<td><span class="badge badge-draft">' + esc(u.nama_sekolah || '-') + '</span></td>' : '') +
+              '<td>' + esc(u.kelas_rombel || '-') + '</td>' +
+              '<td class="text-sm">' + esc(fmtShortTime(u.last_login)) + '</td>' +
+              '<td style="min-width:155px"><span class="badge ' + badge + '" style="margin-bottom:4px">' + esc(u.status_sesi.replace('_', ' ')) + '</span><div class="text-sm">' + u.terjawab + '/' + u.total_soal + ' (' + pct + '%)</div><div class="prog-track"><div class="prog-fill" style="width:' + pct + '%"></div></div></td>' +
+              '<td style="min-width:210px">' + tryInfo +
+                (u.riwayat_sesi && u.riwayat_sesi.length
+                  ? '<div style="margin-top:4px"><button type="button" class="btn btn-sm" data-hist-usr="' + esc(u.id_siswa) + '">Detail Riwayat (' + u.riwayat_sesi.length + 'x)</button></div>'
+                  : '') +
+              '</td>' +
+              '<td><div class="row" style="gap:4px;flex-wrap:wrap">' +
+                (u.status_sesi === 'Sedang_Mengerjakan' ? '<button class="btn btn-sm" data-rst-ses="' + esc(u.id_siswa) + '">Reset Login</button><button class="btn btn-danger btn-sm" data-end-ses="' + esc(u.id_siswa) + '">Akhiri</button>' : '') +
+                '<button class="btn btn-sm" data-rst-pw="' + esc(u.id_siswa) + '">Reset Sandi</button>' +
+              '</div></td>' +
+            '</tr>';
+          }).join('') : '<tr><td colspan="' + (showSekCol ? 8 : 7) + '"><div class="empty-state" style="padding:24px"><p>Tidak ada peserta yang cocok dengan filter.</p></div></td></tr>') +
+          '</tbody></table></div>' +
+        '</div>';
+
+      document.getElementById('prokSearchInp').oninput = function () {
+        state.proktorFilter.q = this.value;
+        drawMonitor();
+      };
+      document.getElementById('prokKelasSel').onchange = function () {
+        state.proktorFilter.kelas = this.value;
+        drawMonitor();
+      };
+      document.getElementById('prokStatusSel').onchange = function () {
+        state.proktorFilter.status = this.value;
+        drawMonitor();
+      };
 
       async function doRotate() {
         var curSek = document.getElementById('prokSekSel') ? document.getElementById('prokSekSel').value : '';
@@ -1633,6 +1950,69 @@
       document.getElementById('btnRotateToken').onclick = doRotate;
       var qAct = document.getElementById('btnQuickActivateProk');
       if (qAct) qAct.onclick = doRotate;
+
+      document.getElementById('btnProyektorToken').onclick = function () {
+        openModal(
+          'Mode Proyektor — Token Ujian',
+          '<div style="text-align:center;padding:24px 12px">' +
+            '<div class="text-muted mb-12">' + esc(p.nama_paket) + ' • ' + esc(p.mapel) + '</div>' +
+            '<div style="font-size:52px;font-weight:900;letter-spacing:.18em;color:var(--brand-accent);padding:18px;border-radius:16px;background:var(--bg-subtle);margin-bottom:16px">' + esc(tokenMainTxt) + '</div>' +
+            '<p class="text-sm text-muted">Status Sesi: <b>' + esc(String(p.status_paket || '').replace('_', ' ')) + '</b> • Durasi: <b>' + esc(p.durasi_menit) + ' menit</b></p>' +
+            (p.token_ujian ? '<button type="button" class="btn btn-primary" id="btnCopyProjTok">Salin Token</button>' : '') +
+          '</div>',
+          null,
+          false
+        );
+        var cpBtn = document.getElementById('btnCopyProjTok');
+        if (cpBtn) {
+          cpBtn.onclick = function () {
+            try { navigator.clipboard.writeText(p.token_ujian); toast('Token disalin: ' + p.token_ujian); } catch (e) {}
+          };
+        }
+      };
+
+      var togSekBtn = document.getElementById('btnToggleSekSesi');
+      if (togSekBtn) {
+        togSekBtn.onclick = async function () {
+          var nextSt = isSekAktif ? 'Nonaktif' : 'Aktif';
+          var curSek = document.getElementById('prokSekSel') ? document.getElementById('prokSekSel').value : '';
+          var r = await ApiClient.call('activateSchoolPaket', {
+            id_paket: p.id_paket,
+            id_sekolah: curSek,
+            status_jadwal: nextSt,
+            durasi_menit: p.durasi_menit || 60,
+            jadwal_mulai: p.jadwal_mulai || '',
+            jadwal_selesai: p.jadwal_selesai || '',
+            token_ujian: p.token_ujian || '',
+            izinkan_ulang: p.izinkan_ulang !== false,
+            wajib_token: p.wajib_token !== false
+          });
+          if (r.success) {
+            toast('Status sesi sekolah diubah menjadi ' + nextSt + '.');
+            await refreshBoot(true);
+            loadMonitor();
+          } else toast(r.message, 'err');
+        };
+      }
+
+      body.querySelectorAll('[data-hist-usr]').forEach(function (b) {
+        b.onclick = function () {
+          var sid = b.getAttribute('data-hist-usr');
+          var found = peserta.find(function (x) { return x.id_siswa === sid; });
+          if (found) openRiwayatModal(found);
+        };
+      });
+      body.querySelectorAll('[data-rst-pw]').forEach(function (b) {
+        b.onclick = async function () {
+          if (!confirm('Buat sandi sementara baru (8 karakter) untuk siswa ini?')) return;
+          var r = await ApiClient.call('resetUserPassword', { id_user: b.getAttribute('data-rst-pw') });
+          if (r.success) {
+            showOneTimeSlipsModal([r.data], 'Kata Sandi Sementara (Sekali Tampil)');
+            await refreshBoot(true);
+            loadMonitor();
+          } else toast(r.message, 'err');
+        };
+      });
       body.querySelectorAll('[data-rst-ses]').forEach(function (b) {
         b.onclick = async function () {
           var r = await ApiClient.call('resetStudentSession', { id_paket: p.id_paket, id_siswa: b.getAttribute('data-rst-ses') });
@@ -1649,6 +2029,7 @@
       refreshIcons();
     }
 
+    document.getElementById('btnRefreshProk').onclick = loadMonitor;
     document.getElementById('prokPaketSel').onchange = loadMonitor;
     if (document.getElementById('prokSekSel')) {
       document.getElementById('prokSekSel').onchange = loadMonitor;
@@ -1671,17 +2052,36 @@
   function renderStudentExamList(c) {
     var pakets = state.boot.pakets || [];
     c.innerHTML =
-      '<div class="card mb-20"><h3 style="font-size:18px">Daftar Ujian CBT TKA SD 2027</h3><p class="text-sm text-muted" style="margin:4px 0 0">Pilih paket ujian dan masukkan Token dari Proktor untuk memulai.</p></div>' +
+      '<div class="card mb-20">' +
+        '<h3 style="font-size:18px">Daftar Ujian CBT TKA SD 2027</h3>' +
+        '<p class="text-sm text-muted" style="margin:4px 0 0">Pilih paket ujian (Try Out / Prediksi TKA). Paket yang sudah selesai tetap dapat dikerjakan ulang bila diizinkan oleh Guru Anda.</p>' +
+      '</div>' +
       '<div class="grid-2">' +
         (pakets.length ? pakets.map(function (p) {
-          var isDone = p.status_sesi_siswa === 'Selesai';
-          var isRun = p.status_sesi_siswa === 'Sedang_Mengerjakan';
+          var st = p.status_sesi_siswa || 'Belum_Mulai';
+          var isDone = st === 'Selesai';
+          var isRun = st === 'Sedang_Mengerjakan';
+          var tries = Number(p.jumlah_percobaan || 0);
+          var btnHtml = '';
+          if (isRun) {
+            btnHtml = '<button class="btn btn-primary" data-start-exam="' + esc(p.id_paket) + '">Lanjutkan Ujian</button>';
+          } else if (isDone && p.izinkan_ulang !== false) {
+            btnHtml = '<button class="btn btn-navy" data-start-exam="' + esc(p.id_paket) + '"><i data-lucide="rotate-ccw"></i> Kerjakan Ulang</button>';
+          } else if (isDone) {
+            btnHtml = '<button class="btn btn-sm" disabled>Sudah Diselesaikan</button>';
+          } else {
+            btnHtml = '<button class="btn btn-primary" data-start-exam="' + esc(p.id_paket) + '">Mulai Ujian</button>';
+          }
           return '<div class="card card-hover">' +
-            '<div class="row between mb-12"><span class="badge ' + (p.mapel === 'Matematika' ? 'badge-ok' : 'badge-info') + '">' + esc(p.mapel) + '</span>' +
-              '<span class="badge ' + (isDone ? 'badge-ok' : (isRun ? 'badge-warn' : 'badge-draft')) + '">' + esc(p.status_sesi_siswa.replace('_', ' ')) + '</span></div>' +
+            '<div class="row between mb-12">' +
+              '<div class="row" style="gap:6px"><span class="badge ' + (p.mapel === 'Matematika' ? 'badge-ok' : 'badge-info') + '">' + esc(p.mapel) + '</span>' +
+                (tries > 0 ? '<span class="badge badge-draft">Dicoba ' + tries + 'x</span>' : '') +
+              '</div>' +
+              '<span class="badge ' + (isDone ? 'badge-ok' : (isRun ? 'badge-warn' : 'badge-draft')) + '">' + esc(st.replace('_', ' ')) + '</span>' +
+            '</div>' +
             '<h3 style="margin-bottom:6px">' + esc(p.nama_paket) + '</h3>' +
-            '<p class="text-sm text-muted mb-16">' + p.jumlah_soal + ' soal • Durasi ' + p.durasi_menit + ' menit</p>' +
-            (isDone ? '<button class="btn btn-sm" disabled>Sudah Diselesaikan</button>' : '<button class="btn btn-primary" data-start-exam="' + esc(p.id_paket) + '">' + (isRun ? 'Lanjutkan Ujian' : 'Mulai Ujian') + '</button>') +
+            '<p class="text-sm text-muted mb-16">' + p.jumlah_soal + ' soal • Durasi ' + p.durasi_menit + ' menit • ' + (p.wajib_token === false ? 'Tanpa Token' : 'Wajib Token') + '</p>' +
+            btnHtml +
           '</div>';
         }).join('') : '<div class="card empty-state"><p>Belum ada jadwal ujian aktif.</p></div>') +
       '</div>';
@@ -1689,12 +2089,25 @@
     c.querySelectorAll('[data-start-exam]').forEach(function (b) {
       b.onclick = function () { promptStartExam(b.getAttribute('data-start-exam')); };
     });
+    refreshIcons();
   }
 
-  function promptStartExam(idPaket) {
+  async function promptStartExam(idPaket) {
+    var pkt = (state.boot && state.boot.pakets || []).find(function (x) { return x.id_paket === idPaket; });
+    if (pkt && pkt.wajib_token === false) {
+      toast('Memuat soal ujian...', 'info');
+      var directRes = await ApiClient.call('startExamSession', { id_paket: idPaket, token_ujian: '' });
+      if (!directRes.success) {
+        toast(directRes.message || 'Gagal memulai ujian.', 'err');
+        return;
+      }
+      launchExamRunner(directRes.data);
+      return;
+    }
+
     openModal(
       'Masukkan Token Ujian',
-      '<p class="text-muted">Minta 6 digit Token Ujian dari Proktor / Guru di kelas.</p>' +
+      '<p class="text-muted">Minta 6 digit Token Ujian dari Guru Anda di kelas.</p>' +
       '<form id="tokenExamForm">' +
         '<div class="field"><label>Token Ujian</label><input class="input" id="examTokenInp" placeholder="Contoh: TKABI1" style="text-transform:uppercase;font-weight:700;letter-spacing:.1em" required></div>' +
         '<div id="examTokenErr" class="field-err mb-12"></div>' +
@@ -1731,6 +2144,8 @@
 
     state.exam = {
       id_sesi: data.sesi.id_sesi,
+      modeSimulasi: !!(data.sesi && data.sesi.mode_simulasi),
+      percobaanKe: Number((data.sesi && data.sesi.percobaan_ke) || 1),
       paket: data.paket,
       soal: data.soal,
       idx: 0,
@@ -1802,7 +2217,12 @@
 
       root.innerHTML =
         '<div class="exam-bar">' +
-          '<div><strong>' + esc(ex.paket.nama_paket) + '</strong><div style="font-size:12px;opacity:.82">' + esc(ex.paket.mapel) + '</div></div>' +
+          '<div><strong>' + esc(ex.paket.nama_paket) + '</strong>' +
+            '<div style="font-size:12px;opacity:.85">' +
+              (ex.modeSimulasi ? '<span class="badge badge-warn" style="margin-right:6px">SIMULASI GURU</span>' : '') +
+              esc(ex.paket.mapel) + ' • Percobaan #' + ex.percobaanKe +
+            '</div>' +
+          '</div>' +
           '<div class="row">' +
             '<span class="badge badge-ok" id="examSyncPill">Tersimpan otomatis</span>' +
             '<button class="btn btn-sm" id="btnFontMinus">A-</button><button class="btn btn-sm" id="btnFontPlus">A+</button>' +
@@ -1882,9 +2302,20 @@
       document.getElementById('btnFinishSide').onclick = finFn;
     }
 
+    function onExamVisChange() {
+      if (state.exam && !state.exam.modeSimulasi && document.visibilityState === 'hidden') {
+        state.exam.pelanggaran = (state.exam.pelanggaran || 0) + 1;
+        state.exam.dirty = true;
+        persistLocal();
+      }
+    }
+    document.addEventListener('visibilitychange', onExamVisChange);
+
     async function confirmSubmitExam(autoByTimer) {
-      if (!autoByTimer && !confirm('Apakah Anda yakin ingin mengumpulkan seluruh jawaban ujian sekarang?')) return;
+      if (!autoByTimer && !confirm('Apakah Anda yakin ingin mengumpulkan seluruh jawaban sekarang?')) return;
+      document.removeEventListener('visibilitychange', onExamVisChange);
       stopBackgroundTimers();
+      var isSimulasi = !!(state.exam && state.exam.modeSimulasi);
       var res = await ApiClient.call('submitExam', {
         id_sesi: state.exam.id_sesi,
         sisa_waktu_detik: state.exam.sisaDetik,
@@ -1895,10 +2326,39 @@
       var resultData = res.data || {};
       state.exam = null;
       await refreshBoot(true);
-      state.activeRoute = 'dashboard';
+      state.activeRoute = isSimulasi ? 'paket_ujian' : 'dashboard';
       renderAppShell();
+
       if (resultData.tampilkan_nilai) {
-        openModal('Ujian Selesai!', '<div style="text-align:center;padding:16px"><h2>Skor Akhir Anda</h2><div style="font-size:48px;font-weight:800;color:var(--brand-accent);margin:8px 0">' + esc(resultData.skor_akhir) + '</div><p>Benar: <b>' + resultData.jumlah_benar + '</b> • Salah: <b>' + resultData.jumlah_salah + '</b></p></div>', null, false);
+        var bahasList = resultData.pembahasan_list || [];
+        var bahasHtml = bahasList.length
+          ? '<h4 class="mb-12" style="text-align:left">Kunci Jawaban &amp; Pembahasan</h4>' +
+            '<div class="tbl-wrap" style="max-height:340px;overflow-y:auto"><table class="tbl"><thead><tr><th>No</th><th>Status</th><th>Jawaban Anda</th><th>Kunci</th><th>Pembahasan</th></tr></thead><tbody>' +
+            bahasList.map(function (b) {
+              var ansTxt = Array.isArray(b.jawaban) ? b.jawaban.join(', ') : String(b.jawaban || '-');
+              return '<tr>' +
+                '<td><b>' + b.no + '</b></td>' +
+                '<td><span class="badge ' + (b.benar ? 'badge-ok' : 'badge-bad') + '">' + (b.benar ? 'Benar' : 'Salah') + '</span></td>' +
+                '<td><code>' + esc(ansTxt || '-') + '</code></td>' +
+                '<td><span class="badge badge-info">' + esc(b.kunci || '-') + '</span></td>' +
+                '<td style="text-align:left">' + (b.pembahasan ? esc(b.pembahasan) : '<span class="text-muted">-</span>') + '</td>' +
+              '</tr>';
+            }).join('') +
+            '</tbody></table></div>'
+          : '';
+
+        openModal(
+          resultData.mode_simulasi ? 'Simulasi Guru Selesai!' : 'Ujian Selesai!',
+          (resultData.mode_simulasi ? '<div class="badge badge-info mb-12" style="display:flex;justify-content:center;padding:8px">Mode Simulasi Guru — Skor ini disimpan terpisah dari nilai siswa.</div>' : '') +
+          '<div style="text-align:center;padding:8px 16px 16px">' +
+            '<h2>Skor Akhir</h2>' +
+            '<div style="font-size:48px;font-weight:800;color:var(--brand-accent);margin:6px 0">' + esc(resultData.skor_akhir) + '</div>' +
+            '<p>Benar: <b>' + resultData.jumlah_benar + '</b> • Salah: <b>' + resultData.jumlah_salah + '</b> • Percobaan #' + esc(resultData.percobaan_ke || 1) + ' • Durasi: <b>' + esc(fmtDurSec(resultData.durasi_detik)) + '</b></p>' +
+          '</div>' +
+          bahasHtml,
+          null,
+          bahasList.length > 0
+        );
       } else {
         toast('Jawaban ujian berhasil dikumpulkan!');
       }
@@ -2372,9 +2832,9 @@
     if (user.role === 'Siswa') {
       c.innerHTML =
         '<div class="card"><div class="card-head"><h3>Riwayat Hasil Ujian TKA Anda</h3></div>' +
-        (hasil.length ? '<div class="tbl-wrap"><table class="tbl"><thead><tr><th>Paket Ujian</th><th>Mapel</th><th>Skor</th><th>Benar / Salah</th><th>Waktu</th></tr></thead><tbody>' +
+        (hasil.length ? '<div class="tbl-wrap"><table class="tbl"><thead><tr><th>Paket Ujian</th><th>Mapel</th><th>Percobaan</th><th>Skor</th><th>Benar / Salah</th><th>Mulai – Selesai</th><th>Durasi</th></tr></thead><tbody>' +
         hasil.map(function (r) {
-          return '<tr><td><b>' + esc(r.nama_paket) + '</b></td><td>' + esc(r.mapel) + '</td><td><b>' + (r.tampilkan_nilai ? esc(r.skor_akhir) : 'Disembunyikan') + '</b></td><td>' + (r.tampilkan_nilai ? (r.jumlah_benar + ' / ' + r.jumlah_salah) : '-') + '</td><td>' + esc(String(r.waktu_submit).slice(0, 16)) + '</td></tr>';
+          return '<tr><td><b>' + esc(r.nama_paket) + '</b></td><td>' + esc(r.mapel) + '</td><td><span class="badge badge-info">#' + esc(r.percobaan_ke || 1) + '</span></td><td><b>' + (r.tampilkan_nilai ? esc(r.skor_akhir) : 'Disembunyikan') + '</b></td><td>' + (r.tampilkan_nilai ? (r.jumlah_benar + ' / ' + r.jumlah_salah) : '-') + '</td><td>' + esc(fmtShortTime(r.waktu_mulai)) + ' &rarr; ' + esc(fmtShortTime(r.waktu_submit)) + '</td><td>' + esc(fmtDurSec(r.durasi_detik)) + '</td></tr>';
         }).join('') + '</tbody></table></div>' : '<div class="empty-state"><p>Belum ada hasil ujian.</p></div>') +
         '</div>';
       return;
@@ -2385,7 +2845,7 @@
     var pdfSchoolLabel = (user.nama_sekolah && user.id_sekolah !== 'PUSAT') ? user.nama_sekolah : getSettings().identitas_sekolah;
     c.innerHTML =
       '<div class="card mb-20"><div class="row between">' +
-        '<div><h3 style="font-size:18px">Rekapitulasi, Analisis Butir &amp; Ekspor Nilai TKA</h3><p class="text-sm text-muted" style="margin:2px 0 0">' + (isSuper ? 'Data seluruh sekolah peserta, terpisah dari Survei Lingkungan Belajar.' : 'Rekap khusus ' + esc(user.nama_sekolah || 'sekolah Anda') + '.') + '</p></div>' +
+        '<div><h3 style="font-size:18px">Rekapitulasi, Analisis Butir &amp; Ekspor Nilai TKA</h3><p class="text-sm text-muted" style="margin:2px 0 0">' + (isSuper ? 'Data seluruh sekolah peserta, terpisah dari Survei Lingkungan Belajar.' : 'Rekap nilai resmi siswa ' + esc(user.nama_sekolah || 'sekolah Anda') + ' (simulasi Guru disimpan terpisah di Paket &amp; Simulasi).') + '</p></div>' +
         '<div class="row"><button class="btn btn-success btn-sm" id="btnLapXls"><i data-lucide="file-spreadsheet"></i> Unduh Excel</button><button class="btn btn-navy btn-sm" id="btnLapPdf"><i data-lucide="file-text"></i> Unduh PDF</button></div>' +
       '</div></div>' +
       '<div class="card mb-20">' +
@@ -2411,9 +2871,9 @@
       });
       var showSekCol = isSuper && !idSek;
       document.getElementById('lapTableWrap').innerHTML = filtered.length
-        ? '<div class="tbl-wrap"><table class="tbl"><thead><tr><th>Nama Siswa</th>' + (showSekCol ? '<th>Sekolah</th>' : '') + '<th>Kelas</th><th>Paket Ujian</th><th>Mapel</th><th>Skor</th><th>Benar/Salah</th></tr></thead><tbody>' +
+        ? '<div class="tbl-wrap"><table class="tbl"><thead><tr><th>Nama Siswa</th>' + (showSekCol ? '<th>Sekolah</th>' : '') + '<th>Kelas</th><th>Paket Ujian</th><th>Mapel</th><th>Percobaan</th><th>Skor</th><th>Benar/Salah</th><th>Mulai – Selesai</th><th>Durasi</th></tr></thead><tbody>' +
           filtered.map(function (r) {
-            return '<tr><td><b>' + esc(r.nama_siswa) + '</b></td>' + (showSekCol ? '<td><span class="badge badge-draft">' + esc(r.nama_sekolah || '-') + '</span></td>' : '') + '<td>' + esc(r.kelas_rombel || '-') + '</td><td>' + esc(r.nama_paket) + '</td><td>' + esc(r.mapel) + '</td><td><b>' + esc(r.skor_akhir) + '</b></td><td>' + r.jumlah_benar + ' / ' + r.jumlah_salah + '</td></tr>';
+            return '<tr><td><b>' + esc(r.nama_siswa) + '</b></td>' + (showSekCol ? '<td><span class="badge badge-draft">' + esc(r.nama_sekolah || '-') + '</span></td>' : '') + '<td>' + esc(r.kelas_rombel || '-') + '</td><td>' + esc(r.nama_paket) + '</td><td>' + esc(r.mapel) + '</td><td><span class="badge badge-info">#' + esc(r.percobaan_ke || 1) + '</span></td><td><b>' + esc(r.skor_akhir) + '</b></td><td>' + r.jumlah_benar + ' / ' + r.jumlah_salah + '</td><td>' + esc(fmtShortTime(r.waktu_mulai)) + ' &rarr; ' + esc(fmtShortTime(r.waktu_submit)) + '</td><td>' + esc(fmtDurSec(r.durasi_detik)) + '</td></tr>';
           }).join('') + '</tbody></table></div>'
         : '<div class="empty-state"><p>Belum ada hasil ujian sesuai filter.</p></div>';
 
@@ -2548,13 +3008,13 @@
   function renderGuruSiswaPage(c) {
     var user = state.boot.user;
     var tabs = [
-      { id: 'users', label: 'Daftar Siswa & Proktor Sekolah' },
+      { id: 'users', label: 'Daftar Siswa Sekolah' },
       { id: 'pengumuman', label: 'Pengumuman Sekolah' }
     ];
     c.innerHTML =
       '<div class="card mb-16" style="border-left:4px solid var(--brand-accent)">' +
         '<div class="row between">' +
-          '<div><h3 style="font-size:18px">Manajemen Sekolah: ' + esc(user.nama_sekolah || user.id_sekolah) + '</h3><p class="text-sm text-muted" style="margin:2px 0 0">Kelola akun siswa dan proktor khusus untuk sekolah Anda secara mandiri dan terisolasi.</p></div>' +
+          '<div><h3 style="font-size:18px">Manajemen Sekolah: ' + esc(user.nama_sekolah || user.id_sekolah) + '</h3><p class="text-sm text-muted" style="margin:2px 0 0">Kelola akun siswa khusus untuk sekolah Anda secara mandiri, aman, dan terisolasi.</p></div>' +
           '<span class="badge badge-info">Kode Sekolah: ' + esc(user.id_sekolah) + '</span>' +
         '</div>' +
       '</div>' +
@@ -2584,6 +3044,7 @@
     var curUser = state.boot.user;
     var users = state.boot.users || [];
     var rombels = state.boot.rombels || [];
+    var resetReqs = state.boot.resetRequests || [];
 
     // Kumpulkan daftar kelas unik dari rombel + data pengguna saat ini
     var kelasSet = {};
@@ -2591,18 +3052,36 @@
     users.forEach(function (u) { if (u.kelas_rombel) kelasSet[u.kelas_rombel] = true; });
     var kelasOpts = Object.keys(kelasSet).sort();
 
+    var reqCardHtml = resetReqs.length
+      ? '<div class="card mb-16" style="border-left:4px solid #F59E0B;background:var(--kpi-amber-bg)">' +
+          '<div class="card-head" style="margin-bottom:8px"><h3>🔔 Permintaan Lupa Kata Sandi (' + resetReqs.length + ')</h3><span class="badge badge-warn">Otomatis hilang setelah direset</span></div>' +
+          '<div class="tbl-wrap"><table class="tbl"><thead><tr><th>Username / NISN</th><th>Nama</th>' + (!isGuruMode ? '<th>Sekolah</th>' : '') + '<th>Waktu &amp; Catatan</th><th>Aksi</th></tr></thead><tbody>' +
+          resetReqs.map(function (rq) {
+            return '<tr>' +
+              '<td><code>' + esc(rq.username_nisn) + '</code></td>' +
+              '<td><b>' + esc(rq.nama_lengkap) + '</b> <span class="badge badge-draft">' + esc(rq.peran) + '</span>' + (rq.kelas_rombel ? ' (' + esc(rq.kelas_rombel) + ')' : '') + '</td>' +
+              (!isGuruMode ? '<td>' + esc(rq.nama_sekolah || '-') + '</td>' : '') +
+              '<td class="text-sm">' + esc(fmtShortTime(rq.waktu)) + (rq.catatan ? ' • ' + esc(rq.catatan) : '') + '</td>' +
+              '<td>' + (rq.id_user ? '<button class="btn btn-primary btn-sm" data-req-rst="' + esc(rq.id_user) + '">Buat Sandi Sementara</button>' : '<span class="badge badge-draft">Belum terdaftar</span>') + '</td>' +
+            '</tr>';
+          }).join('') +
+          '</tbody></table></div>' +
+        '</div>'
+      : '';
+
     body.innerHTML =
+      reqCardHtml +
       '<div class="card mb-16"><div class="row between">' +
-        '<h3>' + (isGuruMode ? 'Daftar Siswa &amp; Proktor Sekolah' : 'B. Manajemen Akun, Sekolah Pembeli &amp; Keamanan') + '</h3>' +
+        '<h3>' + (isGuruMode ? 'Daftar Siswa Sekolah' : 'B. Manajemen Akun, Sekolah Pembeli &amp; Keamanan') + '</h3>' +
         '<div class="row">' +
           '<button class="btn btn-amber btn-sm" id="btnResetMassalKelas">Reset Sandi Massal per Kelas</button>' +
           '<button class="btn btn-navy btn-sm" id="btnImporUserXls">Impor Excel ' + (isGuruMode ? 'Siswa' : 'Pengguna') + '</button>' +
-          '<button class="btn btn-primary btn-sm" id="btnAddUser">+ Tambah ' + (isGuruMode ? 'Siswa / Proktor' : 'Akun / Pembeli') + '</button>' +
+          '<button class="btn btn-primary btn-sm" id="btnAddUser">+ Tambah ' + (isGuruMode ? 'Siswa' : 'Akun / Pembeli') + '</button>' +
         '</div>' +
       '</div>' +
       '<div class="row mt-12" style="gap:8px">' +
         (!isGuruMode ? '<select class="select" id="usrFilterSek" style="max-width:250px">' + schoolOptionsHtml('') + '</select>' : '') +
-        '<select class="select" id="usrFilterRole" style="max-width:170px"><option value="">Semua Peran</option>' + (isGuruMode ? '<option>Siswa</option><option>Proktor</option>' : '<option>Super Admin</option><option>Guru</option><option>Proktor</option><option>Siswa</option>') + '</select>' +
+        '<select class="select" id="usrFilterRole" style="max-width:170px"><option value="">Semua Peran</option>' + (isGuruMode ? '<option>Siswa</option>' : '<option>Super Admin</option><option>Guru</option><option>Siswa</option>') + '</select>' +
         '<input class="input" id="usrSearchBox" placeholder="Cari nama / NISN / kelas..." style="max-width:240px">' +
       '</div></div>' +
       '<div class="card mb-16"><div id="usrTblWrap"></div></div>' +
@@ -2672,6 +3151,15 @@
     document.getElementById('usrSearchBox').oninput = drawUserTable;
     drawUserTable();
 
+    body.querySelectorAll('[data-req-rst]').forEach(function (b) {
+      b.onclick = async function () {
+        if (!confirm('Buat sandi sementara baru untuk pemohon ini?')) return;
+        var r = await ApiClient.call('resetUserPassword', { id_user: b.getAttribute('data-req-rst') });
+        if (r.success) { showOneTimeSlipsModal([r.data], 'Kata Sandi Sementara (Sekali Tampil)'); await refreshBoot(true); renderRoutePage(); }
+        else toast(r.message, 'err');
+      };
+    });
+
     document.getElementById('btnAddUser').onclick = function () { openUserModal(null, isGuruMode); };
     document.getElementById('btnResetMassalKelas').onclick = function () {
       openModal(
@@ -2695,7 +3183,7 @@
 
     document.getElementById('btnImporUserXls').onclick = function () {
       openModal(
-        isGuruMode ? 'Impor Data Siswa & Proktor (Excel)' : 'Impor Data Pengguna (Excel)',
+        isGuruMode ? 'Impor Data Siswa (Excel)' : 'Impor Data Pengguna (Excel)',
         '<div class="row between mb-12"><p class="text-sm text-muted" style="margin:0">Kolom: <code>username_nisn</code>, <code>nama_lengkap</code>, <code>peran</code>, <code>kelas_rombel</code>' + (!isGuruMode ? ', <code>nama_sekolah</code>' : '') + '</p>' +
         '<button type="button" class="btn btn-sm" id="btnDlTplUsr"><i data-lucide="download"></i> Template Excel</button></div>' +
         '<input type="file" id="impUserFile" accept=".xlsx,.xls,.csv">',
@@ -2768,15 +3256,15 @@
     var initSekMode = !d.id_user ? '__NEW__' : (d.id_sekolah === 'PUSAT' ? 'PUSAT' : (isExistSek ? d.id_sekolah : '__NEW__'));
 
     openModal(
-      u ? 'Edit Akun Pengguna' : (isGuruMode ? 'Tambah Siswa / Proktor Sekolah' : 'Tambah Akun / Sekolah Pembeli'),
+      u ? 'Edit Akun Pengguna' : (isGuruMode ? 'Tambah Siswa Sekolah' : 'Tambah Akun / Sekolah Pembeli'),
       '<form id="userForm">' +
         '<div class="field"><label>Username / NISN</label><input class="input" id="ufUname" value="' + esc(d.username_nisn) + '" required></div>' +
         '<div class="field"><label>Nama Lengkap</label><input class="input" id="ufNama" value="' + esc(d.nama_lengkap) + '" required></div>' +
         '<div class="grid-2">' +
           '<div class="field"><label>Peran (RBAC)</label><select class="select" id="ufPeran">' +
             (isGuruMode
-              ? '<option ' + (d.peran === 'Siswa' ? 'selected' : '') + '>Siswa</option><option ' + (d.peran === 'Proktor' ? 'selected' : '') + '>Proktor</option>'
-              : '<option ' + (d.peran === 'Siswa' ? 'selected' : '') + '>Siswa</option><option ' + (d.peran === 'Guru' ? 'selected' : '') + '>Guru</option><option ' + (d.peran === 'Proktor' ? 'selected' : '') + '>Proktor</option><option ' + (d.peran === 'Super Admin' ? 'selected' : '') + '>Super Admin</option>') +
+              ? '<option value="Siswa" ' + (d.peran !== 'Proktor' ? 'selected' : '') + '>Siswa</option>' + (d.peran === 'Proktor' ? '<option value="Proktor" selected>Proktor (Legacy)</option>' : '')
+              : '<option ' + (d.peran === 'Siswa' ? 'selected' : '') + '>Siswa</option><option ' + (d.peran === 'Guru' ? 'selected' : '') + '>Guru</option><option ' + (d.peran === 'Super Admin' ? 'selected' : '') + '>Super Admin</option>' + (d.peran === 'Proktor' ? '<option value="Proktor" selected>Proktor (Legacy)</option>' : '')) +
           '</select></div>' +
           '<div class="field"><label>Kelas / Rombel</label><input class="input" id="ufKelas" value="' + esc(d.kelas_rombel) + '"></div>' +
         '</div>' +
@@ -3113,6 +3601,84 @@
         document.getElementById('ownPassForm').reset();
       } else toast(r.message, 'err');
     };
+  }
+
+  // ============================================
+  // HALAMAN PANDUAN PENGGUNAAN (PER PERAN)
+  // ============================================
+  function renderPanduanPage(c) {
+    var role = (state.boot && state.boot.user && state.boot.user.role) || 'Siswa';
+    var defaultTab = role === 'Super Admin' ? 'admin' : (role === 'Guru' ? 'guru' : 'siswa');
+    var activeTab = state.subTab.panduan || defaultTab;
+
+    var tabs = [];
+    if (role === 'Super Admin') tabs.push({ id: 'admin', label: 'Panduan Admin Pusat' });
+    tabs.push({ id: 'guru', label: 'Panduan Guru / Sekolah' });
+    tabs.push({ id: 'siswa', label: 'Panduan Siswa Peserta' });
+    if (!tabs.some(function (t) { return t.id === activeTab; })) activeTab = tabs[0].id;
+
+    function stepCard(num, title, desc, btnRoute, btnText) {
+      return '<div class="card mb-12" style="padding:14px">' +
+        '<div class="row between" style="gap:10px;flex-wrap:wrap">' +
+          '<div class="row" style="gap:12px;align-items:flex-start">' +
+            '<div style="min-width:30px;height:30px;border-radius:10px;background:var(--brand-accent);color:#fff;display:flex;align-items:center;justify-content:center;font-weight:800">' + num + '</div>' +
+            '<div><strong>' + title + '</strong><p class="text-sm text-muted" style="margin:4px 0 0">' + desc + '</p></div>' +
+          '</div>' +
+          (btnRoute ? '<button class="btn btn-sm" data-guide-go="' + btnRoute + '">' + btnText + '</button>' : '') +
+        '</div>' +
+      '</div>';
+    }
+
+    var bodyHtml = '';
+    if (activeTab === 'guru') {
+      bodyHtml =
+        stepCard(1, 'Tambah atau Impor Data Siswa Sekolah', 'Buka menu <b>Siswa Sekolah</b> lalu klik <b>+ Tambah Siswa</b> atau <b>Impor Excel Siswa</b>. Unduh dan bagikan slip kata sandi sementara kepada siswa (wajib diganti saat login pertama).', 'kelola_siswa', 'Buka Siswa Sekolah') +
+        stepCard(2, 'Coba Soal di Mode Simulasi Guru', 'Buka menu <b>Paket &amp; Simulasi Ujian</b>, pilih Try Out atau Prediksi TKA, lalu klik <b>Coba Kerjakan Soal (Simulasi Guru)</b>. Skor simulasi terpisah dari nilai siswa dan langsung menampilkan kunci &amp; pembahasan.', 'paket_ujian', 'Coba Simulasi') +
+        stepCard(3, 'Atur Jadwal, Token &amp; Aturan Kerjakan Ulang', 'Di tab <b>2. Jadwal, Token &amp; Aturan Sekolah</b>, ubah Status menjadi <b>Aktif</b>, atur durasi &amp; jam jadwal, serta pilih apakah siswa <b>Wajib Token</b> dan boleh <b>Kerjakan Ulang</b>.', 'paket_ujian', 'Atur Token') +
+        stepCard(4, 'Pantau Ujian, Jam Login &amp; Cegah Kecurangan di Rumah', 'Buka menu <b>Monitoring Ujian</b>. Klik <b>Mode Proyektor</b> agar token mudah dibaca kelas. Pantau kolom <b>Login Terakhir</b>, <b>Riwayat &amp; Durasi</b>, dan klik <b>Detail Riwayat</b> untuk memeriksa apakah siswa mengakses ujian dari rumah. Gunakan tombol <b>Tutup Sesi</b> setelah jam ujian berakhir.', 'proktor', 'Buka Monitoring') +
+        stepCard(5, 'Bantu Siswa Lupa Kata Sandi &amp; Rekap Nilai', 'Jika ada siswa mengirim permohonan lupa sandi, notifikasi kuning akan muncul otomatis—klik <b>Buat Sandi Sementara</b>. Setelah selesai, unduh rekap nilai ke Excel/PDF di menu <b>Rekap &amp; Grafik</b>.', 'laporan', 'Buka Rekap');
+    } else if (activeTab === 'siswa') {
+      bodyHtml =
+        stepCard(1, 'Masuk Portal &amp; Keamanan Akun', 'Login menggunakan Username / NISN dan kata sandi. Centang <b>Ingat saya di perangkat ini</b> hanya di HP/laptop pribadi. Jika lupa kata sandi, klik <b>Lupa Kata Sandi?</b> di halaman depan untuk mengirim pemberitahuan ke Guru.', 'profil', 'Profil &amp; Sandi') +
+        stepCard(2, 'Pilih Paket &amp; Mulai Ujian TKA', 'Buka menu <b>Ujian TKA</b>. Klik <b>Mulai Ujian</b> dan masukkan 6 digit Token dari Guru (bila paket mewajibkan token).', 'ujian_siswa', 'Buka Ujian TKA') +
+        stepCard(3, 'Kerjakan Soal dengan Tenang', 'Jawaban otomatis tersimpan tiap berpindah soal maupun secara berkala. Gunakan tombol <b>Tandai Ragu-Ragu</b> dan panel navigasi nomor di kanan. Jangan berpindah tab browser saat ujian berlangsung.', '', '') +
+        stepCard(4, 'Kerjakan Ulang &amp; Lihat Hasil Nilai', 'Setelah klik <b>Selesai &amp; Kumpulkan</b>, jika Guru mengizinkan latihan ulang maka tombol <b>Kerjakan Ulang</b> akan tersedia. Cek riwayat nilai di menu <b>Hasil Nilai</b> dan isi <b>Survei Lingkungan</b>.', 'laporan', 'Lihat Hasil Nilai');
+    } else {
+      bodyHtml =
+        stepCard(1, 'Susun Paket Try Out &amp; Prediksi TKA Pusat', 'Buka menu <b>Paket &amp; Soal Ujian</b>, klik <b>+ Buat Paket Baru</b> (Try Out 1–3 / Prediksi TKA 1–5), lalu input manual atau impor massal soal (Excel, Word .docx beserta gambar, PDF, atau file gambar).', 'paket_ujian', 'Kelola Paket Pusat') +
+        stepCard(2, 'Daftarkan Sekolah Pembeli &amp; Akun Guru', 'Buka <b>Pengaturan &amp; Branding &rarr; B. Akun &amp; Keamanan</b> lalu tambah akun <b>Guru</b> dengan nama sekolahnya. Setiap sekolah otomatis terisolasi (siswa dan jadwal hanya terlihat di sekolah tersebut).', 'pengaturan', 'Kelola Akun') +
+        stepCard(3, 'Pantau Sekolah Nasional, Survei &amp; Backup', 'Gunakan <b>Monitoring Ujian</b> untuk memantau sesi per sekolah atau nasional, kelola <b>Survei Lingkungan Belajar</b>, dan lakukan pencadangan berkala di tab <b>F. Backup &amp; Pemulihan</b>.', 'proktor', 'Monitoring Nasional');
+    }
+
+    c.innerHTML =
+      '<div class="card mb-20" style="border-left:4px solid var(--brand-accent)">' +
+        '<div class="row between" style="gap:10px;flex-wrap:wrap">' +
+          '<div><h3 style="font-size:18px">Panduan Penggunaan Aplikasi CBT TKA SD 2027</h3><p class="text-sm text-muted" style="margin:2px 0 0">Langkah ringkas agar Guru, Siswa, dan Admin mudah mengoperasikan aplikasi.</p></div>' +
+          '<span class="badge badge-info">Versi 3 Peran (Admin • Guru • Siswa)</span>' +
+        '</div>' +
+      '</div>' +
+      '<div class="tabs mb-16">' +
+        tabs.map(function (t) {
+          return '<button class="tab-btn ' + (activeTab === t.id ? 'active' : '') + '" data-gmode="' + t.id + '">' + esc(t.label) + '</button>';
+        }).join('') +
+      '</div>' +
+      bodyHtml +
+      '<div class="card mt-16">' +
+        '<h3 class="mb-12">Tanya Jawab Singkat (FAQ)</h3>' +
+        '<div style="display:grid;gap:10px">' +
+          '<div style="padding:10px 12px;border-radius:10px;background:var(--bg-subtle)"><strong>1. Bagaimana cara mengetahui jika siswa membuka ujian dari rumah di luar jam kelas?</strong><div class="text-sm text-muted mt-12">Buka menu <b>Monitoring Ujian</b>, lalu lihat kolom <b>Login Terakhir</b> dan tombol <b>Detail Riwayat</b> pada baris siswa. Di sana tercatat lengkap jam mulai, jam selesai, durasi, serta percobaan ke-1, ke-2, dst. Guru juga bisa klik <b>Tutup Sesi</b> saat jam ujian kelas usai.</div></div>' +
+          '<div style="padding:10px 12px;border-radius:10px;background:var(--bg-subtle)"><strong>2. Apakah skor Simulasi Guru tercampur dengan nilai siswa?</strong><div class="text-sm text-muted mt-12">Tidak. Skor simulasi Guru disimpan terpisah dan langsung menampilkan kunci jawaban beserta pembahasan setelah Guru selesai mengerjakan.</div></div>' +
+          '<div style="padding:10px 12px;border-radius:10px;background:var(--bg-subtle)"><strong>3. Apa yang dilakukan bila HP/laptop siswa mati atau terputus saat ujian?</strong><div class="text-sm text-muted mt-12">Jawaban tersimpan lokal &amp; otomatis ke server. Siswa cukup login kembali lalu klik <b>Lanjutkan Ujian</b> (atau Guru klik <b>Reset Login</b> di Monitoring Ujian bila sesi terkunci).</div></div>' +
+        '</div>' +
+      '</div>';
+
+    c.querySelectorAll('[data-gmode]').forEach(function (b) {
+      b.onclick = function () { state.subTab.panduan = b.getAttribute('data-gmode'); renderPanduanPage(c); };
+    });
+    c.querySelectorAll('[data-guide-go]').forEach(function (b) {
+      b.onclick = function () { state.activeRoute = b.getAttribute('data-guide-go'); renderAppShell(); };
+    });
+    refreshIcons();
   }
 
   // Mulai Aplikasi

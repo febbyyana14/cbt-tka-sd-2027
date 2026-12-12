@@ -7,6 +7,8 @@
 window.ApiClient = (function () {
   var TOKEN_KEY = 'cbt_tka_2027_token';
   var BOOT_CACHE_KEY = 'cbt_tka_2027_boot_cache';
+  var REMEMBER_USER_KEY = 'cbt_tka_2027_saved_user';
+  var REMEMBER_MODE_KEY = 'cbt_tka_2027_remember_mode';
   var _inflight = {};
   var _writeEpoch = 0;
 
@@ -18,28 +20,67 @@ window.ApiClient = (function () {
     return url;
   }
 
-  function getToken() {
-    try { return localStorage.getItem(TOKEN_KEY) || ''; } catch (e) { return ''; }
+  function isRememberActive() {
+    try { return localStorage.getItem(REMEMBER_MODE_KEY) !== '0'; } catch (e) { return true; }
   }
 
-  function setToken(t) {
+  function getToken() {
+    try { return sessionStorage.getItem(TOKEN_KEY) || localStorage.getItem(TOKEN_KEY) || ''; } catch (e) { return ''; }
+  }
+
+  function setToken(t, remember) {
     try {
-      if (t) localStorage.setItem(TOKEN_KEY, t);
-      else localStorage.removeItem(TOKEN_KEY);
+      if (remember !== undefined) {
+        localStorage.setItem(REMEMBER_MODE_KEY, remember ? '1' : '0');
+      }
+      if (t) {
+        if (isRememberActive()) {
+          localStorage.setItem(TOKEN_KEY, t);
+          sessionStorage.removeItem(TOKEN_KEY);
+        } else {
+          sessionStorage.setItem(TOKEN_KEY, t);
+          localStorage.removeItem(TOKEN_KEY);
+        }
+      } else {
+        localStorage.removeItem(TOKEN_KEY);
+        sessionStorage.removeItem(TOKEN_KEY);
+      }
+    } catch (e) {}
+  }
+
+  function getSavedUsername() {
+    try { return localStorage.getItem(REMEMBER_USER_KEY) || ''; } catch (e) { return ''; }
+  }
+
+  function setSavedUsername(u) {
+    try {
+      if (u) localStorage.setItem(REMEMBER_USER_KEY, String(u));
+      else localStorage.removeItem(REMEMBER_USER_KEY);
     } catch (e) {}
   }
 
   function getBootCache() {
     try {
-      var raw = localStorage.getItem(BOOT_CACHE_KEY);
+      var raw = sessionStorage.getItem(BOOT_CACHE_KEY) || localStorage.getItem(BOOT_CACHE_KEY);
       return raw ? JSON.parse(raw) : null;
     } catch (e) { return null; }
   }
 
   function setBootCache(data) {
     try {
-      if (data) localStorage.setItem(BOOT_CACHE_KEY, JSON.stringify({ ts: Date.now(), data: data }));
-      else localStorage.removeItem(BOOT_CACHE_KEY);
+      if (data) {
+        var json = JSON.stringify({ ts: Date.now(), data: data });
+        if (isRememberActive()) {
+          localStorage.setItem(BOOT_CACHE_KEY, json);
+          sessionStorage.removeItem(BOOT_CACHE_KEY);
+        } else {
+          sessionStorage.setItem(BOOT_CACHE_KEY, json);
+          localStorage.removeItem(BOOT_CACHE_KEY);
+        }
+      } else {
+        localStorage.removeItem(BOOT_CACHE_KEY);
+        sessionStorage.removeItem(BOOT_CACHE_KEY);
+      }
     } catch (e) {}
   }
 
@@ -103,6 +144,9 @@ window.ApiClient = (function () {
     getGasUrl: getGasUrl,
     getToken: getToken,
     setToken: setToken,
+    isRememberActive: isRememberActive,
+    getSavedUsername: getSavedUsername,
+    setSavedUsername: setSavedUsername,
     getBootCache: getBootCache,
     setBootCache: setBootCache,
     publicConfig: publicConfig,
