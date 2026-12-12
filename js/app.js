@@ -19,6 +19,11 @@
       pengaturan: 'branding',
       laporan: 'nilai'
     },
+    paketUI: {
+      mapelTab: 'Bahasa Indonesia',
+      selectedId: '',
+      rightTab: 'soal'
+    },
     exam: null,          // State ujian aktif siswa
     surveyRun: null,     // State pengisian survei aktif
     chartInstances: {},
@@ -325,8 +330,7 @@
   function getMenuItems(role) {
     var items = [{ id: 'dashboard', label: 'Dashboard', icon: 'layout-dashboard' }];
     if (role === 'Super Admin' || role === 'Guru') {
-      items.push({ id: 'bank_soal', label: 'Bank Soal & Impor', icon: 'book-open' });
-      items.push({ id: 'paket_ujian', label: 'Paket & Jadwal Ujian', icon: 'clipboard-list' });
+      items.push({ id: 'paket_ujian', label: 'Paket & Soal Ujian', icon: 'clipboard-list' });
     }
     if (role === 'Super Admin' || role === 'Proktor' || role === 'Guru') {
       items.push({ id: 'proktor', label: 'Ruang Proktor', icon: 'monitor-check' });
@@ -473,7 +477,7 @@
 
     switch (state.activeRoute) {
       case 'dashboard': renderDashboard(c); break;
-      case 'bank_soal': renderBankSoal(c); break;
+      case 'bank_soal':
       case 'paket_ujian': renderPaketUjian(c); break;
       case 'proktor': renderProktorRoom(c); break;
       case 'ujian_siswa': renderStudentExamList(c); break;
@@ -653,23 +657,8 @@
   }
 
   // ============================================
-  // HALAMAN 3: BANK SOAL & IMPOR MASSAL (EXCEL/WORD/PDF/GAMBAR)
+  // HALAMAN 3: PAKET & SOAL UJIAN TERPADU (OPSI 3 — GAYA GOOGLE FORM / QUIZIZZ)
   // ============================================
-  function getKategoriPresets(mapelFilter) {
-    var mapels = mapelFilter ? [mapelFilter] : ['Bahasa Indonesia', 'Matematika'];
-    var list = [];
-    mapels.forEach(function (m) {
-      for (var t = 1; t <= 3; t++) list.push('Try Out ' + m + ' ' + t);
-      for (var p = 1; p <= 5; p++) list.push('Prediksi TKA ' + m + ' ' + p);
-    });
-    list.push('Latihan Soal', 'Umum');
-    (state.boot.soalList || []).forEach(function (s) {
-      var k = String(s.kategori_paket || '').trim();
-      if (k && list.indexOf(k) === -1) list.push(k);
-    });
-    return list;
-  }
-
   function openImageLightbox(src, title) {
     if (!src) return;
     openModal(
@@ -680,219 +669,400 @@
     );
   }
 
-  function renderBankSoal(c) {
-    var selectedIds = {};
-    var activeKatChip = '';
+  function parsePaketIds(p) {
+    try {
+      if (Array.isArray(p.daftar_id_soal_json)) return p.daftar_id_soal_json.slice();
+      var parsed = JSON.parse(p.daftar_id_soal_json || '[]');
+      return Array.isArray(parsed) ? parsed : [];
+    } catch (e) { return []; }
+  }
+
+  function renderPaketUjian(c) {
+    var pakets = state.boot.pakets || [];
+    var allSoal = state.boot.soalList || [];
+    var soalMap = {};
+    allSoal.forEach(function (s) { soalMap[String(s.id_soal)] = s; });
+
+    var mapelTab = state.paketUI.mapelTab || 'Bahasa Indonesia';
+    var biCount = pakets.filter(function (p) { return p.mapel === 'Bahasa Indonesia'; }).length;
+    var mtkCount = pakets.filter(function (p) { return p.mapel === 'Matematika'; }).length;
+    var filteredPakets = pakets.filter(function (p) { return p.mapel === mapelTab; });
+
+    // Pastikan paket terpilih valid di tab mapel aktif
+    var curP = filteredPakets.find(function (p) { return p.id_paket === state.paketUI.selectedId; });
+    if (!curP && filteredPakets.length) {
+      curP = filteredPakets[0];
+      state.paketUI.selectedId = curP.id_paket;
+    }
 
     c.innerHTML =
       '<div class="card mb-20">' +
         '<div class="row between">' +
-          '<div><h3 style="font-size:18px">Bank Soal TKA SD (Bahasa Indonesia &amp; Matematika)</h3><p class="text-sm text-muted" style="margin:2px 0 0">Kelola per Try Out (1–3) &amp; Prediksi TKA (1–5). Mendukung impor Excel, Word (beserta gambar), PDF, dan file gambar soal.</p></div>' +
-          '<div class="row">' +
-            '<button class="btn btn-navy" id="btnImportSoal"><i data-lucide="upload"></i> Impor Massal (Excel / Word / PDF / Gambar)</button>' +
-            '<button class="btn btn-primary" id="btnAddSoal"><i data-lucide="plus"></i> Tambah Soal Manual</button>' +
+          '<div>' +
+            '<h3 style="font-size:18px">Paket &amp; Soal Ujian TKA SD 2027</h3>' +
+            '<p class="text-sm text-muted" style="margin:2px 0 0">Buat atau pilih paket (Try Out 1–3, Prediksi TKA 1–5), lalu langsung tambah atau impor soal di dalamnya.</p>' +
           '</div>' +
+          '<button class="btn btn-primary" id="btnNewPaket"><i data-lucide="plus"></i> Buat Paket Baru</button>' +
         '</div>' +
       '</div>' +
-      '<div class="card">' +
-        '<div class="cat-pills" id="bankKatChips"></div>' +
-        '<div class="row between mb-16">' +
-          '<div class="row">' +
-            '<select class="select" id="filterMapel" style="max-width:190px"><option value="">Semua Mapel</option><option value="Bahasa Indonesia">Bahasa Indonesia</option><option value="Matematika">Matematika</option></select>' +
-            '<select class="select" id="filterKat" style="max-width:250px"><option value="">Semua Try Out / Prediksi</option></select>' +
-            '<input class="input" id="searchSoal" placeholder="Cari pertanyaan atau topik..." style="max-width:240px">' +
+      '<div class="paket-workspace">' +
+        '<div class="card" style="padding:14px">' +
+          '<div class="tabs" style="margin-bottom:12px">' +
+            '<button type="button" class="tab-btn ' + (mapelTab === 'Bahasa Indonesia' ? 'active' : '') + '" data-pmapel="Bahasa Indonesia" style="flex:1">B. Indonesia (' + biCount + ')</button>' +
+            '<button type="button" class="tab-btn ' + (mapelTab === 'Matematika' ? 'active' : '') + '" data-pmapel="Matematika" style="flex:1">Matematika (' + mtkCount + ')</button>' +
           '</div>' +
-          '<div class="row hidden" id="bulkActionBar">' +
-            '<span class="badge badge-info" id="bulkSelCount">0 dipilih</span>' +
-            '<button class="btn btn-primary btn-sm" id="btnMakePaketFromSel">Jadikan Paket Ujian</button>' +
-            '<button class="btn btn-danger btn-sm" id="btnDelSelectedSoal">Hapus Terpilih</button>' +
+          '<div class="paket-list" id="paketSidebarList">' +
+            (filteredPakets.length
+              ? filteredPakets.map(function (p) {
+                  var cnt = parsePaketIds(p).length;
+                  var activeCls = (curP && curP.id_paket === p.id_paket) ? 'active' : '';
+                  var stBadge = p.status_paket === 'Aktif' ? 'badge-ok' : (p.status_paket === 'Draft' ? 'badge-draft' : 'badge-info');
+                  return '<button type="button" class="paket-item ' + activeCls + '" data-sel-pkt="' + esc(p.id_paket) + '">' +
+                    '<div class="paket-item-title">' + esc(p.nama_paket) + '</div>' +
+                    '<div class="row between" style="gap:6px">' +
+                      '<span class="text-sm text-muted">' + cnt + ' soal • ' + p.durasi_menit + ' mnt</span>' +
+                      '<span class="badge ' + stBadge + '">' + esc(p.status_paket) + '</span>' +
+                    '</div>' +
+                  '</button>';
+                }).join('')
+              : '<div class="empty-state" style="padding:24px 10px"><p class="text-sm">Belum ada paket ' + esc(mapelTab) + '.</p><button type="button" class="btn btn-primary btn-sm" id="btnNewPaketEmpty">+ Buat Paket ' + esc(mapelTab) + '</button></div>') +
           '</div>' +
         '</div>' +
-        '<div id="bankSoalTableWrap"></div>' +
+        '<div id="paketRightPane"></div>' +
       '</div>';
 
-    function syncKatDropdownAndChips() {
-      var all = state.boot.soalList || [];
-      var counts = {};
-      all.forEach(function (s) {
-        var k = String(s.kategori_paket || 'Umum').trim() || 'Umum';
-        counts[k] = (counts[k] || 0) + 1;
-      });
-      var katKeys = Object.keys(counts).sort();
+    c.querySelectorAll('[data-pmapel]').forEach(function (btn) {
+      btn.onclick = function () {
+        state.paketUI.mapelTab = btn.getAttribute('data-pmapel');
+        state.paketUI.selectedId = '';
+        renderPaketUjian(c);
+      };
+    });
+    c.querySelectorAll('[data-sel-pkt]').forEach(function (btn) {
+      btn.onclick = function () {
+        state.paketUI.selectedId = btn.getAttribute('data-sel-pkt');
+        renderPaketUjian(c);
+      };
+    });
+    document.getElementById('btnNewPaket').onclick = function () { openCreatePaketModal(mapelTab); };
+    var empBtn = document.getElementById('btnNewPaketEmpty');
+    if (empBtn) empBtn.onclick = function () { openCreatePaketModal(mapelTab); };
 
-      var sel = document.getElementById('filterKat');
-      var curVal = sel.value || activeKatChip;
-      sel.innerHTML = '<option value="">Semua Try Out / Prediksi</option>' +
-        katKeys.map(function (k) { return '<option value="' + esc(k) + '">' + esc(k) + ' (' + counts[k] + ')</option>'; }).join('');
-      if (curVal && katKeys.indexOf(curVal) > -1) sel.value = curVal;
+    drawRightPane(curP, soalMap, allSoal, c);
+    refreshIcons();
+  }
 
-      var chips = document.getElementById('bankKatChips');
-      chips.innerHTML =
-        '<button type="button" class="cat-chip ' + (!activeKatChip ? 'active' : '') + '" data-chip="">Semua <span class="cnt">' + all.length + '</span></button>' +
-        katKeys.map(function (k) {
-          return '<button type="button" class="cat-chip ' + (activeKatChip === k ? 'active' : '') + '" data-chip="' + esc(k) + '">' +
-            esc(k) + ' <span class="cnt">' + counts[k] + '</span></button>';
-        }).join('');
-
-      chips.querySelectorAll('[data-chip]').forEach(function (ch) {
-        ch.onclick = function () {
-          activeKatChip = ch.getAttribute('data-chip');
-          document.getElementById('filterKat').value = activeKatChip;
-          syncKatDropdownAndChips();
-          drawTable();
-        };
-      });
+  function drawRightPane(curP, soalMap, allSoal, parentContainer) {
+    var pane = document.getElementById('paketRightPane');
+    if (!pane) return;
+    if (!curP) {
+      pane.innerHTML =
+        '<div class="card empty-state">' +
+          '<div class="empty-icon"><i data-lucide="clipboard-list"></i></div>' +
+          '<h3>Pilih atau Buat Paket Ujian</h3>' +
+          '<p>Klik salah satu paket di sebelah kiri, atau klik <b>+ Buat Paket Baru</b> untuk membuat Try Out 1–3 atau Prediksi TKA 1–5.</p>' +
+        '</div>';
+      return;
     }
 
-    function updateBulkBar() {
-      var keys = Object.keys(selectedIds).filter(function (k) { return selectedIds[k]; });
-      var bar = document.getElementById('bulkActionBar');
-      if (keys.length) {
-        bar.classList.remove('hidden');
-        document.getElementById('bulkSelCount').textContent = keys.length + ' dipilih';
-      } else {
-        bar.classList.add('hidden');
-      }
-    }
+    var pktSoalIds = parsePaketIds(curP);
+    var pktSoal = pktSoalIds.map(function (id) { return soalMap[String(id)]; }).filter(Boolean);
+    var rTab = state.paketUI.rightTab || 'soal';
+    var stBadge = curP.status_paket === 'Aktif' ? 'badge-ok' : (curP.status_paket === 'Draft' ? 'badge-draft' : 'badge-info');
 
-    function drawTable() {
-      var mapelF = document.getElementById('filterMapel').value;
-      var katF = document.getElementById('filterKat').value;
-      var qF = document.getElementById('searchSoal').value.toLowerCase();
-      var filtered = (state.boot.soalList || []).filter(function (s) {
-        if (mapelF && s.mapel !== mapelF) return false;
-        if (katF && (String(s.kategori_paket || 'Umum').trim() || 'Umum') !== katF) return false;
-        if (qF && (String(s.pertanyaan_html) + ' ' + String(s.topik_kd) + ' ' + String(s.kategori_paket || '')).toLowerCase().indexOf(qF) === -1) return false;
-        return true;
-      });
+    pane.innerHTML =
+      '<div class="card mb-16">' +
+        '<div class="row between mb-12">' +
+          '<div>' +
+            '<div class="row" style="gap:8px;margin-bottom:4px">' +
+              '<span class="badge ' + (curP.mapel === 'Matematika' ? 'badge-ok' : 'badge-info') + '">' + esc(curP.mapel) + '</span>' +
+              '<span class="badge ' + stBadge + '">' + esc(curP.status_paket) + '</span>' +
+              '<span class="text-sm text-muted">Token: <code>' + esc(curP.token_ujian || '-') + '</code></span>' +
+            '</div>' +
+            '<h2 style="font-size:19px">' + esc(curP.nama_paket) + '</h2>' +
+          '</div>' +
+          '<button class="btn btn-danger btn-sm" id="btnDeleteActivePaket"><i data-lucide="trash-2"></i> Hapus Paket</button>' +
+        '</div>' +
+        '<div class="tabs" style="margin-bottom:0">' +
+          '<button type="button" class="tab-btn ' + (rTab === 'soal' ? 'active' : '') + '" data-rtab="soal">1. Daftar Soal (' + pktSoal.length + ')</button>' +
+          '<button type="button" class="tab-btn ' + (rTab === 'pengaturan' ? 'active' : '') + '" data-rtab="pengaturan">2. Pengaturan Ujian</button>' +
+        '</div>' +
+      '</div>' +
+      '<div id="paketRightBody"></div>';
 
-      var wrap = document.getElementById('bankSoalTableWrap');
-      if (!filtered.length) {
-        wrap.innerHTML = '<div class="empty-state"><div class="empty-icon"><i data-lucide="book-open"></i></div><p>Belum ada soal yang cocok. Tambah manual atau impor dari file Excel/Word/PDF/Gambar.</p></div>';
+    pane.querySelectorAll('[data-rtab]').forEach(function (b) {
+      b.onclick = function () {
+        state.paketUI.rightTab = b.getAttribute('data-rtab');
+        drawRightPane(curP, soalMap, allSoal, parentContainer);
         refreshIcons();
-        return;
-      }
-      wrap.innerHTML =
-        '<div class="tbl-wrap"><table class="tbl"><thead><tr>' +
-          '<th style="width:36px"><input type="checkbox" id="chkAllSoal"></th>' +
-          '<th>Mapel &amp; Grup</th><th>Gambar</th><th>Pertanyaan</th><th>Tipe</th><th>Kunci</th><th>Aksi</th>' +
-        '</tr></thead><tbody>' +
-        filtered.map(function (s) {
-          var badge = s.mapel === 'Matematika' ? 'badge-ok' : 'badge-info';
-          var kat = String(s.kategori_paket || 'Umum').trim() || 'Umum';
-          var checked = selectedIds[s.id_soal] ? 'checked' : '';
-          return '<tr>' +
-            '<td><input type="checkbox" class="soal-row-chk" value="' + esc(s.id_soal) + '" ' + checked + '></td>' +
-            '<td><span class="badge ' + badge + '">' + esc(s.mapel) + '</span><div class="text-sm text-muted" style="margin-top:4px">' + esc(kat) + ' • ' + esc(s.topik_kd) + '</div></td>' +
-            '<td>' + (s.url_gambar_drive ? '<img src="' + esc(s.url_gambar_drive) + '" class="img-thumb-preview" data-zoom-img="' + esc(s.url_gambar_drive) + '" alt="Stimulus">' : '<span class="text-muted text-sm">-</span>') + '</td>' +
-            '<td style="max-width:340px">' + esc(String(s.pertanyaan_html).replace(/<[^>]+>/g, '').slice(0, 110)) + '</td>' +
-            '<td><span class="badge badge-draft">' + esc(s.tipe_soal) + '</span></td>' +
-            '<td><b>' + esc(s.kunci_jawaban) + '</b></td>' +
-            '<td><div class="row">' +
-              '<button class="btn btn-sm" data-edit-soal="' + esc(s.id_soal) + '">Edit</button>' +
-              '<button class="btn btn-danger btn-sm" data-del-soal="' + esc(s.id_soal) + '">Hapus</button>' +
-            '</div></td>' +
-          '</tr>';
-        }).join('') +
-        '</tbody></table></div>';
+      };
+    });
 
-      var chkAll = document.getElementById('chkAllSoal');
-      if (chkAll) {
-        chkAll.onchange = function () {
-          filtered.forEach(function (s) { selectedIds[s.id_soal] = chkAll.checked; });
-          wrap.querySelectorAll('.soal-row-chk').forEach(function (cb) { cb.checked = chkAll.checked; });
-          updateBulkBar();
-        };
-      }
-      wrap.querySelectorAll('.soal-row-chk').forEach(function (cb) {
-        cb.onchange = function () { selectedIds[cb.value] = cb.checked; updateBulkBar(); };
-      });
-      wrap.querySelectorAll('[data-zoom-img]').forEach(function (img) {
-        img.onclick = function () { openImageLightbox(img.getAttribute('data-zoom-img'), 'Gambar Stimulus Soal'); };
-      });
-      wrap.querySelectorAll('[data-edit-soal]').forEach(function (b) {
-        b.onclick = function () {
-          var found = (state.boot.soalList || []).find(function (x) { return x.id_soal === b.getAttribute('data-edit-soal'); });
-          openSoalEditorModal(found);
-        };
-      });
-      wrap.querySelectorAll('[data-del-soal]').forEach(function (b) {
-        b.onclick = async function () {
-          if (!confirm('Hapus soal ini dari Bank Soal?')) return;
-          var res = await ApiClient.call('deleteSoal', { id_soal: b.getAttribute('data-del-soal') });
-          if (res.success) {
-            state.boot.soalList = (state.boot.soalList || []).filter(function (x) { return x.id_soal !== b.getAttribute('data-del-soal'); });
-            state.boot.soalCount = state.boot.soalList.length;
-            delete selectedIds[b.getAttribute('data-del-soal')];
-            toast('Soal dihapus.');
-            syncKatDropdownAndChips();
-            updateBulkBar();
-            drawTable();
-          } else toast(res.message, 'err');
-        };
-      });
-      refreshIcons();
-    }
-
-    document.getElementById('btnDelSelectedSoal').onclick = async function () {
-      var ids = Object.keys(selectedIds).filter(function (k) { return selectedIds[k]; });
-      if (!ids.length || !confirm('Hapus ' + ids.length + ' soal terpilih?')) return;
-      var res = await ApiClient.call('deleteSoal', { ids: ids });
+    document.getElementById('btnDeleteActivePaket').onclick = async function () {
+      if (!confirm('Hapus paket "' + curP.nama_paket + '"?')) return;
+      var res = await ApiClient.call('deletePaketUjian', { id_paket: curP.id_paket });
       if (res.success) {
-        state.boot.soalList = (state.boot.soalList || []).filter(function (x) { return ids.indexOf(x.id_soal) === -1; });
-        state.boot.soalCount = state.boot.soalList.length;
-        selectedIds = {};
-        toast(ids.length + ' soal dihapus.');
-        syncKatDropdownAndChips();
-        updateBulkBar();
-        drawTable();
+        toast('Paket dihapus.');
+        state.paketUI.selectedId = '';
+        await refreshBoot(true);
+        renderPaketUjian(parentContainer);
       } else toast(res.message, 'err');
     };
 
-    document.getElementById('btnMakePaketFromSel').onclick = function () {
-      var ids = Object.keys(selectedIds).filter(function (k) { return selectedIds[k]; });
-      if (!ids.length) return;
-      openPaketEditorModal(null, ids);
-    };
+    var body = document.getElementById('paketRightBody');
+    if (rTab === 'soal') {
+      body.innerHTML =
+        '<div class="card">' +
+          '<div class="row between mb-16">' +
+            '<div class="row">' +
+              '<button class="btn btn-primary" id="btnAddSoalPaket"><i data-lucide="plus"></i> Tambah Soal</button>' +
+              '<button class="btn btn-navy" id="btnImportSoalPaket"><i data-lucide="upload"></i> Import Soal</button>' +
+              '<button class="btn" id="btnCopySoalPaket"><i data-lucide="copy"></i> Ambil dari Paket Lain</button>' +
+            '</div>' +
+            (pktSoal.length > 3 ? '<input class="input" id="searchPktSoal" placeholder="Cari soal di paket ini..." style="max-width:220px;height:36px">' : '') +
+          '</div>' +
+          '<div id="paketSoalCardsWrap"></div>' +
+        '</div>';
 
-    document.getElementById('filterMapel').onchange = drawTable;
-    document.getElementById('filterKat').onchange = function () {
-      activeKatChip = document.getElementById('filterKat').value;
-      syncKatDropdownAndChips();
-      drawTable();
-    };
-    document.getElementById('searchSoal').oninput = drawTable;
-    document.getElementById('btnAddSoal').onclick = function () { openSoalEditorModal(null); };
-    document.getElementById('btnImportSoal').onclick = openBulkImportSoalModal;
-    syncKatDropdownAndChips();
-    drawTable();
+      function drawSoalCards() {
+        var qEl = document.getElementById('searchPktSoal');
+        var q = qEl ? qEl.value.toLowerCase() : '';
+        var shown = pktSoal.filter(function (s) {
+          return !q || (String(s.pertanyaan_html) + ' ' + String(s.topik_kd)).toLowerCase().indexOf(q) > -1;
+        });
+        var wrap = document.getElementById('paketSoalCardsWrap');
+        if (!shown.length) {
+          wrap.innerHTML =
+            '<div class="empty-state" style="padding:32px 16px">' +
+              '<div class="empty-icon"><i data-lucide="book-open"></i></div>' +
+              '<h3>Paket Ini Belum Memiliki Soal</h3>' +
+              '<p>Klik <b>+ Tambah Soal</b> untuk menulis soal satu per satu, atau klik <b>Import Soal</b> untuk mengunggah Excel, Word (beserta gambar), PDF, maupun file gambar soal.</p>' +
+            '</div>';
+          refreshIcons();
+          return;
+        }
+
+        wrap.innerHTML = shown.map(function (s, idx) {
+          var kunci = String(s.kunci_jawaban || '').toUpperCase().split(/[,;\s]+/);
+          var opsiHtml = '';
+          if (s.tipe_soal === 'Isian_Singkat') {
+            opsiHtml = '<div class="text-sm mt-12"><span class="badge badge-ok">Kunci Isian: ' + esc(s.kunci_jawaban) + '</span></div>';
+          } else {
+            var ops = [
+              { k: 'A', v: s.opsi_a }, { k: 'B', v: s.opsi_b },
+              { k: 'C', v: s.opsi_c }, { k: 'D', v: s.opsi_d }
+            ].filter(function (o) { return String(o.v || '').trim() !== ''; });
+            opsiHtml = '<div class="opsi-grid-mini">' + ops.map(function (o) {
+              var isK = kunci.indexOf(o.k) > -1;
+              return '<div class="opsi-mini ' + (isK ? 'is-key' : '') + '"><b>' + o.k + '.</b> ' + esc(o.v) + (isK ? ' ✓' : '') + '</div>';
+            }).join('') + '</div>';
+          }
+
+          return '<div class="soal-card-item">' +
+            '<div class="row between mb-12">' +
+              '<div class="row" style="gap:6px">' +
+                '<span class="badge badge-info">No. ' + (idx + 1) + '</span>' +
+                '<span class="badge badge-draft">' + esc(s.tipe_soal.replace('_', ' ')) + '</span>' +
+                (s.topik_kd && s.topik_kd !== 'Umum' ? '<span class="text-sm text-muted">• ' + esc(s.topik_kd) + '</span>' : '') +
+              '</div>' +
+              '<div class="row">' +
+                '<button class="btn btn-sm" data-edit-s="' + esc(s.id_soal) + '">Edit</button>' +
+                '<button class="btn btn-sm" data-rem-s="' + esc(s.id_soal) + '" title="Keluarkan dari paket ini saja">Keluarkan</button>' +
+                '<button class="btn btn-danger btn-sm" data-del-s="' + esc(s.id_soal) + '" title="Hapus permanen">Hapus</button>' +
+              '</div>' +
+            '</div>' +
+            (s.url_gambar_drive ? '<div class="mb-12"><img src="' + esc(s.url_gambar_drive) + '" class="img-thumb-preview" style="width:140px;height:auto;max-height:110px" data-zoom-s="' + esc(s.url_gambar_drive) + '" alt="Gambar Soal"></div>' : '') +
+            '<div style="font-size:14px">' + s.pertanyaan_html + '</div>' +
+            opsiHtml +
+          '</div>';
+        }).join('');
+
+        wrap.querySelectorAll('[data-zoom-s]').forEach(function (img) {
+          img.onclick = function () { openImageLightbox(img.getAttribute('data-zoom-s'), 'Gambar Soal'); };
+        });
+        wrap.querySelectorAll('[data-edit-s]').forEach(function (b) {
+          b.onclick = function () { openSoalEditorModal(soalMap[b.getAttribute('data-edit-s')], curP); };
+        });
+        wrap.querySelectorAll('[data-rem-s]').forEach(function (b) {
+          b.onclick = async function () {
+            var sid = b.getAttribute('data-rem-s');
+            var nextIds = pktSoalIds.filter(function (x) { return String(x) !== String(sid); });
+            var res = await ApiClient.call('savePaketUjian', {
+              id_paket: curP.id_paket, nama_paket: curP.nama_paket, mapel: curP.mapel,
+              durasi_menit: curP.durasi_menit, status_paket: curP.status_paket,
+              jadwal_mulai: curP.jadwal_mulai, jadwal_selesai: curP.jadwal_selesai,
+              token_ujian: curP.token_ujian, acak_soal: curP.acak_soal, acak_opsi: curP.acak_opsi,
+              tampilkan_nilai: curP.tampilkan_nilai, tampilkan_pembahasan: curP.tampilkan_pembahasan,
+              daftar_id_soal: nextIds
+            });
+            if (res.success) { toast('Soal dikeluarkan dari paket.'); await refreshBoot(true); renderPaketUjian(parentContainer); }
+            else toast(res.message, 'err');
+          };
+        });
+        wrap.querySelectorAll('[data-del-s]').forEach(function (b) {
+          b.onclick = async function () {
+            if (!confirm('Hapus soal ini secara permanen?')) return;
+            var res = await ApiClient.call('deleteSoal', { id_soal: b.getAttribute('data-del-s') });
+            if (res.success) { toast('Soal dihapus permanen.'); await refreshBoot(true); renderPaketUjian(parentContainer); }
+            else toast(res.message, 'err');
+          };
+        });
+        refreshIcons();
+      }
+
+      if (document.getElementById('searchPktSoal')) {
+        document.getElementById('searchPktSoal').oninput = drawSoalCards;
+      }
+      document.getElementById('btnAddSoalPaket').onclick = function () { openSoalEditorModal(null, curP); };
+      document.getElementById('btnImportSoalPaket').onclick = function () { openBulkImportSoalModal(curP); };
+      document.getElementById('btnCopySoalPaket').onclick = function () { openCopyFromOtherModal(curP, allSoal, parentContainer); };
+      drawSoalCards();
+    } else {
+      // Tab 2: Pengaturan Ujian Inline
+      body.innerHTML =
+        '<div class="card">' +
+          '<form id="pktInlineForm">' +
+            '<div class="grid-2">' +
+              '<div class="field"><label>Nama Paket Ujian</label><input class="input" id="pkNama" value="' + esc(curP.nama_paket) + '" required></div>' +
+              '<div class="field"><label>Mata Pelajaran</label><select class="select" id="pkMapel"><option ' + (curP.mapel === 'Bahasa Indonesia' ? 'selected' : '') + '>Bahasa Indonesia</option><option ' + (curP.mapel === 'Matematika' ? 'selected' : '') + '>Matematika</option></select></div>' +
+              '<div class="field"><label>Durasi (Menit)</label><input class="input" id="pkDur" type="number" min="5" value="' + esc(curP.durasi_menit) + '"></div>' +
+              '<div class="field"><label>Status Paket</label><select class="select" id="pkStatus"><option ' + (curP.status_paket === 'Aktif' ? 'selected' : '') + '>Aktif</option><option ' + (curP.status_paket === 'Terjadwal' ? 'selected' : '') + '>Terjadwal</option><option ' + (curP.status_paket === 'Draft' ? 'selected' : '') + '>Draft</option><option ' + (curP.status_paket === 'Selesai' ? 'selected' : '') + '>Selesai</option></select></div>' +
+              '<div class="field"><label>Jadwal Mulai (Opsional)</label><input class="input" id="pkMulai" type="datetime-local" value="' + esc(curP.jadwal_mulai) + '"></div>' +
+              '<div class="field"><label>Jadwal Selesai (Opsional)</label><input class="input" id="pkSelesai" type="datetime-local" value="' + esc(curP.jadwal_selesai) + '"></div>' +
+            '</div>' +
+            '<div class="field"><label>Token Ujian</label><div class="row"><input class="input" id="pkToken" value="' + esc(curP.token_ujian) + '" style="max-width:200px;text-transform:uppercase;font-weight:700"><button type="button" class="btn btn-sm" id="btnGenTokenInline">Acak Token</button></div></div>' +
+            '<div class="row mb-16">' +
+              '<label><input type="checkbox" id="pkAcakSoal" ' + (curP.acak_soal ? 'checked' : '') + '> Acak Urutan Soal</label>' +
+              '<label><input type="checkbox" id="pkAcakOpsi" ' + (curP.acak_opsi ? 'checked' : '') + '> Acak Opsi Jawaban</label>' +
+              '<label><input type="checkbox" id="pkTampilNilai" ' + (curP.tampilkan_nilai ? 'checked' : '') + '> Tampilkan Nilai ke Siswa</label>' +
+              '<label><input type="checkbox" id="pkTampilBahas" ' + (curP.tampilkan_pembahasan ? 'checked' : '') + '> Tampilkan Pembahasan</label>' +
+            '</div>' +
+            '<button class="btn btn-primary" type="submit">Simpan Pengaturan Ujian</button>' +
+          '</form>' +
+        '</div>';
+
+      document.getElementById('btnGenTokenInline').onclick = function () {
+        var chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+        var tok = '';
+        for (var i = 0; i < 6; i++) tok += chars[Math.floor(Math.random() * chars.length)];
+        document.getElementById('pkToken').value = tok;
+      };
+
+      document.getElementById('pktInlineForm').onsubmit = async function (e) {
+        e.preventDefault();
+        var nextMapel = document.getElementById('pkMapel').value;
+        var res = await ApiClient.call('savePaketUjian', {
+          id_paket: curP.id_paket,
+          nama_paket: document.getElementById('pkNama').value.trim(),
+          mapel: nextMapel,
+          durasi_menit: Number(document.getElementById('pkDur').value || 60),
+          status_paket: document.getElementById('pkStatus').value,
+          jadwal_mulai: document.getElementById('pkMulai').value,
+          jadwal_selesai: document.getElementById('pkSelesai').value,
+          token_ujian: document.getElementById('pkToken').value.trim().toUpperCase(),
+          acak_soal: document.getElementById('pkAcakSoal').checked,
+          acak_opsi: document.getElementById('pkAcakOpsi').checked,
+          tampilkan_nilai: document.getElementById('pkTampilNilai').checked,
+          tampilkan_pembahasan: document.getElementById('pkTampilBahas').checked,
+          daftar_id_soal: pktSoalIds
+        });
+        if (!res.success) { toast(res.message, 'err'); return; }
+        state.paketUI.mapelTab = nextMapel;
+        toast('Pengaturan ujian disimpan!');
+        await refreshBoot(true);
+        renderPaketUjian(parentContainer);
+      };
+    }
   }
 
-  function openSoalEditorModal(soal) {
+  function openCreatePaketModal(defaultMapel) {
+    var defDur = (getSettings().durasi_default_menit) || 60;
+    var mapel = defaultMapel || 'Bahasa Indonesia';
+    openModal(
+      'Buat Paket Ujian Baru',
+      '<form id="newPktForm">' +
+        '<div class="grid-2">' +
+          '<div class="field"><label>Mata Pelajaran</label><select class="select" id="npMapel"><option ' + (mapel === 'Bahasa Indonesia' ? 'selected' : '') + '>Bahasa Indonesia</option><option ' + (mapel === 'Matematika' ? 'selected' : '') + '>Matematika</option></select></div>' +
+          '<div class="field"><label>Pilih Template Cepat</label><select class="select" id="npPreset">' +
+            '<option value="Try Out 1">Try Out 1</option>' +
+            '<option value="Try Out 2">Try Out 2</option>' +
+            '<option value="Try Out 3">Try Out 3</option>' +
+            '<option value="Prediksi TKA 1">Prediksi TKA 1</option>' +
+            '<option value="Prediksi TKA 2">Prediksi TKA 2</option>' +
+            '<option value="Prediksi TKA 3">Prediksi TKA 3</option>' +
+            '<option value="Prediksi TKA 4">Prediksi TKA 4</option>' +
+            '<option value="Prediksi TKA 5">Prediksi TKA 5</option>' +
+            '<option value="Latihan">Latihan Soal</option>' +
+            '<option value="KUSTOM">Nama Sendiri...</option>' +
+          '</select></div>' +
+        '</div>' +
+        '<div class="field"><label>Nama Paket Ujian</label><input class="input" id="npNama" value="Try Out ' + esc(mapel) + ' 1" required></div>' +
+        '<div class="grid-2">' +
+          '<div class="field"><label>Durasi (Menit)</label><input class="input" id="npDur" type="number" min="5" value="' + esc(defDur) + '"></div>' +
+          '<div class="field"><label>Status Awal</label><select class="select" id="npStatus"><option value="Draft">Draft (Isi Soal Dulu)</option><option value="Aktif">Aktif</option></select></div>' +
+        '</div>' +
+        '<button class="btn btn-primary" type="submit" style="width:100%">Buat Paket &amp; Mulai Isi Soal</button>' +
+      '</form>',
+      null,
+      false
+    );
+
+    function syncName() {
+      var p = document.getElementById('npPreset').value;
+      var m = document.getElementById('npMapel').value;
+      if (p === 'KUSTOM') return;
+      document.getElementById('npNama').value = p.replace(/^(Try Out|Prediksi TKA|Latihan)\s*(\d*)$/, function (_, j, n) {
+        return j + ' ' + m + (n ? ' ' + n : '');
+      });
+    }
+    document.getElementById('npMapel').onchange = syncName;
+    document.getElementById('npPreset').onchange = syncName;
+
+    document.getElementById('newPktForm').onsubmit = async function (e) {
+      e.preventDefault();
+      var chosenMapel = document.getElementById('npMapel').value;
+      var res = await ApiClient.call('savePaketUjian', {
+        nama_paket: document.getElementById('npNama').value.trim(),
+        mapel: chosenMapel,
+        durasi_menit: Number(document.getElementById('npDur').value || 60),
+        status_paket: document.getElementById('npStatus').value,
+        acak_soal: true,
+        acak_opsi: false,
+        tampilkan_nilai: true,
+        daftar_id_soal: []
+      });
+      if (!res.success) { toast(res.message, 'err'); return; }
+      closeModal();
+      state.paketUI.mapelTab = chosenMapel;
+      state.paketUI.selectedId = res.data.id_paket;
+      state.paketUI.rightTab = 'soal';
+      toast('Paket baru dibuat! Silakan tambah atau impor soalnya.');
+      await refreshBoot(true);
+      renderRoutePage();
+    };
+  }
+
+  function openSoalEditorModal(soal, targetPaket) {
     var s = soal || {
-      id_soal: '', mapel: 'Bahasa Indonesia', kategori_paket: 'Try Out Bahasa Indonesia 1',
+      id_soal: '',
+      mapel: targetPaket ? targetPaket.mapel : 'Bahasa Indonesia',
+      kategori_paket: targetPaket ? targetPaket.nama_paket : 'Umum',
       topik_kd: '', tingkat_kesulitan: 'Sedang',
       tipe_soal: 'PG', pertanyaan_html: '', url_gambar_drive: '',
       opsi_a: '', opsi_b: '', opsi_c: '', opsi_d: '', kunci_jawaban: 'A', bobot_skor: 1, pembahasan: ''
     };
-    var presets = getKategoriPresets();
     openModal(
-      soal ? 'Edit Soal TKA' : 'Tambah Soal TKA Manual',
+      soal ? 'Edit Soal' : ('Tambah Soal ke: ' + (targetPaket ? targetPaket.nama_paket : 'Paket')),
+      (targetPaket && !soal ? '<div class="badge badge-info mb-12" style="padding:8px 12px;border-radius:10px">Soal otomatis masuk ke paket: <b>' + esc(targetPaket.nama_paket) + '</b> (' + esc(targetPaket.mapel) + ')</div>' : '') +
       '<form id="soalForm">' +
-        '<div class="grid-2">' +
-          '<div class="field"><label>Mata Pelajaran</label><select class="select" id="sfMapel"><option ' + (s.mapel === 'Bahasa Indonesia' ? 'selected' : '') + '>Bahasa Indonesia</option><option ' + (s.mapel === 'Matematika' ? 'selected' : '') + '>Matematika</option></select></div>' +
-          '<div class="field"><label>Kategori / Grup Try Out &amp; Prediksi</label><input class="input" id="sfKat" list="katPresetList" value="' + esc(s.kategori_paket || 'Umum') + '" placeholder="Mis. Try Out Bahasa Indonesia 1">' +
-            '<datalist id="katPresetList">' + presets.map(function (p) { return '<option value="' + esc(p) + '">'; }).join('') + '</datalist>' +
-          '</div>' +
-        '</div>' +
         '<div class="grid-3">' +
           '<div class="field"><label>Tipe Soal</label><select class="select" id="sfTipe"><option value="PG" ' + (s.tipe_soal === 'PG' ? 'selected' : '') + '>PG (Pilihan Ganda)</option><option value="PG_Kompleks" ' + (s.tipe_soal === 'PG_Kompleks' ? 'selected' : '') + '>PG Kompleks (Multi)</option><option value="Benar_Salah" ' + (s.tipe_soal === 'Benar_Salah' ? 'selected' : '') + '>Benar / Salah</option><option value="Isian_Singkat" ' + (s.tipe_soal === 'Isian_Singkat' ? 'selected' : '') + '>Isian Singkat</option></select></div>' +
-          '<div class="field"><label>Topik / KD</label><input class="input" id="sfTopik" value="' + esc(s.topik_kd) + '" placeholder="Mis. Ide Pokok / Pecahan"></div>' +
+          '<div class="field"><label>Topik / Materi</label><input class="input" id="sfTopik" value="' + esc(s.topik_kd) + '" placeholder="Mis. Ide Pokok / Pecahan"></div>' +
           '<div class="field"><label>Bobot Skor</label><input class="input" id="sfBobot" type="number" min="1" value="' + esc(s.bobot_skor || 1) + '"></div>' +
         '</div>' +
-        '<div class="field"><label>Pertanyaan (Opsional jika sudah unggah gambar soal)</label><textarea class="textarea" id="sfTanya">' + esc(s.pertanyaan_html) + '</textarea></div>' +
-        '<div class="field"><label>Gambar Soal / Stimulus (Unggah ke Google Drive atau tempel link Drive)</label>' +
-          '<div class="row"><input class="input" id="sfGambarUrl" value="' + esc(s.url_gambar_drive) + '" placeholder="URL thumbnail / link Google Drive" style="flex:1">' +
+        '<div class="field"><label>Pertanyaan (Opsional jika soal berupa gambar)</label><textarea class="textarea" id="sfTanya">' + esc(s.pertanyaan_html) + '</textarea></div>' +
+        '<div class="field"><label>Gambar Soal (Unggah gambar atau tempel link Google Drive)</label>' +
+          '<div class="row"><input class="input" id="sfGambarUrl" value="' + esc(s.url_gambar_drive) + '" placeholder="URL gambar otomatis terisi saat unggah" style="flex:1">' +
           '<input type="file" id="sfGambarFile" accept="image/*" style="max-width:210px"></div>' +
           '<div id="sfGambarPrev" class="mt-12">' + (s.url_gambar_drive ? '<img src="' + esc(s.url_gambar_drive) + '" style="max-height:110px;border-radius:10px;border:1px solid var(--border-color)">' : '') + '</div>' +
         '</div>' +
@@ -904,7 +1074,7 @@
         '</div>' +
         '<div class="grid-2">' +
           '<div class="field"><label>Kunci Jawaban (Mis. B, atau A,C untuk PG Kompleks)</label><input class="input" id="sfKunci" value="' + esc(s.kunci_jawaban) + '" required></div>' +
-          '<div class="field"><label>Pembahasan</label><input class="input" id="sfBahas" value="' + esc(s.pembahasan) + '"></div>' +
+          '<div class="field"><label>Pembahasan (Opsional)</label><input class="input" id="sfBahas" value="' + esc(s.pembahasan) + '"></div>' +
         '</div>' +
         '<button class="btn btn-primary" type="submit" style="width:100%">Simpan Soal</button>' +
       '</form>',
@@ -932,8 +1102,9 @@
       e.preventDefault();
       var payload = {
         id_soal: s.id_soal,
-        mapel: document.getElementById('sfMapel').value,
-        kategori_paket: document.getElementById('sfKat').value.trim() || 'Umum',
+        targetPaketId: (!s.id_soal && targetPaket) ? targetPaket.id_paket : '',
+        mapel: targetPaket ? targetPaket.mapel : s.mapel,
+        kategori_paket: targetPaket ? targetPaket.nama_paket : (s.kategori_paket || 'Umum'),
         tipe_soal: document.getElementById('sfTipe').value,
         topik_kd: document.getElementById('sfTopik').value,
         bobot_skor: Number(document.getElementById('sfBobot').value || 1),
@@ -955,30 +1126,16 @@
     };
   }
 
-  function openBulkImportSoalModal() {
+  function openBulkImportSoalModal(targetPaket) {
     var parsedRows = [];
+    var defMapel = targetPaket ? targetPaket.mapel : 'Bahasa Indonesia';
+    var defKat = targetPaket ? targetPaket.nama_paket : 'Umum';
+
     openModal(
-      'Impor Soal Massal (Try Out / Prediksi TKA & Soal Gambar)',
-      '<div class="grid-3 mb-12">' +
-        '<div class="field" style="margin-bottom:0"><label>Mata Pelajaran</label><select class="select" id="impDefMapel"><option>Bahasa Indonesia</option><option>Matematika</option></select></div>' +
-        '<div class="field" style="margin-bottom:0"><label>Pilih Seri Try Out / Prediksi</label><select class="select" id="impPresetJenis">' +
-          '<option value="Try Out 1">Try Out 1</option>' +
-          '<option value="Try Out 2">Try Out 2</option>' +
-          '<option value="Try Out 3">Try Out 3</option>' +
-          '<option value="Prediksi TKA 1">Prediksi TKA 1</option>' +
-          '<option value="Prediksi TKA 2">Prediksi TKA 2</option>' +
-          '<option value="Prediksi TKA 3">Prediksi TKA 3</option>' +
-          '<option value="Prediksi TKA 4">Prediksi TKA 4</option>' +
-          '<option value="Prediksi TKA 5">Prediksi TKA 5</option>' +
-          '<option value="Latihan">Latihan Soal</option>' +
-          '<option value="KUSTOM">Nama Kustom...</option>' +
-        '</select></div>' +
-        '<div class="field" style="margin-bottom:0"><label>Nama Grup / Paket Tujuan</label><input class="input" id="impNamaPaket" value="Try Out Bahasa Indonesia 1"></div>' +
-      '</div>' +
+      'Import Soal ke: ' + defKat,
       '<div class="row between mb-12">' +
-        '<label style="display:flex;align-items:center;gap:8px;font-weight:600;font-size:13px"><input type="checkbox" id="impAutoPaket" checked> Sekaligus buat / masukkan ke Paket Ujian dengan nama ini ' +
-          '<input class="input" id="impDurasi" type="number" min="10" value="60" style="width:72px;height:30px;display:inline-block"> mnt</label>' +
-        '<button class="btn btn-sm" id="btnDlTplSoal" type="button"><i data-lucide="download"></i> Template Excel</button>' +
+        '<span class="badge badge-info" style="padding:8px 12px;border-radius:10px">Tujuan: <b>' + esc(defKat) + '</b> (' + esc(defMapel) + ')</span>' +
+        '<button class="btn btn-sm" id="btnDlTplSoal" type="button"><i data-lucide="download"></i> Unduh Template Excel</button>' +
       '</div>' +
       '<div class="grid-2 mb-16">' +
         '<div class="dropzone" style="padding:14px">' +
@@ -994,33 +1151,10 @@
       '</div>' +
       '<div id="impPreviewArea"></div>',
       '<button class="btn" onclick="document.getElementById(\'modalCloseBtn\').click()">Tutup</button>' +
-      '<button class="btn btn-primary" id="btnSaveBatchSoal" disabled>Simpan Soal Valid ke Bank Soal</button>',
+      '<button class="btn btn-primary" id="btnSaveBatchSoal" disabled>Simpan &amp; Masukkan ke Paket Ini</button>',
       true
     );
 
-    function syncAutoName() {
-      var preset = document.getElementById('impPresetJenis').value;
-      var mapel = document.getElementById('impDefMapel').value;
-      if (preset === 'KUSTOM') return;
-      var nama = preset.replace(/^(Try Out|Prediksi TKA|Latihan)\s*(\d*)$/, function (_, j, n) {
-        return j + ' ' + mapel + (n ? ' ' + n : '');
-      });
-      document.getElementById('impNamaPaket').value = nama;
-      if (parsedRows.length) {
-        parsedRows.forEach(function (r) {
-          r.data.mapel = mapel;
-          r.data.kategori_paket = nama;
-        });
-        drawPreview();
-      }
-    }
-
-    document.getElementById('impDefMapel').onchange = syncAutoName;
-    document.getElementById('impPresetJenis').onchange = syncAutoName;
-    document.getElementById('impNamaPaket').oninput = function () {
-      var val = this.value.trim() || 'Umum';
-      parsedRows.forEach(function (r) { r.data.kategori_paket = val; });
-    };
     document.getElementById('btnDlTplSoal').onclick = FileImporter.downloadTemplateSoal;
 
     document.getElementById('impSoalFile').onchange = async function (ev) {
@@ -1029,9 +1163,8 @@
       var area = document.getElementById('impPreviewArea');
       area.innerHTML = '<div class="skeleton" style="height:120px"></div>';
       try {
-        var defMapel = document.getElementById('impDefMapel').value;
-        var defKat = document.getElementById('impNamaPaket').value.trim() || 'Umum';
         parsedRows = await FileImporter.parseSoalFile(file, defMapel, defKat);
+        parsedRows.forEach(function (r) { r.data.mapel = defMapel; r.data.kategori_paket = defKat; });
         drawPreview();
       } catch (err) {
         area.innerHTML = '<div class="badge badge-bad">' + esc(err.message) + '</div>';
@@ -1044,8 +1177,6 @@
       var area = document.getElementById('impPreviewArea');
       area.innerHTML = '<div class="skeleton" style="height:120px"></div>';
       try {
-        var defMapel = document.getElementById('impDefMapel').value;
-        var defKat = document.getElementById('impNamaPaket').value.trim() || 'Umum';
         parsedRows = await FileImporter.parseImageFiles(files, defMapel, defKat);
         drawPreview();
       } catch (err) {
@@ -1148,7 +1279,6 @@
       var btn = document.getElementById('btnSaveBatchSoal');
       btn.disabled = true;
 
-      // Upload gambar yang masih berbentuk base64 (dari Word .docx / unggah gambar massal) ke Drive
       var needUpload = validItems.filter(function (it) { return it._imageBase64 && !it.url_gambar_drive; });
       if (needUpload.length) {
         var doneUp = 0;
@@ -1169,7 +1299,6 @@
         }
       }
 
-      // Bersihkan field sementara base64 sebelum kirim ke importSoalBatch
       var cleanList = validItems.map(function (it) {
         delete it._imageBase64;
         delete it._imageMime;
@@ -1178,16 +1307,13 @@
       });
 
       btn.textContent = 'Menyimpan soal...';
-      var namaKat = document.getElementById('impNamaPaket').value.trim() || 'Umum';
       var res = await ApiClient.call('importSoalBatch', {
         soalList: cleanList,
-        defaultMapel: document.getElementById('impDefMapel').value,
-        kategori_paket: namaKat,
-        autoCreatePaket: document.getElementById('impAutoPaket').checked,
-        namaPaket: namaKat,
-        durasiMenit: Number(document.getElementById('impDurasi').value || 60)
+        targetPaketId: targetPaket ? targetPaket.id_paket : '',
+        defaultMapel: defMapel,
+        kategori_paket: defKat
       });
-      if (!res.success) { toast(res.message, 'err'); btn.disabled = false; btn.textContent = 'Simpan Soal Valid ke Bank Soal'; return; }
+      if (!res.success) { toast(res.message, 'err'); btn.disabled = false; btn.textContent = 'Simpan & Masukkan ke Paket Ini'; return; }
       closeModal();
       toast(res.message);
       await refreshBoot(true);
@@ -1195,169 +1321,77 @@
     };
   }
 
-  // ============================================
-  // HALAMAN 4: PAKET & JADWAL UJIAN
-  // ============================================
-  function renderPaketUjian(c) {
-    var pakets = state.boot.pakets || [];
-    c.innerHTML =
-      '<div class="card mb-20"><div class="row between">' +
-        '<div><h3 style="font-size:18px">Paket &amp; Jadwal Ujian TKA</h3><p class="text-sm text-muted" style="margin:2px 0 0">Susun paket tryout/prediksi, durasi, acak soal, dan kebijakan publikasi nilai.</p></div>' +
-        '<button class="btn btn-primary" id="btnAddPaket"><i data-lucide="plus"></i> Buat Paket Ujian</button>' +
-      '</div></div>' +
-      '<div class="card">' +
-        (pakets.length ? '<div class="tbl-wrap"><table class="tbl"><thead><tr><th>Nama Paket</th><th>Mapel</th><th>Durasi</th><th>Token</th><th>Status</th><th>Aksi</th></tr></thead><tbody>' +
-        pakets.map(function (p) {
-          var badge = p.status_paket === 'Aktif' ? 'badge-ok' : (p.status_paket === 'Draft' ? 'badge-draft' : 'badge-info');
-          var cnt = Array.isArray(p.daftar_id_soal_json) ? p.daftar_id_soal_json.length : (JSON.parse(p.daftar_id_soal_json || '[]')).length;
-          return '<tr>' +
-            '<td><b>' + esc(p.nama_paket) + '</b><div class="text-sm text-muted">' + cnt + ' butir soal</div></td>' +
-            '<td>' + esc(p.mapel) + '</td>' +
-            '<td>' + p.durasi_menit + ' menit</td>' +
-            '<td><code>' + esc(p.token_ujian) + '</code></td>' +
-            '<td><span class="badge ' + badge + '">' + esc(p.status_paket) + '</span></td>' +
-            '<td><div class="row">' +
-              '<button class="btn btn-sm" data-edit-pkt="' + esc(p.id_paket) + '">Kelola</button>' +
-              '<button class="btn btn-danger btn-sm" data-del-pkt="' + esc(p.id_paket) + '">Hapus</button>' +
-            '</div></td>' +
-          '</tr>';
-        }).join('') + '</tbody></table></div>' : '<div class="empty-state"><p>Belum ada paket ujian.</p></div>') +
-      '</div>';
-
-    document.getElementById('btnAddPaket').onclick = function () { openPaketEditorModal(null); };
-    c.querySelectorAll('[data-edit-pkt]').forEach(function (b) {
-      b.onclick = function () {
-        var found = pakets.find(function (x) { return x.id_paket === b.getAttribute('data-edit-pkt'); });
-        openPaketEditorModal(found);
-      };
-    });
-    c.querySelectorAll('[data-del-pkt]').forEach(function (b) {
-      b.onclick = async function () {
-        if (!confirm('Hapus paket ujian ini?')) return;
-        var res = await ApiClient.call('deletePaketUjian', { id_paket: b.getAttribute('data-del-pkt') });
-        if (res.success) { toast('Paket dihapus.'); await refreshBoot(true); renderRoutePage(); }
-        else toast(res.message, 'err');
-      };
-    });
-  }
-
-  function openPaketEditorModal(paket, preselectedIds) {
-    var defDur = (getSettings().durasi_default_menit) || 60;
-    var p = paket || {
-      id_paket: '', nama_paket: '', mapel: 'Bahasa Indonesia', daftar_id_soal_json: '[]',
-      durasi_menit: defDur, jadwal_mulai: '', jadwal_selesai: '', token_ujian: '',
-      acak_soal: true, acak_opsi: false, tampilkan_nilai: true, tampilkan_pembahasan: false, status_paket: 'Aktif'
-    };
-    var selectedMap = {};
-    var initialArr = Array.isArray(preselectedIds) ? preselectedIds : [];
-    try {
-      if (!initialArr.length) initialArr = Array.isArray(p.daftar_id_soal_json) ? p.daftar_id_soal_json : JSON.parse(p.daftar_id_soal_json || '[]');
-    } catch (e) {}
-    initialArr.forEach(function (id) { selectedMap[id] = true; });
-
-    var allSoal = state.boot.soalList || [];
+  function openCopyFromOtherModal(targetPaket, allSoal, parentContainer) {
+    var existingIds = parsePaketIds(targetPaket);
+    var candidates = allSoal.filter(function (s) { return existingIds.indexOf(String(s.id_soal)) === -1; });
     var katSet = {};
-    allSoal.forEach(function (s) { katSet[String(s.kategori_paket || 'Umum').trim() || 'Umum'] = true; });
+    candidates.forEach(function (s) { katSet[String(s.kategori_paket || 'Umum').trim() || 'Umum'] = true; });
     var katOpts = Object.keys(katSet).sort();
+    var chosenMap = {};
 
     openModal(
-      paket ? 'Edit Paket Ujian' : 'Buat Paket Ujian Baru',
-      '<form id="pktForm">' +
-        '<div class="grid-2">' +
-          '<div class="field"><label>Nama Paket Ujian</label><input class="input" id="pkNama" value="' + esc(p.nama_paket) + '" placeholder="Mis. Try Out Bahasa Indonesia 1" required></div>' +
-          '<div class="field"><label>Mata Pelajaran</label><select class="select" id="pkMapel"><option ' + (p.mapel === 'Bahasa Indonesia' ? 'selected' : '') + '>Bahasa Indonesia</option><option ' + (p.mapel === 'Matematika' ? 'selected' : '') + '>Matematika</option></select></div>' +
-          '<div class="field"><label>Durasi (Menit)</label><input class="input" id="pkDur" type="number" min="5" value="' + esc(p.durasi_menit) + '"></div>' +
-          '<div class="field"><label>Status Paket</label><select class="select" id="pkStatus"><option ' + (p.status_paket === 'Aktif' ? 'selected' : '') + '>Aktif</option><option ' + (p.status_paket === 'Terjadwal' ? 'selected' : '') + '>Terjadwal</option><option ' + (p.status_paket === 'Draft' ? 'selected' : '') + '>Draft</option><option ' + (p.status_paket === 'Selesai' ? 'selected' : '') + '>Selesai</option></select></div>' +
-          '<div class="field"><label>Jadwal Mulai (Opsional)</label><input class="input" id="pkMulai" type="datetime-local" value="' + esc(p.jadwal_mulai) + '"></div>' +
-          '<div class="field"><label>Jadwal Selesai (Opsional)</label><input class="input" id="pkSelesai" type="datetime-local" value="' + esc(p.jadwal_selesai) + '"></div>' +
-        '</div>' +
-        '<div class="row mb-16">' +
-          '<label><input type="checkbox" id="pkAcakSoal" ' + (p.acak_soal ? 'checked' : '') + '> Acak Urutan Soal</label>' +
-          '<label><input type="checkbox" id="pkAcakOpsi" ' + (p.acak_opsi ? 'checked' : '') + '> Acak Opsi Jawaban</label>' +
-          '<label><input type="checkbox" id="pkTampilNilai" ' + (p.tampilkan_nilai ? 'checked' : '') + '> Tampilkan Nilai ke Siswa</label>' +
-        '</div>' +
-        '<div class="field">' +
-          '<div class="row between mb-12">' +
-            '<label style="margin:0">Pilih Soal dari Bank Soal (<span id="pkSelCnt">0</span> dipilih)</label>' +
-            '<div class="row">' +
-              '<select class="select" id="pkFilterKat" style="height:32px;max-width:220px"><option value="">Semua Grup / Try Out</option>' +
-                katOpts.map(function (k) { return '<option value="' + esc(k) + '">' + esc(k) + '</option>'; }).join('') +
-              '</select>' +
-              '<button type="button" class="btn btn-sm" id="pkSelectAllVis">Pilih Semua Tampil</button>' +
-              '<button type="button" class="btn btn-sm" id="pkClearSel">Bersihkan</button>' +
-            '</div>' +
-          '</div>' +
-          '<div style="max-height:220px;overflow:auto;border:1px solid var(--border-color);border-radius:10px;padding:10px" id="pkSoalChecklist"></div>' +
-        '</div>' +
-        '<button class="btn btn-primary" type="submit" style="width:100%">Simpan Paket Ujian</button>' +
-      '</form>',
-      null,
+      'Ambil Soal dari Paket Lain → ' + targetPaket.nama_paket,
+      '<div class="row between mb-12">' +
+        '<select class="select" id="cpFilterKat" style="max-width:250px"><option value="">Semua Paket / Grup Asal</option>' +
+          katOpts.map(function (k) { return '<option value="' + esc(k) + '">' + esc(k) + '</option>'; }).join('') +
+        '</select>' +
+        '<button type="button" class="btn btn-sm" id="cpSelectAll">Pilih Semua Tampil</button>' +
+      '</div>' +
+      '<div id="cpListWrap" style="max-height:330px;overflow:auto;border:1px solid var(--border-color);border-radius:10px;padding:10px"></div>',
+      '<button class="btn" onclick="document.getElementById(\'modalCloseBtn\').click()">Batal</button>' +
+      '<button class="btn btn-primary" id="btnConfirmCopySoal">Tambahkan ke Paket Ini</button>',
       true
     );
 
-    function drawChecklist() {
-      var katF = document.getElementById('pkFilterKat').value;
-      var vis = allSoal.filter(function (s) {
-        return !katF || (String(s.kategori_paket || 'Umum').trim() || 'Umum') === katF;
+    function drawList() {
+      var kf = document.getElementById('cpFilterKat').value;
+      var vis = candidates.filter(function (s) {
+        return !kf || (String(s.kategori_paket || 'Umum').trim() || 'Umum') === kf;
       });
-      var box = document.getElementById('pkSoalChecklist');
+      var box = document.getElementById('cpListWrap');
+      if (!vis.length) {
+        box.innerHTML = '<div class="empty-state" style="padding:24px"><p>Tidak ada soal lain yang tersedia.</p></div>';
+        return;
+      }
       box.innerHTML = vis.map(function (s) {
-        var chk = selectedMap[s.id_soal] ? 'checked' : '';
-        var kat = String(s.kategori_paket || 'Umum').trim() || 'Umum';
-        return '<label style="display:flex;gap:8px;padding:6px 4px;border-bottom:1px solid var(--border-color);cursor:pointer">' +
-          '<input type="checkbox" class="pk-soal-chk" value="' + esc(s.id_soal) + '" ' + chk + '>' +
-          '<span><span class="badge ' + (s.mapel === 'Matematika' ? 'badge-ok' : 'badge-info') + '">' + esc(s.mapel) + '</span> <span class="badge badge-draft">' + esc(kat) + '</span> ' +
-          (s.url_gambar_drive ? '🖼️ ' : '') + esc(String(s.pertanyaan_html).replace(/<[^>]+>/g, '').slice(0, 80)) + '</span>' +
+        var chk = chosenMap[s.id_soal] ? 'checked' : '';
+        return '<label style="display:flex;gap:8px;padding:8px 4px;border-bottom:1px solid var(--border-color);cursor:pointer">' +
+          '<input type="checkbox" class="cp-chk" value="' + esc(s.id_soal) + '" ' + chk + '>' +
+          '<span><span class="badge badge-draft">' + esc(s.kategori_paket || 'Umum') + '</span> ' +
+          (s.url_gambar_drive ? '🖼️ ' : '') + esc(String(s.pertanyaan_html).replace(/<[^>]+>/g, '').slice(0, 95)) + '</span>' +
         '</label>';
       }).join('');
-      box.querySelectorAll('.pk-soal-chk').forEach(function (cb) {
-        cb.onchange = function () { selectedMap[cb.value] = cb.checked; updateCnt(); };
+      box.querySelectorAll('.cp-chk').forEach(function (cb) {
+        cb.onchange = function () { chosenMap[cb.value] = cb.checked; };
       });
-      updateCnt();
     }
 
-    function updateCnt() {
-      var n = Object.keys(selectedMap).filter(function (k) { return selectedMap[k]; }).length;
-      document.getElementById('pkSelCnt').textContent = n;
-    }
-
-    document.getElementById('pkFilterKat').onchange = drawChecklist;
-    document.getElementById('pkSelectAllVis').onclick = function () {
-      document.querySelectorAll('#pkSoalChecklist .pk-soal-chk').forEach(function (cb) {
+    document.getElementById('cpFilterKat').onchange = drawList;
+    document.getElementById('cpSelectAll').onclick = function () {
+      document.querySelectorAll('#cpListWrap .cp-chk').forEach(function (cb) {
         cb.checked = true;
-        selectedMap[cb.value] = true;
+        chosenMap[cb.value] = true;
       });
-      updateCnt();
     };
-    document.getElementById('pkClearSel').onclick = function () {
-      selectedMap = {};
-      drawChecklist();
-    };
-    drawChecklist();
+    drawList();
 
-    document.getElementById('pktForm').onsubmit = async function (e) {
-      e.preventDefault();
-      var chosen = Object.keys(selectedMap).filter(function (k) { return selectedMap[k]; });
-      if (!chosen.length) { toast('Pilih minimal 1 soal.', 'warn'); return; }
+    document.getElementById('btnConfirmCopySoal').onclick = async function () {
+      var addIds = Object.keys(chosenMap).filter(function (k) { return chosenMap[k]; });
+      if (!addIds.length) { toast('Pilih minimal 1 soal.', 'warn'); return; }
+      var merged = existingIds.concat(addIds);
       var res = await ApiClient.call('savePaketUjian', {
-        id_paket: p.id_paket,
-        nama_paket: document.getElementById('pkNama').value,
-        mapel: document.getElementById('pkMapel').value,
-        durasi_menit: Number(document.getElementById('pkDur').value || 60),
-        status_paket: document.getElementById('pkStatus').value,
-        jadwal_mulai: document.getElementById('pkMulai').value,
-        jadwal_selesai: document.getElementById('pkSelesai').value,
-        token_ujian: p.token_ujian,
-        acak_soal: document.getElementById('pkAcakSoal').checked,
-        acak_opsi: document.getElementById('pkAcakOpsi').checked,
-        tampilkan_nilai: document.getElementById('pkTampilNilai').checked,
-        daftar_id_soal: chosen
+        id_paket: targetPaket.id_paket, nama_paket: targetPaket.nama_paket, mapel: targetPaket.mapel,
+        durasi_menit: targetPaket.durasi_menit, status_paket: targetPaket.status_paket,
+        jadwal_mulai: targetPaket.jadwal_mulai, jadwal_selesai: targetPaket.jadwal_selesai,
+        token_ujian: targetPaket.token_ujian, acak_soal: targetPaket.acak_soal, acak_opsi: targetPaket.acak_opsi,
+        tampilkan_nilai: targetPaket.tampilkan_nilai, tampilkan_pembahasan: targetPaket.tampilkan_pembahasan,
+        daftar_id_soal: merged
       });
       if (!res.success) { toast(res.message, 'err'); return; }
       closeModal();
-      toast('Paket ujian berhasil disimpan!');
+      toast(addIds.length + ' soal ditambahkan ke paket!');
       await refreshBoot(true);
-      renderRoutePage();
+      renderPaketUjian(parentContainer);
     };
   }
 

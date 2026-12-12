@@ -1003,6 +1003,78 @@ button, input, select, textarea { font-family: inherit; }
   color: #FFFFFF;
 }
 
+/* Opsi 3: Unified Paket & Soal Workspace */
+.paket-workspace {
+  display: grid;
+  grid-template-columns: 315px minmax(0, 1fr);
+  gap: 18px;
+  align-items: start;
+}
+.paket-list {
+  display: grid;
+  gap: 8px;
+}
+.paket-item {
+  text-align: left;
+  width: 100%;
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1.5px solid var(--border-color);
+  background: var(--bg-subtle);
+  color: var(--text-primary);
+  cursor: pointer;
+  transition: all 0.14s ease;
+}
+.paket-item:hover {
+  border-color: var(--brand-accent);
+  background: var(--bg-surface);
+}
+.paket-item.active {
+  border-color: var(--brand-accent);
+  background: var(--kpi-blue-bg);
+  box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.14);
+}
+.paket-item-title {
+  font-weight: 700;
+  font-size: 13.5px;
+  margin-bottom: 5px;
+  line-height: 1.35;
+}
+.soal-card-item {
+  border: 1px solid var(--border-color);
+  border-radius: 14px;
+  padding: 14px 16px;
+  background: var(--bg-subtle);
+  margin-bottom: 12px;
+}
+.soal-card-item:last-child { margin-bottom: 0; }
+.opsi-grid-mini {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+  margin-top: 8px;
+}
+.opsi-mini {
+  padding: 6px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border-color);
+  background: var(--bg-surface);
+  font-size: 12.5px;
+}
+.opsi-mini.is-key {
+  border-color: #10B981;
+  background: var(--ok-bg);
+  color: var(--ok-fg);
+  font-weight: 600;
+}
+
+@media (max-width: 1024px) {
+  .paket-workspace { grid-template-columns: 1fr; }
+}
+@media (max-width: 640px) {
+  .opsi-grid-mini { grid-template-columns: 1fr; }
+}
+
 /* Utility Helpers */
 .row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
 .between { justify-content: space-between; }
