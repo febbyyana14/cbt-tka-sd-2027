@@ -516,7 +516,7 @@
     if (role === 'Guru') {
       items.push({ id: 'kelola_siswa', label: 'Siswa Sekolah', icon: 'users' });
     }
-    if (role === 'Super Admin' || role === 'Guru' || role === 'Proktor') {
+    if (role === 'Super Admin' || role === 'Guru') {
       items.push({ id: 'proktor', label: 'Monitoring Ujian', icon: 'monitor-check' });
     }
     if (role === 'Siswa') {
@@ -1184,7 +1184,7 @@
             '<div class="row">' +
               '<button class="btn btn-primary" id="btnAddSoalPaket"><i data-lucide="plus"></i> Tambah Soal</button>' +
               '<button class="btn btn-navy" id="btnImportSoalPaket"><i data-lucide="upload"></i> Import Soal</button>' +
-              '<button class="btn" id="btnCopySoalPaket"><i data-lucide="copy"></i> Ambil dari Paket Lain</button>' +
+              '<button class="btn" id="btnDlTplPaket"><i data-lucide="download"></i> Unduh Template Soal</button>' +
             '</div>' +
             (pktSoal.length > 3 ? '<input class="input" id="searchPktSoal" placeholder="Cari soal di paket ini..." style="max-width:220px;height:36px">' : '') +
           '</div>' +
@@ -1289,8 +1289,8 @@
       if (addSoalBtn) addSoalBtn.onclick = function () { openSoalEditorModal(null, curP); };
       var impSoalBtn = document.getElementById('btnImportSoalPaket');
       if (impSoalBtn) impSoalBtn.onclick = function () { openBulkImportSoalModal(curP); };
-      var cpSoalBtn = document.getElementById('btnCopySoalPaket');
-      if (cpSoalBtn) cpSoalBtn.onclick = function () { openCopyFromOtherModal(curP, allSoal, parentContainer); };
+      var dlTplPktBtn = document.getElementById('btnDlTplPaket');
+      if (dlTplPktBtn) dlTplPktBtn.onclick = function () { FileImporter.downloadTemplateSoal(curP.mapel, curP.nama_paket); };
       drawSoalCards();
     } else if (isGuruRole) {
       // Tab 2 khusus Guru: Jadwal, Token & Aturan Sekolah
@@ -1935,80 +1935,6 @@
       toast(res.message);
       await refreshBoot(true);
       renderRoutePage();
-    };
-  }
-
-  function openCopyFromOtherModal(targetPaket, allSoal, parentContainer) {
-    var existingIds = parsePaketIds(targetPaket);
-    var candidates = allSoal.filter(function (s) { return existingIds.indexOf(String(s.id_soal)) === -1; });
-    var katSet = {};
-    candidates.forEach(function (s) { katSet[String(s.kategori_paket || 'Umum').trim() || 'Umum'] = true; });
-    var katOpts = Object.keys(katSet).sort();
-    var chosenMap = {};
-
-    openModal(
-      'Ambil Soal dari Paket Lain → ' + targetPaket.nama_paket,
-      '<div class="row between mb-12">' +
-        '<select class="select" id="cpFilterKat" style="max-width:250px"><option value="">Semua Paket / Grup Asal</option>' +
-          katOpts.map(function (k) { return '<option value="' + esc(k) + '">' + esc(k) + '</option>'; }).join('') +
-        '</select>' +
-        '<button type="button" class="btn btn-sm" id="cpSelectAll">Pilih Semua Tampil</button>' +
-      '</div>' +
-      '<div id="cpListWrap" style="max-height:330px;overflow:auto;border:1px solid var(--border-color);border-radius:10px;padding:10px"></div>',
-      '<button class="btn" onclick="document.getElementById(\'modalCloseBtn\').click()">Batal</button>' +
-      '<button class="btn btn-primary" id="btnConfirmCopySoal">Tambahkan ke Paket Ini</button>',
-      true
-    );
-
-    function drawList() {
-      var kf = document.getElementById('cpFilterKat').value;
-      var vis = candidates.filter(function (s) {
-        return !kf || (String(s.kategori_paket || 'Umum').trim() || 'Umum') === kf;
-      });
-      var box = document.getElementById('cpListWrap');
-      if (!vis.length) {
-        box.innerHTML = '<div class="empty-state" style="padding:24px"><p>Tidak ada soal lain yang tersedia.</p></div>';
-        return;
-      }
-      box.innerHTML = vis.map(function (s) {
-        var chk = chosenMap[s.id_soal] ? 'checked' : '';
-        return '<label style="display:flex;gap:8px;padding:8px 4px;border-bottom:1px solid var(--border-color);cursor:pointer">' +
-          '<input type="checkbox" class="cp-chk" value="' + esc(s.id_soal) + '" ' + chk + '>' +
-          '<span><span class="badge badge-draft">' + esc(s.kategori_paket || 'Umum') + '</span> ' +
-          (s.url_gambar_drive ? '🖼️ ' : '') + esc(String(s.pertanyaan_html).replace(/<[^>]+>/g, '').slice(0, 95)) + '</span>' +
-        '</label>';
-      }).join('');
-      box.querySelectorAll('.cp-chk').forEach(function (cb) {
-        cb.onchange = function () { chosenMap[cb.value] = cb.checked; };
-      });
-    }
-
-    document.getElementById('cpFilterKat').onchange = drawList;
-    document.getElementById('cpSelectAll').onclick = function () {
-      document.querySelectorAll('#cpListWrap .cp-chk').forEach(function (cb) {
-        cb.checked = true;
-        chosenMap[cb.value] = true;
-      });
-    };
-    drawList();
-
-    document.getElementById('btnConfirmCopySoal').onclick = async function () {
-      var addIds = Object.keys(chosenMap).filter(function (k) { return chosenMap[k]; });
-      if (!addIds.length) { toast('Pilih minimal 1 soal.', 'warn'); return; }
-      var merged = existingIds.concat(addIds);
-      var res = await ApiClient.call('savePaketUjian', {
-        id_paket: targetPaket.id_paket, nama_paket: targetPaket.nama_paket, mapel: targetPaket.mapel,
-        durasi_menit: targetPaket.durasi_menit, status_paket: targetPaket.status_paket,
-        jadwal_mulai: targetPaket.jadwal_mulai, jadwal_selesai: targetPaket.jadwal_selesai,
-        token_ujian: targetPaket.token_ujian, acak_soal: targetPaket.acak_soal, acak_opsi: targetPaket.acak_opsi,
-        tampilkan_nilai: targetPaket.tampilkan_nilai, tampilkan_pembahasan: targetPaket.tampilkan_pembahasan,
-        daftar_id_soal: merged
-      });
-      if (!res.success) { toast(res.message, 'err'); return; }
-      closeModal();
-      toast(addIds.length + ' soal ditambahkan ke paket!');
-      await refreshBoot(true);
-      renderPaketUjian(parentContainer);
     };
   }
 
@@ -2666,11 +2592,10 @@
   function renderSurveiModule(c) {
     var role = state.boot.user.role;
     var isAdmin = role === 'Super Admin';
-    var isProktor = role === 'Proktor';
 
     var tabs = [{ id: 'daftar', label: 'Daftar & Isi Survei' }];
     if (isAdmin) tabs.push({ id: 'kelola', label: 'Kelola & Impor Survei' });
-    if (isAdmin || isProktor || role === 'Guru') tabs.push({ id: 'monitoring', label: 'Monitoring Responden' });
+    if (isAdmin || role === 'Guru') tabs.push({ id: 'monitoring', label: 'Monitoring Responden' });
     tabs.push({ id: 'analisis', label: 'Rekap, Analisis & Kerahasiaan' });
 
     if (!tabs.some(function (t) { return t.id === state.subTab.survei; })) state.subTab.survei = 'daftar';
@@ -3586,8 +3511,8 @@
         '<div class="grid-2">' +
           '<div class="field"><label>Peran (RBAC)</label><select class="select" id="ufPeran">' +
             (isGuruMode
-              ? '<option value="Siswa" ' + (d.peran !== 'Proktor' ? 'selected' : '') + '>Siswa</option>' + (d.peran === 'Proktor' ? '<option value="Proktor" selected>Proktor (Legacy)</option>' : '')
-              : '<option ' + (d.peran === 'Siswa' ? 'selected' : '') + '>Siswa</option><option ' + (d.peran === 'Guru' ? 'selected' : '') + '>Guru</option><option ' + (d.peran === 'Super Admin' ? 'selected' : '') + '>Super Admin</option>' + (d.peran === 'Proktor' ? '<option value="Proktor" selected>Proktor (Legacy)</option>' : '')) +
+              ? '<option value="Siswa" selected>Siswa</option>'
+              : '<option value="Siswa" ' + (d.peran === 'Siswa' ? 'selected' : '') + '>Siswa</option><option value="Guru" ' + (d.peran === 'Guru' ? 'selected' : '') + '>Guru</option><option value="Super Admin" ' + (d.peran === 'Super Admin' ? 'selected' : '') + '>Super Admin</option>') +
           '</select></div>' +
           '<div class="field"><label>Kelas / Rombel</label><input class="input" id="ufKelas" value="' + esc(d.kelas_rombel) + '"></div>' +
         '</div>' +
