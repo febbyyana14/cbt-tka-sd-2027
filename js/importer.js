@@ -328,7 +328,9 @@ window.FileImporter = (function () {
         username_nisn: String(r.username_nisn || r.NISN || r.Username || '').trim(),
         nama_lengkap: String(r.nama_lengkap || r.Nama || '').trim(),
         peran: String(r.peran || r.Role || 'Siswa').trim(),
-        kelas_rombel: String(r.kelas_rombel || r.Kelas || '').trim()
+        kelas_rombel: String(r.kelas_rombel || r.Kelas || '').trim(),
+        id_sekolah: String(r.id_sekolah || r.ID_Sekolah || '').trim(),
+        nama_sekolah: String(r.nama_sekolah || r.Sekolah || r.Nama_Sekolah || '').trim()
       };
     }).filter(function (u) { return u.username_nisn && u.nama_lengkap; });
   }
