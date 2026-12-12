@@ -16,7 +16,8 @@
     activeRoute: 'dashboard',
     sidebarCollapsed: (function () { try { return localStorage.getItem('cbt_sidebar_collapsed') === '1'; } catch (e) { return false; } })(),
     subTab: {
-      survei: 'daftar',
+      survei: 'kelola',
+      surveiAdminCat: 'all',
       survei_lingkungan: 'daftar',
       survei_karakter: 'daftar',
       pengaturan: 'branding',
@@ -546,7 +547,9 @@
     return /karakter/i.test(String((sv && sv.id_survei) || '') + ' ' + String((sv && sv.judul_survei) || ''));
   }
 
-  function surveiRouteOf(sv) {
+  function surveiRouteOf(sv, role) {
+    var effRole = role || (state.boot && state.boot.user && state.boot.user.role) || '';
+    if (effRole === 'Super Admin') return 'survei';
     return isKarakterSurvei(sv) ? 'survei_karakter' : 'survei_lingkungan';
   }
 
@@ -566,8 +569,12 @@
     if (role === 'Siswa') {
       items.push({ id: 'ujian_siswa', label: 'Ujian TKA', icon: 'file-edit', group: 'Ujian & Evaluasi' });
     }
-    items.push({ id: 'survei_lingkungan', label: 'Survei Lingkungan Belajar', shortLabel: 'Lingkungan', icon: 'school', group: 'Ujian & Evaluasi' });
-    items.push({ id: 'survei_karakter', label: 'Survei Karakter', shortLabel: 'Karakter', icon: 'heart-handshake', group: 'Ujian & Evaluasi' });
+    if (role === 'Super Admin') {
+      items.push({ id: 'survei', label: 'Survei & Karakter', shortLabel: 'Survei', icon: 'clipboard-check', group: 'Ujian & Evaluasi' });
+    } else {
+      items.push({ id: 'survei_lingkungan', label: 'Survei Lingkungan Belajar', shortLabel: 'Lingkungan', icon: 'school', group: 'Ujian & Evaluasi' });
+      items.push({ id: 'survei_karakter', label: 'Survei Karakter', shortLabel: 'Karakter', icon: 'heart-handshake', group: 'Ujian & Evaluasi' });
+    }
     if (role === 'Super Admin' || role === 'Guru' || role === 'Siswa') {
       items.push({ id: 'laporan', label: role === 'Siswa' ? 'Hasil Nilai' : 'Rekap & Grafik', icon: 'bar-chart-3', group: 'Ujian & Evaluasi' });
     }
@@ -887,7 +894,7 @@
       case 'ujian_siswa': renderStudentExamList(c); break;
       case 'survei_lingkungan': renderSurveiModule(c, 'lingkungan'); break;
       case 'survei_karakter': renderSurveiModule(c, 'karakter'); break;
-      case 'survei': renderSurveiModule(c, 'lingkungan'); break;
+      case 'survei': renderSurveiModule(c, 'all'); break;
       case 'laporan': renderLaporanModule(c); break;
       case 'pengaturan': renderPengaturanModule(c); break;
       case 'panduan': renderPanduanPage(c); break;
@@ -1062,15 +1069,17 @@
         '<div class="dash-section-head">' +
           '<span class="text-sm" style="font-weight:700">Survei Lingkungan &amp; Karakter</span>' +
           '<div class="row" style="gap:5px">' +
-            '<button class="btn btn-sm" type="button" data-goto="survei_lingkungan" style="height:26px;font-size:11px;padding:0 9px">Lingkungan</button>' +
-            '<button class="btn btn-sm" type="button" data-goto="survei_karakter" style="height:26px;font-size:11px;padding:0 9px">Karakter</button>' +
+            (isSuper
+              ? '<button class="btn btn-sm" type="button" data-goto="survei" style="height:26px;font-size:11px;padding:0 9px">Kelola Semua</button>'
+              : '<button class="btn btn-sm" type="button" data-goto="survei_lingkungan" style="height:26px;font-size:11px;padding:0 9px">Lingkungan</button>' +
+                '<button class="btn btn-sm" type="button" data-goto="survei_karakter" style="height:26px;font-size:11px;padding:0 9px">Karakter</button>') +
           '</div>' +
         '</div>' +
         (sortedSurveis.length
           ? sortedSurveis.slice(0, 2).map(function (sv) {
               var svCls = sv.status_survei === 'Aktif' ? 'badge-purple' : 'badge-draft';
               var isKar = isKarakterSurvei(sv);
-              var targetRt = surveiRouteOf(sv);
+              var targetRt = surveiRouteOf(sv, user.role);
               return '<div class="dash-list-row">' +
                 '<div style="min-width:0;flex:1">' +
                   '<div class="row" style="gap:6px;margin-bottom:2px;flex-wrap:wrap">' +
@@ -3747,16 +3756,21 @@
   ];
 
   function renderSurveiModule(c, kind) {
-    var svKind = (kind === 'karakter') ? 'karakter' : 'lingkungan';
-    var isKarakter = svKind === 'karakter';
-    var routeKey = isKarakter ? 'survei_karakter' : 'survei_lingkungan';
     var role = state.boot.user.role;
     var isAdmin = role === 'Super Admin';
     var isGuru = role === 'Guru';
+    var isUnifiedAdmin = (kind === 'all') || (isAdmin && !kind);
+    var svKind = isUnifiedAdmin ? 'all' : ((kind === 'karakter') ? 'karakter' : 'lingkungan');
+    var adminCat = isUnifiedAdmin ? (state.subTab.surveiAdminCat || 'all') : svKind;
+    var effKind = isUnifiedAdmin ? adminCat : svKind;
+    var isKarakter = effKind === 'karakter';
+    var routeKey = isUnifiedAdmin ? 'survei' : (isKarakter ? 'survei_karakter' : 'survei_lingkungan');
     var allSurveis = state.boot.surveis || [];
-    var surveis = allSurveis.filter(function (sv) {
-      return isKarakter ? isKarakterSurvei(sv) : !isKarakterSurvei(sv);
-    });
+    var karAllCnt = allSurveis.filter(isKarakterSurvei).length;
+    var lingAllCnt = allSurveis.length - karAllCnt;
+    var surveis = effKind === 'all'
+      ? allSurveis
+      : allSurveis.filter(function (sv) { return isKarakter ? isKarakterSurvei(sv) : !isKarakterSurvei(sv); });
     var fillableSurveis = surveis.filter(function (sv) {
       return sv.boleh_mengisi !== undefined ? sv.boleh_mengisi : true;
     });
@@ -3767,24 +3781,40 @@
       tabs.push({ id: 'daftar', label: isGuru ? 'Uji Coba & Survei' : 'Daftar & Isi Survei' });
     }
     if (isAdmin) {
-      tabs.push({ id: 'kelola', label: isKarakter ? 'Kelola & Impor Karakter' : 'Kelola & Impor Lingkungan' });
+      tabs.push({
+        id: 'kelola',
+        label: effKind === 'all' ? 'Kelola & Impor Survei' : (isKarakter ? 'Kelola & Impor Karakter' : 'Kelola & Impor Lingkungan')
+      });
     }
     if (isAdmin || isGuru) {
       tabs.push({ id: 'monitoring', label: 'Monitoring Responden' });
     }
-    tabs.push({ id: 'analisis', label: isKarakter ? 'Analisis Profil Karakter' : 'Analisis Rapor Lingkungan' });
+    tabs.push({
+      id: 'analisis',
+      label: effKind === 'all' ? 'Analisis Karakter & Rapor' : (isKarakter ? 'Analisis Profil Karakter' : 'Analisis Rapor Lingkungan')
+    });
 
     if (!tabs.some(function (t) { return t.id === state.subTab[routeKey]; })) {
       state.subTab[routeKey] = isAdmin ? 'kelola' : ((isGuru && !fillableSurveis.length && !trialSurveis.length) ? 'monitoring' : tabs[0].id);
     }
 
-    var bannerTitle = isKarakter
-      ? 'Survei Karakter (Simulasi CBT TKA SD)'
-      : 'Survei Lingkungan Belajar (Simulasi CBT TKA SD)';
-    var bannerSub = isKarakter
-      ? 'Simulasi Survei Karakter berbasis 6 Dimensi Profil Pelajar (K.1–K.6) menyerupai pelaksanaan TKA sesungguhnya, tanpa token, dan terisolasi.'
-      : 'Simulasi Survei Lingkungan Belajar berbasis Indikator Rapor Pendidikan (D.1–D.10) menyerupai Sulingjar TKA, tanpa token, dan terisolasi.';
-    var bannerBadge = isKarakter ? 'Survei Karakter • K.1–K.6' : 'Sulingjar CBT • D.1–D.10';
+    var bannerTitle = effKind === 'all'
+      ? 'Survei Karakter &amp; Lingkungan Belajar (Admin Terpadu)'
+      : (isKarakter ? 'Survei Karakter (Simulasi CBT TKA SD)' : 'Survei Lingkungan Belajar (Simulasi CBT TKA SD)');
+    var bannerSub = effKind === 'all'
+      ? 'Kelola paket Survei Karakter (K.1–K.6) &amp; Survei Lingkungan Belajar (D.1–D.10) dalam satu ruang terpadu. Pada akun Guru &amp; Siswa, keduanya tampil sebagai dua menu terpisah.'
+      : (isKarakter
+        ? 'Simulasi Survei Karakter berbasis 6 Dimensi Profil Pelajar (K.1–K.6) menyerupai pelaksanaan TKA sesungguhnya, tanpa token, dan terisolasi.'
+        : 'Simulasi Survei Lingkungan Belajar berbasis Indikator Rapor Pendidikan (D.1–D.10) menyerupai Sulingjar TKA, tanpa token, dan terisolasi.');
+    var bannerBadge = effKind === 'all' ? 'Karakter &amp; Sulingjar' : (isKarakter ? 'Survei Karakter • K.1–K.6' : 'Sulingjar CBT • D.1–D.10');
+
+    var adminFilterHtml = isUnifiedAdmin
+      ? '<div class="cat-pills" style="margin-bottom:14px">' +
+          '<button type="button" class="cat-chip ' + (adminCat === 'all' ? 'active' : '') + '" data-sv-cat="all">Semua Survei <span class="cnt">' + allSurveis.length + '</span></button>' +
+          '<button type="button" class="cat-chip ' + (adminCat === 'lingkungan' ? 'active' : '') + '" data-sv-cat="lingkungan">Lingkungan Belajar (D.1–D.10) <span class="cnt">' + lingAllCnt + '</span></button>' +
+          '<button type="button" class="cat-chip ' + (adminCat === 'karakter' ? 'active' : '') + '" data-sv-cat="karakter">Survei Karakter (K.1–K.6) <span class="cnt">' + karAllCnt + '</span></button>' +
+        '</div>'
+      : '';
 
     c.innerHTML =
       '<div class="card mb-20" style="border-left:4px solid var(--brand-accent)">' +
@@ -3793,6 +3823,7 @@
           '<span class="badge badge-info">' + bannerBadge + ' • Terisolasi</span>' +
         '</div>' +
       '</div>' +
+      adminFilterHtml +
       '<div class="tabs">' +
         tabs.map(function (t) {
           return '<button class="tab-btn ' + (state.subTab[routeKey] === t.id ? 'active' : '') + '" data-stab="' + t.id + '">' + esc(t.label) + '</button>';
@@ -3800,6 +3831,12 @@
       '</div>' +
       '<div id="surveiTabBody"></div>';
 
+    c.querySelectorAll('[data-sv-cat]').forEach(function (b) {
+      b.onclick = function () {
+        state.subTab.surveiAdminCat = b.getAttribute('data-sv-cat');
+        renderSurveiModule(c, svKind);
+      };
+    });
     c.querySelectorAll('[data-stab]').forEach(function (b) {
       b.onclick = function () { state.subTab[routeKey] = b.getAttribute('data-stab'); renderSurveiModule(c, svKind); };
     });
@@ -3941,11 +3978,11 @@
         };
       });
     } else if (activeTab === 'kelola') {
-      renderSurveiAdminManage(body, surveis, svKind);
+      renderSurveiAdminManage(body, surveis, effKind);
     } else if (activeTab === 'monitoring') {
-      renderSurveiMonitoringTab(body, surveis, svKind);
+      renderSurveiMonitoringTab(body, surveis, effKind);
     } else if (activeTab === 'analisis') {
-      renderSurveiAnalyticsTab(body, surveis, svKind);
+      renderSurveiAnalyticsTab(body, surveis, effKind);
     }
     refreshIcons();
   }
@@ -4506,17 +4543,26 @@
   }
 
   function renderSurveiAdminManage(body, surveis, kind) {
+    var isAll = (kind === 'all' || !kind);
     var isKarakter = (kind === 'karakter');
     var tplKarakterBtn = '<button class="btn ' + (isKarakter ? 'btn-primary' : '') + ' btn-sm" id="btnSurveiTopTplKarakter" type="button"><i data-lucide="download"></i> Template Survei Karakter</button>';
-    var tplLingBtn = '<button class="btn ' + (!isKarakter ? 'btn-primary' : '') + ' btn-sm" id="btnSurveiTopTpl" type="button"><i data-lucide="download"></i> Template Survei Lingkungan</button>';
+    var tplLingBtn = '<button class="btn ' + (!isAll && !isKarakter ? 'btn-primary' : '') + ' btn-sm" id="btnSurveiTopTpl" type="button"><i data-lucide="download"></i> Template Survei Lingkungan</button>';
+    var manageTitle = isAll
+      ? 'Kelola Paket Survei Karakter &amp; Lingkungan Belajar'
+      : (isKarakter ? 'Kelola Paket Survei Karakter' : 'Kelola Paket Survei Lingkungan Belajar');
+    var manageSub = isAll
+      ? 'Susun dan impor butir <b>Survei Karakter (K.1–K.6)</b> maupun <b>Survei Lingkungan Belajar (D.1–D.10)</b> dalam satu tabel—tanpa token.'
+      : (isKarakter
+        ? 'Susun dan impor butir <b>Survei Karakter (K.1–K.6)</b> sesuai jumlah yang dibutuhkan—tanpa token.'
+        : 'Susun dan impor butir <b>Survei Lingkungan Belajar (D.1–D.10)</b> sesuai jumlah yang dibutuhkan—tanpa token.');
+    var newBtnLabel = isAll ? 'Buat Survei Baru' : (isKarakter ? 'Buat Survei Karakter' : 'Buat Survei Lingkungan');
+
     body.innerHTML =
       '<div class="card mb-16">' +
         '<div class="row between" style="gap:12px;flex-wrap:wrap">' +
           '<div>' +
-            '<h3 style="margin:0">' + (isKarakter ? 'Kelola Paket Survei Karakter' : 'Kelola Paket Survei Lingkungan Belajar') + '</h3>' +
-            '<p class="text-sm text-muted" style="margin:3px 0 0">' + (isKarakter
-              ? 'Susun dan impor butir <b>Survei Karakter (K.1–K.6)</b> sesuai jumlah yang dibutuhkan—tanpa token.'
-              : 'Susun dan impor butir <b>Survei Lingkungan Belajar (D.1–D.10)</b> sesuai jumlah yang dibutuhkan—tanpa token.') + '</p>' +
+            '<h3 style="margin:0">' + manageTitle + '</h3>' +
+            '<p class="text-sm text-muted" style="margin:3px 0 0">' + manageSub + '</p>' +
           '</div>' +
           '<div class="row" style="gap:8px;flex-wrap:wrap">' +
             (surveis.length > 1
@@ -4528,14 +4574,18 @@
             (surveis.length
               ? '<label class="btn btn-navy btn-sm" style="cursor:pointer"><i data-lucide="upload"></i> Impor Soal Excel<input type="file" id="svTopImpFile" accept=".xlsx,.xls,.csv" hidden></label>'
               : '<button class="btn btn-navy btn-sm" id="btnSurveiTopImpWarn" type="button"><i data-lucide="upload"></i> Impor Soal Excel</button>') +
-            '<button class="btn btn-primary btn-sm" id="btnNewSurvei" type="button"><i data-lucide="plus"></i> ' + (isKarakter ? 'Buat Survei Karakter' : 'Buat Survei Lingkungan') + '</button>' +
+            '<button class="btn btn-primary btn-sm" id="btnNewSurvei" type="button"><i data-lucide="plus"></i> ' + newBtnLabel + '</button>' +
           '</div>' +
         '</div>' +
       '</div>' +
       '<div class="card"><div class="tbl-wrap"><table class="tbl"><thead><tr><th>Judul Survei</th><th>Responden</th><th>Durasi</th><th>Akses &amp; Kerahasiaan</th><th>Status</th><th>Aksi</th></tr></thead><tbody>' +
       (surveis.length ? surveis.map(function (sv) {
+        var rowKar = isKarakterSurvei(sv);
         return '<tr>' +
-          '<td><b>' + esc(sv.judul_survei) + '</b><div class="text-sm text-muted">' + (sv.jumlah_pertanyaan || 0) + ' butir pertanyaan</div></td>' +
+          '<td>' +
+            '<div class="row" style="gap:6px;margin-bottom:3px;flex-wrap:wrap"><b>' + esc(sv.judul_survei) + '</b><span class="badge ' + (rowKar ? 'badge-purple' : 'badge-info') + '" style="font-size:10px">' + (rowKar ? 'Karakter' : 'Lingkungan') + '</span></div>' +
+            '<div class="text-sm text-muted">' + (sv.jumlah_pertanyaan || 0) + ' butir pertanyaan</div>' +
+          '</td>' +
           '<td>' + esc(sv.kelompok_responden) + '</td>' +
           '<td>' + (sv.durasi_menit || 45) + ' mnt</td>' +
           '<td><div class="row" style="gap:4px;flex-wrap:wrap"><span class="badge badge-info">' + esc(sv.mode_rahasia || 'Anonim') + '</span><span class="badge badge-draft">Tanpa Token</span></div></td>' +
@@ -4622,6 +4672,7 @@
   }
 
   function openSurveiConfigModal(sv, kind) {
+    var isAllMode = (!sv && (kind === 'all' || !kind));
     var isKarakter = (kind === 'karakter') || (sv && isKarakterSurvei(sv));
     var s = sv || {
       id_survei: '',
@@ -4633,8 +4684,11 @@
     };
     var rolesArr = s.akses_hasil_roles || ['Super Admin'];
     openModal(
-      sv ? 'Pengaturan Survei' : (isKarakter ? 'Buat Survei Karakter Baru' : 'Buat Survei Lingkungan Baru'),
+      sv ? 'Pengaturan Survei' : (isAllMode ? 'Buat Paket Survei Baru' : (isKarakter ? 'Buat Survei Karakter Baru' : 'Buat Survei Lingkungan Baru')),
       '<form id="svCfgForm">' +
+        (isAllMode
+          ? '<div class="field"><label>Kategori Menu Siswa &amp; Guru</label><select class="select" id="svCatModeSel"><option value="lingkungan">Survei Lingkungan Belajar (D.1–D.10)</option><option value="karakter">Survei Karakter (K.1–K.6)</option></select></div>'
+          : '') +
         '<div class="field"><label>Judul Survei</label><input class="input" id="svJudul" value="' + esc(s.judul_survei) + '" placeholder="' + (isKarakter ? 'Misal: Survei Karakter TKA SD 2027' : 'Misal: Survei Lingkungan Belajar Siswa') + '" required></div>' +
         '<div class="field"><label>Deskripsi</label><textarea class="textarea" id="svDesc">' + esc(s.deskripsi) + '</textarea></div>' +
         '<div class="grid-2">' +
@@ -4657,10 +4711,12 @@
       null, true
     );
     document.getElementById('svKel').value = s.kelompok_responden || 'Siswa_Kelas_6';
+    var catModeEl = document.getElementById('svCatModeSel');
     document.getElementById('svCfgForm').onsubmit = async function (e) {
       e.preventDefault();
       var judulVal = document.getElementById('svJudul').value.trim();
-      if (kind === 'karakter' && judulVal && !/karakter/i.test(judulVal)) {
+      var chosenKarakter = (kind === 'karakter') || (catModeEl && catModeEl.value === 'karakter');
+      if (chosenKarakter && judulVal && !/karakter/i.test(judulVal)) {
         judulVal = 'Survei Karakter — ' + judulVal;
       }
       var roles = ['Super Admin'].concat(Array.from(document.querySelectorAll('.sv-role-chk:checked')).map(function (x) { return x.value; }));
@@ -4900,7 +4956,7 @@
   }
 
   async function renderSurveiMonitoringTab(body, surveis, kind) {
-    var emptyLabel = (kind === 'karakter') ? 'Belum ada paket Survei Karakter.' : 'Belum ada paket Survei Lingkungan Belajar.';
+    var emptyLabel = kind === 'all' ? 'Belum ada paket survei.' : ((kind === 'karakter') ? 'Belum ada paket Survei Karakter.' : 'Belum ada paket Survei Lingkungan Belajar.');
     if (!surveis.length) { body.innerHTML = '<div class="card empty-state"><p>' + emptyLabel + '</p></div>'; return; }
     var isSuper = state.boot.user.role === 'Super Admin';
     body.innerHTML =
@@ -4972,7 +5028,7 @@
     document.getElementById('btnSvRemind1Click').onclick = async function () {
       var svSelEl = document.getElementById('svMonSel');
       var svTitle = svSelEl.options[svSelEl.selectedIndex] ? svSelEl.options[svSelEl.selectedIndex].text : (kind === 'karakter' ? 'Survei Karakter' : 'Survei Lingkungan Belajar');
-      var menuText = kind === 'karakter' ? 'Survei Karakter' : 'Survei Lingkungan Belajar';
+      var menuText = kind === 'all' ? 'Survei Karakter atau Survei Lingkungan Belajar' : (kind === 'karakter' ? 'Survei Karakter' : 'Survei Lingkungan Belajar');
       var res = await ApiClient.call('savePengumuman', {
         judul: 'Pengingat Pengisian: ' + svTitle,
         isi_pesan: 'Bagi siswa/responden yang belum menyelesaikan "' + svTitle + '", mohon segera masuk ke menu ' + menuText + ' sebelum batas periode berakhir.',
@@ -4992,11 +5048,11 @@
   async function renderSurveiAnalyticsTab(body, surveis, kind) {
     var viewable = surveis.filter(function (s) { return s.boleh_lihat_hasil; });
     if (!surveis.length) {
-      body.innerHTML = '<div class="card empty-state"><p>' + (kind === 'karakter' ? 'Belum ada paket Survei Karakter yang tersedia.' : 'Belum ada paket Survei Lingkungan Belajar yang tersedia.') + '</p></div>';
+      body.innerHTML = '<div class="card empty-state"><p>' + (kind === 'all' ? 'Belum ada paket survei yang tersedia.' : (kind === 'karakter' ? 'Belum ada paket Survei Karakter yang tersedia.' : 'Belum ada paket Survei Lingkungan Belajar yang tersedia.')) + '</p></div>';
       return;
     }
     if (!viewable.length) {
-      body.innerHTML = '<div class="card empty-state"><p>Hasil ' + (kind === 'karakter' ? 'Survei Karakter' : 'Survei Lingkungan Belajar') + ' bersifat rahasia dan tidak dibuka untuk peran Anda.</p></div>';
+      body.innerHTML = '<div class="card empty-state"><p>Hasil ' + (kind === 'all' ? 'Survei Karakter &amp; Lingkungan Belajar' : (kind === 'karakter' ? 'Survei Karakter' : 'Survei Lingkungan Belajar')) + ' bersifat rahasia dan tidak dibuka untuk peran Anda.</p></div>';
       return;
     }
     var user = state.boot.user;
@@ -5050,7 +5106,7 @@
 
       var raporCardsHtml = dims.length
         ? '<div class="card mb-16">' +
-            '<div class="card-head"><h3>Ringkasan Capaian ' + (kind === 'karakter' ? 'Survei Karakter (K.1–K.6)' : 'Rapor Lingkungan Belajar (D.1–D.10)') + '</h3><span class="badge badge-info">Responden Selesai: ' + currentAnalytics.survei.total_responden_selesai + '</span></div>' +
+            '<div class="card-head"><h3>Ringkasan Capaian ' + (kind === 'all' ? 'Survei Karakter &amp; Rapor Pendidikan Sekolah' : (kind === 'karakter' ? 'Survei Karakter (K.1–K.6)' : 'Rapor Lingkungan Belajar (D.1–D.10)')) + '</h3><span class="badge badge-info">Responden Selesai: ' + currentAnalytics.survei.total_responden_selesai + '</span></div>' +
             '<div class="rapor-grid">' +
               dims.map(function (d) {
                 var idxVal = d.indeks !== undefined ? Number(d.indeks) : Math.round((Number(d.rata_rata || 0) / 4) * 100);
