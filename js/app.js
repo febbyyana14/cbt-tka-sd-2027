@@ -257,23 +257,53 @@
     }
   }
 
+  var DEFAULT_FAVICON_HREF = (function () {
+    var fav = document.getElementById('pageFavicon');
+    return fav ? (fav.getAttribute('href') || '') : '';
+  })();
+
   function getSettings() {
-    if (state.boot && state.boot.settings) return state.boot.settings;
-    if (state.publicBranding && state.publicBranding.branding) return state.publicBranding.branding;
-    return {
+    var base = {
       nama_aplikasi: 'CBT TKA SD 2027',
       nama_website: 'Portal Evaluasi & Survei SD',
       deskripsi_aplikasi: 'Computer Based Test Tes Kemampuan Akademik & Survei Lingkungan Belajar Sekolah Dasar',
-      identitas_sekolah: 'Sekolah Dasar Negeri',
+      identitas_sekolah: 'SD Negeri Nusantara 01',
+      logo_aplikasi_url: '',
+      logo_sekolah_url: '',
+      favicon_url: '',
       warna_utama: '#0F275C',
       warna_aksen: '#2563EB',
       mode_tampilan: 'light',
-      teks_footer: '© 2027 CBT TKA SD • Sistem Evaluasi Digital Sekolah Dasar'
+      teks_footer: '© 2027 CBT TKA SD • Sistem Evaluasi Digital Sekolah Dasar',
+      tahun_ajaran_aktif: '2026/2027'
     };
+    var cachedPub = (typeof ApiClient !== 'undefined' && ApiClient.getPublicBrandingCache) ? ApiClient.getPublicBrandingCache() : null;
+    if (state.boot && state.boot.settings) return Object.assign({}, base, state.boot.settings);
+    if (state.publicBranding && state.publicBranding.branding) return Object.assign({}, base, state.publicBranding.branding);
+    if (cachedPub) return Object.assign({}, base, cachedPub);
+    return base;
   }
 
   function applyBranding() {
     var s = getSettings();
+    if (typeof ApiClient !== 'undefined' && ApiClient.setPublicBrandingCache) {
+      if ((state.boot && state.boot.settings) || (state.publicBranding && state.publicBranding.branding)) {
+        ApiClient.setPublicBrandingCache({
+          nama_aplikasi: s.nama_aplikasi || '',
+          nama_website: s.nama_website || '',
+          deskripsi_aplikasi: s.deskripsi_aplikasi || '',
+          identitas_sekolah: s.identitas_sekolah || '',
+          logo_aplikasi_url: s.logo_aplikasi_url || '',
+          logo_sekolah_url: s.logo_sekolah_url || '',
+          favicon_url: s.favicon_url || '',
+          warna_utama: s.warna_utama || '#0F275C',
+          warna_aksen: s.warna_aksen || '#2563EB',
+          mode_tampilan: s.mode_tampilan || 'light',
+          teks_footer: s.teks_footer || '',
+          tahun_ajaran_aktif: s.tahun_ajaran_aktif || '2026/2027'
+        });
+      }
+    }
     var doc = document.documentElement;
     if (s.warna_utama) doc.style.setProperty('--brand-primary', s.warna_utama);
     if (s.warna_aksen) doc.style.setProperty('--brand-accent', s.warna_aksen);
@@ -284,11 +314,14 @@
     doc.setAttribute('data-theme', theme === 'dark' ? 'dark' : 'light');
 
     var titleEl = document.getElementById('pageTitle');
-    if (titleEl) titleEl.textContent = (s.nama_aplikasi || 'CBT TKA SD 2027') + ' — ' + (s.identitas_sekolah || '');
+    if (titleEl) titleEl.textContent = (s.nama_aplikasi || 'CBT TKA SD 2027') + (s.identitas_sekolah ? (' — ' + s.identitas_sekolah) : '');
     var descEl = document.getElementById('pageDesc');
     if (descEl && s.deskripsi_aplikasi) descEl.setAttribute('content', s.deskripsi_aplikasi);
     var favEl = document.getElementById('pageFavicon');
-    if (favEl && s.favicon_url) favEl.setAttribute('href', s.favicon_url);
+    if (favEl) {
+      if (s.favicon_url) favEl.setAttribute('href', s.favicon_url);
+      else if (DEFAULT_FAVICON_HREF) favEl.setAttribute('href', DEFAULT_FAVICON_HREF);
+    }
   }
 
   function toggleThemeMode() {
@@ -347,12 +380,13 @@
 
     var token = ApiClient.getToken();
     if (!token) {
+      applyBranding();
       renderLoginScreen();
       ApiClient.publicConfig().then(function (pub) {
         if (pub) {
           state.publicBranding = pub;
           applyBranding();
-          if (!ApiClient.getToken()) renderLoginScreen();
+          if (!ApiClient.getToken()) updateLoginBrandingDom();
         }
       });
       return;
@@ -393,131 +427,296 @@
   // ============================================
   // HALAMAN 1: LOGIN & PAKSA GANTI SANDI SEMENTARA
   // ============================================
+  function setLoginLogoElement(boxEl, appName, logoUrl) {
+    if (!boxEl) return;
+    var url = String(logoUrl || '').trim();
+    var words = String(appName || '').trim().split(/\s+/).filter(Boolean);
+    var letters = words.map(function (w) { return w.replace(/[^A-Za-z0-9]/g, '').charAt(0); }).join('').toUpperCase().slice(0, 3) || 'TKA';
+
+    if (!url) {
+      boxEl.innerHTML = '';
+      boxEl.textContent = letters;
+      boxEl.classList.add('is-fallback');
+      return;
+    }
+
+    var curImg = boxEl.querySelector('img');
+    if (curImg && curImg.getAttribute('src') === url) {
+      curImg.alt = 'Logo ' + (appName || 'Aplikasi');
+      return;
+    }
+
+    boxEl.innerHTML = '';
+    boxEl.classList.remove('is-fallback');
+    var img = document.createElement('img');
+    img.src = url;
+    img.alt = 'Logo ' + (appName || 'Aplikasi');
+    img.onerror = function () {
+      boxEl.innerHTML = '';
+      boxEl.textContent = letters;
+      boxEl.classList.add('is-fallback');
+    };
+    boxEl.appendChild(img);
+  }
+
+  function updateLoginBrandingDom() {
+    var s = getSettings();
+    setLoginLogoElement(document.getElementById('loginLogoBox'), s.nama_aplikasi, s.logo_aplikasi_url);
+
+    var elSch = document.getElementById('loginSchoolName');
+    if (elSch) elSch.textContent = s.identitas_sekolah || '';
+    var elApp = document.getElementById('loginAppName');
+    if (elApp) elApp.textContent = s.nama_aplikasi || '';
+    var elTag = document.getElementById('loginWebsiteTag');
+    if (elTag) {
+      var tagTxt = String(s.nama_website || '').trim();
+      elTag.textContent = tagTxt;
+      elTag.style.display = tagTxt ? '' : 'none';
+    }
+    var elDesc = document.getElementById('loginAppDesc');
+    if (elDesc) elDesc.textContent = s.deskripsi_aplikasi || '';
+    var elYear = document.getElementById('loginYearMeta');
+    if (elYear) {
+      var parts = [];
+      if (s.nama_website) parts.push(s.nama_website);
+      if (s.tahun_ajaran_aktif) parts.push('Tahun Ajaran ' + s.tahun_ajaran_aktif);
+      elYear.textContent = parts.join(' • ');
+    }
+    var elFoot = document.getElementById('loginFooterText');
+    if (elFoot) elFoot.textContent = s.teks_footer || '';
+  }
+
   function renderLoginScreen(bannerErr) {
     stopBackgroundTimers();
     destroyCharts();
     var s = getSettings();
     var hasConfig = !!ApiClient.getGasUrl();
-    var savedUser = ApiClient.getSavedUsername();
-    var remActive = ApiClient.isRememberActive() || !!savedUser;
 
     root.innerHTML =
       '<div class="login-shell">' +
         '<div class="login-grid">' +
-          '<div class="login-hero">' +
-            '<div>' +
-              '<div class="login-brand-row mb-16">' +
-                '<div class="login-brand-logo">' +
-                  (s.logo_aplikasi_url ? '<img src="' + esc(s.logo_aplikasi_url) + '" alt="Logo">' : 'TKA') +
-                '</div>' +
-                '<div>' +
-                  '<div style="font-size:12px;opacity:.82;text-transform:uppercase;letter-spacing:.08em">' + esc(s.identitas_sekolah || 'Sekolah Dasar') + '</div>' +
-                  '<h2 style="font-size:20px;font-weight:800">' + esc(s.nama_aplikasi || 'CBT TKA SD 2027') + '</h2>' +
+          '<section class="login-hero" aria-label="Informasi Aplikasi">' +
+            '<div class="login-hero-top">' +
+              '<div class="login-brand-row">' +
+                '<div class="login-brand-logo" id="loginLogoBox"></div>' +
+                '<div class="login-brand-meta">' +
+                  '<div class="login-school-lbl" id="loginSchoolName">' + esc(s.identitas_sekolah || '') + '</div>' +
+                  '<h2 class="login-app-title" id="loginAppName">' + esc(s.nama_aplikasi || '') + '</h2>' +
+                  '<div class="login-web-tag" id="loginWebsiteTag" style="' + (s.nama_website ? '' : 'display:none') + '">' + esc(s.nama_website || '') + '</div>' +
                 '</div>' +
               '</div>' +
-              '<p style="font-size:14px;opacity:.92;margin:0">' + esc(s.deskripsi_aplikasi || '') + '</p>' +
+              '<p class="login-hero-desc" id="loginAppDesc">' + esc(s.deskripsi_aplikasi || '') + '</p>' +
               '<div class="login-ann-list">' +
-                '<div class="login-ann-item"><strong>📘 Evaluasi TKA SD 2027</strong><span>Bahasa Indonesia &amp; Matematika dengan timer otomatis, koreksi instan, dan simulasi guru.</span></div>' +
-                '<div class="login-ann-item"><strong>🛡️ Survei Lingkungan Belajar</strong><span>Modul survei digital terpisah dengan jaminan kerahasiaan responden.</span></div>' +
-                '<div class="login-ann-item"><strong>🧭 Cara Penggunaan Singkat</strong><span>1) Masuk dengan akun Anda • 2) Guru aktifkan token &amp; coba simulasi • 3) Siswa kerjakan ujian &amp; lihat hasil.</span></div>' +
+                '<div class="login-ann-item">' +
+                  '<div class="login-ann-ico"><i data-lucide="book-open" aria-hidden="true"></i></div>' +
+                  '<div class="login-ann-body"><strong>Evaluasi TKA SD</strong><span>Latihan &amp; simulasi Bahasa Indonesia dan Matematika dengan timer otomatis serta koreksi instan.</span></div>' +
+                '</div>' +
+                '<div class="login-ann-item">' +
+                  '<div class="login-ann-ico"><i data-lucide="shield-check" aria-hidden="true"></i></div>' +
+                  '<div class="login-ann-body"><strong>Survei Lingkungan Belajar</strong><span>Modul survei digital terpisah dengan penyimpanan aman dan jaminan kerahasiaan responden.</span></div>' +
+                '</div>' +
+                '<div class="login-ann-item">' +
+                  '<div class="login-ann-ico"><i data-lucide="key-round" aria-hidden="true"></i></div>' +
+                  '<div class="login-ann-body"><strong>Panduan &amp; Token Ujian</strong><span>Masuk dengan Username/NISN, lalu masukkan Token Ujian dari Guru/Pengawas setelah login untuk memulai ujian.</span></div>' +
+                '</div>' +
               '</div>' +
             '</div>' +
-            '<div style="font-size:12px;opacity:.75">' + esc(s.nama_website || '') + ' • Tahun Ajaran ' + esc(s.tahun_ajaran_aktif || '2026/2027') + '</div>' +
-          '</div>' +
-          '<div class="login-form-pane">' +
-            '<h1 style="font-size:24px;font-weight:800;margin-bottom:6px">Masuk ke Portal</h1>' +
-            '<p class="text-muted mb-20">Gunakan Username / NISN dan kata sandi akun Anda.</p>' +
-            (!hasConfig ? '<div class="badge badge-warn mb-16" style="padding:10px 14px;border-radius:10px;white-space:normal">⚠️ <b>GAS_URL</b> di <code>js/config.js</code> belum diisi. Isi URL Web App Apps Script terlebih dahulu.</div>' : '') +
-            (bannerErr ? '<div class="badge badge-bad mb-16" style="padding:10px 14px;border-radius:10px;white-space:normal">' + esc(bannerErr) + '</div>' : '') +
-            '<form id="loginForm">' +
-              '<div class="field"><label for="loginUser">Username / NISN</label><input class="input" id="loginUser" value="' + esc(savedUser) + '" placeholder="Masukkan NISN atau username" required autocomplete="username"></div>' +
-              renderPasswordField('loginPass', 'Kata Sandi', 'Masukkan kata sandi', 'required autocomplete="current-password"') +
-              '<div class="row between mb-16" style="gap:8px;flex-wrap:wrap">' +
-                '<label style="display:flex;align-items:center;gap:6px;margin:0;font-size:13px;font-weight:500;cursor:pointer">' +
-                  '<input type="checkbox" id="loginRemember" ' + (remActive ? 'checked' : '') + '> Ingat saya di perangkat ini' +
-                '</label>' +
-                '<button type="button" id="btnForgotPw" style="background:none;border:0;padding:0;color:var(--brand);font-size:13px;font-weight:600;cursor:pointer">Lupa Kata Sandi?</button>' +
+            '<div class="login-hero-foot" id="loginYearMeta"></div>' +
+          '</section>' +
+          '<section class="login-form-pane" aria-label="Formulir Masuk">' +
+            '<div class="login-form-head">' +
+              '<h1>Masuk ke Portal</h1>' +
+              '<p class="text-muted">Gunakan Username / NISN dan kata sandi akun Anda.</p>' +
+            '</div>' +
+            (!hasConfig ? '<div class="login-alert is-network mb-16" role="alert"><i data-lucide="wifi-off" aria-hidden="true"></i><div><b>Konfigurasi Belum Lengkap:</b> Isi <code>GAS_URL</code> di <code>js/config.js</code> terlebih dahulu.</div></div>' : '') +
+            (bannerErr ? '<div class="login-alert is-auth mb-16" role="alert"><i data-lucide="alert-circle" aria-hidden="true"></i><div>' + esc(bannerErr) + '</div></div>' : '') +
+            '<form id="loginForm" novalidate>' +
+              '<div class="field"><label for="loginUser">Username / NISN</label><input class="input" id="loginUser" value="" placeholder="Masukkan NISN siswa atau username guru" required autocomplete="username"></div>' +
+              renderPasswordField('loginPass', 'Kata Sandi', 'Masukkan kata sandi akun Anda', 'required autocomplete="current-password"') +
+              '<div id="loginCapsWarn" class="login-caps-hint hidden" role="status" aria-live="polite">' +
+                '<i data-lucide="arrow-big-up" aria-hidden="true"></i>' +
+                '<span>Caps Lock aktif — perhatikan huruf besar dan kecil pada kata sandi.</span>' +
               '</div>' +
-              '<div id="loginErr" class="field-err mb-12"></div>' +
-              '<button class="btn btn-primary btn-lg" id="loginBtn" type="submit" style="width:100%">Masuk Sekarang</button>' +
+              '<div class="login-options-row">' +
+                '<label class="login-remember-lbl" for="loginRemember">' +
+                  '<input type="checkbox" id="loginRemember"> <span>Ingat saya di perangkat ini</span>' +
+                '</label>' +
+                '<button type="button" id="btnForgotPw" class="login-forgot-btn">Lupa Kata Sandi?</button>' +
+              '</div>' +
+              '<div id="loginErr" class="login-alert hidden" role="alert" aria-live="assertive"></div>' +
+              '<button class="btn btn-primary btn-lg login-submit-btn" id="loginBtn" type="submit" aria-busy="false">Masuk Sekarang</button>' +
             '</form>' +
-          '</div>' +
+          '</section>' +
         '</div>' +
-        '<div class="login-footer">' + esc(s.teks_footer || '') + '</div>' +
+        '<div class="login-footer" id="loginFooterText">' + esc(s.teks_footer || '') + '</div>' +
       '</div>';
 
+    updateLoginBrandingDom();
     bindPasswordToggles(root);
+    refreshIcons();
+
+    var userInp = document.getElementById('loginUser');
+    var passInp = document.getElementById('loginPass');
+    var remChk = document.getElementById('loginRemember');
+    var capsEl = document.getElementById('loginCapsWarn');
+    var errEl = document.getElementById('loginErr');
+    var btn = document.getElementById('loginBtn');
+    var isSubmitting = false;
+
+    if (userInp) userInp.value = '';
+    if (passInp) passInp.value = '';
+    if (remChk) remChk.checked = false;
+
+    function showLoginAlert(msg, kind) {
+      if (!errEl) return;
+      if (!msg) {
+        errEl.className = 'login-alert hidden';
+        errEl.innerHTML = '';
+        return;
+      }
+      var isNet = (kind === 'network');
+      errEl.className = 'login-alert ' + (isNet ? 'is-network' : 'is-auth');
+      errEl.innerHTML = '<i data-lucide="' + (isNet ? 'wifi-off' : 'alert-circle') + '" aria-hidden="true"></i><div>' + esc(msg) + '</div>';
+      refreshIcons();
+    }
+
+    function updateCapsIndicator(ev) {
+      if (!capsEl) return;
+      var active = !!(ev && typeof ev.getModifierState === 'function' && ev.getModifierState('CapsLock'));
+      capsEl.classList.toggle('hidden', !active);
+    }
+
+    if (passInp) {
+      passInp.addEventListener('keydown', updateCapsIndicator);
+      passInp.addEventListener('keyup', updateCapsIndicator);
+      passInp.addEventListener('focus', updateCapsIndicator);
+      passInp.addEventListener('blur', function () {
+        if (capsEl) capsEl.classList.add('hidden');
+      });
+    }
 
     document.getElementById('btnForgotPw').onclick = openForgotPasswordModal;
 
     document.getElementById('loginForm').onsubmit = async function (e) {
       e.preventDefault();
-      var btn = document.getElementById('loginBtn');
-      var errEl = document.getElementById('loginErr');
-      var uname = document.getElementById('loginUser').value.trim();
-      var remember = !!document.getElementById('loginRemember').checked;
-      errEl.textContent = '';
-      btn.disabled = true;
-      btn.textContent = 'Memverifikasi...';
+      if (isSubmitting) return;
 
-      var res = await ApiClient.call('login', {
-        username: uname,
-        password: document.getElementById('loginPass').value,
-        rememberMe: remember
-      });
+      var uname = userInp ? userInp.value.trim() : '';
+      var pwd = passInp ? passInp.value : '';
+      var remember = !!(remChk && remChk.checked);
 
-      btn.disabled = false;
-      btn.textContent = 'Masuk Sekarang';
-
-      if (!res.success) {
-        errEl.textContent = res.message || 'Login gagal.';
+      if (!uname || !pwd) {
+        showLoginAlert('Masukkan Username / NISN dan kata sandi Anda.', 'auth');
+        if (!uname && userInp) userInp.focus();
+        else if (!pwd && passInp) passInp.focus();
         return;
       }
-      ApiClient.setSavedUsername(remember ? uname : '');
+
+      isSubmitting = true;
+      showLoginAlert('');
+      btn.disabled = true;
+      btn.setAttribute('aria-busy', 'true');
+      btn.innerHTML = '<span class="login-btn-spin" aria-hidden="true"></span><span>Memverifikasi Akun...</span>';
+
+      var res;
+      try {
+        res = await ApiClient.call('login', {
+          username: uname,
+          password: pwd,
+          rememberMe: remember
+        });
+      } catch (callErr) {
+        res = { success: false, code: 'NETWORK', message: 'Tidak dapat terhubung ke server aplikasi. Periksa koneksi internet Anda.' };
+      }
+
+      if (!res || !res.success) {
+        isSubmitting = false;
+        btn.disabled = false;
+        btn.setAttribute('aria-busy', 'false');
+        btn.textContent = 'Masuk Sekarang';
+
+        var code = res && res.code;
+        var isNetErr = (code === 'OFFLINE' || code === 'NETWORK' || code === 'SERVER_ERROR' || code === 'NO_CONFIG');
+        showLoginAlert(
+          (res && res.message) ? res.message : 'Autentikasi gagal. Periksa kembali Username/NISN dan kata sandi Anda.',
+          isNetErr ? 'network' : 'auth'
+        );
+        return;
+      }
+
+      if (passInp) passInp.value = '';
+      ApiClient.setSavedUsername('');
       ApiClient.setToken(res.data.token, remember);
       toast('Selamat datang, ' + res.data.user.nama + '!');
-      await refreshBoot(false);
+      var okBoot = await refreshBoot(false);
+      if (!okBoot) {
+        isSubmitting = false;
+      }
     };
   }
 
   function openForgotPasswordModal() {
+    var typedUser = ((document.getElementById('loginUser') || {}).value || '').trim();
     openModal(
       'Bantuan Lupa Kata Sandi',
       '<div class="badge badge-info mb-16" style="padding:10px 14px;border-radius:10px;white-space:normal;display:flex">' +
-        'Demi keamanan akun ujian, kata sandi hanya di-reset oleh Guru sekolah Anda (untuk Siswa) atau Admin Pusat (untuk Guru). Kirim permintaan di bawah agar muncul notifikasi reset 1-klik di dashboard Guru/Admin.' +
+        'Demi keamanan akun ujian, kata sandi hanya di-reset oleh Guru sekolah Anda (untuk Siswa) atau Admin Pusat (untuk Guru). Kirim permintaan di bawah agar muncul notifikasi reset di dashboard Guru/Admin.' +
       '</div>' +
-      '<form id="forgotPwForm">' +
-        '<div class="field"><label>Username / NISN Akun</label><input class="input" id="fpUser" value="' + esc((document.getElementById('loginUser') || {}).value || '') + '" placeholder="Contoh: 20270001 atau guru_sd01" required></div>' +
+      '<form id="forgotPwForm" novalidate>' +
+        '<div class="field"><label for="fpUser">Username / NISN Akun</label><input class="input" id="fpUser" value="' + esc(typedUser) + '" placeholder="Contoh: 20270001 atau guru_sd01" required></div>' +
         '<div class="grid-2">' +
-          '<div class="field"><label>Nama Lengkap</label><input class="input" id="fpNama" placeholder="Nama lengkap Anda" required></div>' +
-          '<div class="field"><label>Peran Akun</label><select class="select" id="fpPeran"><option value="Siswa">Siswa</option><option value="Guru">Guru</option></select></div>' +
+          '<div class="field"><label for="fpNama">Nama Lengkap</label><input class="input" id="fpNama" placeholder="Nama lengkap Anda" required></div>' +
+          '<div class="field"><label for="fpPeran">Peran Akun</label><select class="select" id="fpPeran"><option value="Siswa">Siswa</option><option value="Guru">Guru</option></select></div>' +
         '</div>' +
-        '<div class="field"><label>Keterangan / Nama Sekolah / Kelas (Opsional)</label><input class="input" id="fpCat" placeholder="Contoh: Kelas 6A SD Nusantara, lupa sandi"></div>' +
-        '<div id="fpResult" class="mb-12"></div>' +
+        '<div class="field"><label for="fpCat">Keterangan / Nama Sekolah / Kelas (Opsional)</label><input class="input" id="fpCat" placeholder="Contoh: Kelas 6A SD Nusantara, lupa sandi"></div>' +
+        '<div id="fpResult" class="mb-12" role="status" aria-live="polite"></div>' +
         '<button class="btn btn-primary" id="fpSubmitBtn" type="submit" style="width:100%">Kirim Permintaan Reset Sandi</button>' +
       '</form>',
       null,
       false
     );
 
+    var fpBusy = false;
     document.getElementById('forgotPwForm').onsubmit = async function (e) {
       e.preventDefault();
+      if (fpBusy) return;
+      var uname = document.getElementById('fpUser').value.trim();
+      var nama = document.getElementById('fpNama').value.trim();
       var btn = document.getElementById('fpSubmitBtn');
       var out = document.getElementById('fpResult');
+      if (!uname || !nama) {
+        out.innerHTML = '<div class="login-alert is-auth" style="margin-bottom:0"><i data-lucide="alert-circle" aria-hidden="true"></i><div>Username/NISN dan Nama Lengkap wajib diisi.</div></div>';
+        refreshIcons();
+        return;
+      }
+
+      fpBusy = true;
       btn.disabled = true;
-      btn.textContent = 'Mengirim...';
-      var res = await ApiClient.call('requestPasswordHelp', {
-        username_nisn: document.getElementById('fpUser').value.trim(),
-        nama_lengkap: document.getElementById('fpNama').value.trim(),
-        peran: document.getElementById('fpPeran').value,
-        catatan: document.getElementById('fpCat').value.trim()
-      });
+      btn.innerHTML = '<span class="login-btn-spin" aria-hidden="true"></span><span>Mengirim Permintaan...</span>';
+      out.innerHTML = '';
+
+      var res;
+      try {
+        res = await ApiClient.call('requestPasswordHelp', {
+          username_nisn: uname,
+          nama_lengkap: nama,
+          peran: document.getElementById('fpPeran').value,
+          catatan: document.getElementById('fpCat').value.trim()
+        });
+      } catch (err) {
+        res = { success: false, code: 'NETWORK', message: 'Tidak dapat terhubung ke server aplikasi.' };
+      }
+
+      fpBusy = false;
       btn.disabled = false;
       btn.textContent = 'Kirim Permintaan Reset Sandi';
-      if (res.success) {
-        out.innerHTML = '<div class="badge badge-ok" style="padding:10px 14px;border-radius:10px;white-space:normal">' + esc(res.message) + '</div>';
+
+      if (res && res.success) {
+        out.innerHTML = '<div class="badge badge-ok" style="padding:10px 14px;border-radius:10px;white-space:normal;display:flex">' + esc(res.message) + '</div>';
       } else {
-        out.innerHTML = '<div class="badge badge-bad" style="padding:10px 14px;border-radius:10px;white-space:normal">' + esc(res.message || 'Gagal mengirim permintaan.') + '</div>';
+        var isNet = res && (res.code === 'OFFLINE' || res.code === 'NETWORK' || res.code === 'SERVER_ERROR' || res.code === 'NO_CONFIG');
+        out.innerHTML = '<div class="login-alert ' + (isNet ? 'is-network' : 'is-auth') + '" style="margin-bottom:0"><i data-lucide="' + (isNet ? 'wifi-off' : 'alert-circle') + '" aria-hidden="true"></i><div>' + esc((res && res.message) || 'Gagal mengirim permintaan.') + '</div></div>';
+        refreshIcons();
       }
     };
   }
@@ -844,11 +1043,17 @@
     document.getElementById('logoutBtn').onclick = async function () {
       if (!confirmLeaveUnsaved()) return;
       hideSbTooltip();
+      var lastSettings = (state.boot && state.boot.settings) ? Object.assign({}, state.boot.settings) : null;
       await ApiClient.call('logout', {});
       ApiClient.setToken('');
       ApiClient.setBootCache(null);
       state.boot = null;
       state.brandDraft = null;
+      state.userLogsCache = null;
+      if (lastSettings) {
+        state.publicBranding = { branding: lastSettings };
+      }
+      applyBranding();
       renderLoginScreen();
     };
 

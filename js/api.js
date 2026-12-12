@@ -9,6 +9,7 @@ window.ApiClient = (function () {
   var BOOT_CACHE_KEY = 'cbt_tka_2027_boot_cache';
   var REMEMBER_USER_KEY = 'cbt_tka_2027_saved_user';
   var REMEMBER_MODE_KEY = 'cbt_tka_2027_remember_mode';
+  var PUBLIC_BRAND_CACHE_KEY = 'cbt_tka_2027_public_branding';
   var _inflight = {};
   var _writeEpoch = 0;
 
@@ -20,8 +21,18 @@ window.ApiClient = (function () {
     return url;
   }
 
+  function hasPersistentToken() {
+    try { return !!localStorage.getItem(TOKEN_KEY); } catch (e) { return false; }
+  }
+
   function isRememberActive() {
-    try { return localStorage.getItem(REMEMBER_MODE_KEY) !== '0'; } catch (e) { return true; }
+    try {
+      var mode = localStorage.getItem(REMEMBER_MODE_KEY);
+      if (mode === '1') return true;
+      if (mode === '0') return false;
+      // Pertahankan kompatibilitas sesi persisten lama yang sudah memiliki token valid di localStorage
+      return hasPersistentToken();
+    } catch (e) { return false; }
   }
 
   function getToken() {
@@ -30,11 +41,12 @@ window.ApiClient = (function () {
 
   function setToken(t, remember) {
     try {
-      if (remember !== undefined) {
-        localStorage.setItem(REMEMBER_MODE_KEY, remember ? '1' : '0');
-      }
       if (t) {
-        if (isRememberActive()) {
+        if (remember !== undefined) {
+          localStorage.setItem(REMEMBER_MODE_KEY, remember ? '1' : '0');
+        }
+        var persist = (remember !== undefined) ? !!remember : isRememberActive();
+        if (persist) {
           localStorage.setItem(TOKEN_KEY, t);
           sessionStorage.removeItem(TOKEN_KEY);
         } else {
@@ -44,18 +56,32 @@ window.ApiClient = (function () {
       } else {
         localStorage.removeItem(TOKEN_KEY);
         sessionStorage.removeItem(TOKEN_KEY);
+        localStorage.removeItem(REMEMBER_MODE_KEY);
+        localStorage.removeItem(REMEMBER_USER_KEY);
       }
     } catch (e) {}
   }
 
   function getSavedUsername() {
-    try { return localStorage.getItem(REMEMBER_USER_KEY) || ''; } catch (e) { return ''; }
+    return '';
   }
 
-  function setSavedUsername(u) {
+  function setSavedUsername() {
+    try { localStorage.removeItem(REMEMBER_USER_KEY); } catch (e) {}
+  }
+
+  function getPublicBrandingCache() {
     try {
-      if (u) localStorage.setItem(REMEMBER_USER_KEY, String(u));
-      else localStorage.removeItem(REMEMBER_USER_KEY);
+      var raw = localStorage.getItem(PUBLIC_BRAND_CACHE_KEY);
+      return raw ? JSON.parse(raw) : null;
+    } catch (e) { return null; }
+  }
+
+  function setPublicBrandingCache(brandingObj) {
+    try {
+      if (brandingObj && typeof brandingObj === 'object') {
+        localStorage.setItem(PUBLIC_BRAND_CACHE_KEY, JSON.stringify(brandingObj));
+      }
     } catch (e) {}
   }
 
@@ -99,7 +125,10 @@ window.ApiClient = (function () {
   async function rawPost(action, data) {
     var url = getGasUrl();
     if (!url) {
-      return { success: false, message: 'Konfigurasi belum lengkap: isi GAS_URL di js/config.js terlebih dahulu.', code: 'NO_CONFIG' };
+      return { success: false, message: 'Konfigurasi server belum diisi: periksa GAS_URL di js/config.js.', code: 'NO_CONFIG' };
+    }
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      return { success: false, message: 'Koneksi internet terputus. Periksa jaringan Anda lalu coba lagi.', code: 'OFFLINE' };
     }
     try {
       var res = await fetch(url, {
@@ -111,14 +140,29 @@ window.ApiClient = (function () {
           data: data || {}
         })
       });
-      var json = await res.json();
+      if (!res.ok) {
+        return { success: false, message: 'Server merespons dengan gangguan (HTTP ' + res.status + '). Coba beberapa saat lagi.', code: 'SERVER_ERROR' };
+      }
+      var json;
+      try {
+        json = await res.json();
+      } catch (parseErr) {
+        return { success: false, message: 'Respons server tidak dapat dibaca. Coba beberapa saat lagi.', code: 'SERVER_ERROR' };
+      }
       if (!json.success && /Sesi berakhir|tidak valid/i.test(json.message || '')) {
         setToken('');
         setBootCache(null);
       }
       return json;
     } catch (err) {
-      return { success: false, message: 'Gagal terhubung ke server GAS: ' + (err.message || err), code: 'NETWORK' };
+      var offlineNow = (typeof navigator !== 'undefined' && navigator.onLine === false);
+      return {
+        success: false,
+        message: offlineNow
+          ? 'Koneksi internet terputus saat menghubungi server. Periksa jaringan Anda.'
+          : 'Tidak dapat terhubung ke server aplikasi. Periksa koneksi internet atau coba beberapa saat lagi.',
+        code: offlineNow ? 'OFFLINE' : 'NETWORK'
+      };
     }
   }
 
@@ -147,6 +191,8 @@ window.ApiClient = (function () {
     isRememberActive: isRememberActive,
     getSavedUsername: getSavedUsername,
     setSavedUsername: setSavedUsername,
+    getPublicBrandingCache: getPublicBrandingCache,
+    setPublicBrandingCache: setPublicBrandingCache,
     getBootCache: getBootCache,
     setBootCache: setBootCache,
     publicConfig: publicConfig,
