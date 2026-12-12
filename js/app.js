@@ -5435,81 +5435,477 @@
   }
 
   // ============================================
-  // HALAMAN PANDUAN PENGGUNAAN (PER PERAN)
+  // HALAMAN PANDUAN PENGGUNAAN (RUANG ADYNA HELP CENTER)
   // ============================================
   function renderPanduanPage(c) {
     var role = (state.boot && state.boot.user && state.boot.user.role) || 'Siswa';
+    var verTxt = (state.boot && state.boot.version) ? ('v' + state.boot.version) : 'v1.0.0';
     var defaultTab = role === 'Super Admin' ? 'admin' : (role === 'Guru' ? 'guru' : 'siswa');
     var activeTab = state.subTab.panduan || defaultTab;
 
-    var tabs = [];
-    if (role === 'Super Admin') tabs.push({ id: 'admin', label: 'Panduan Admin Pusat' });
-    tabs.push({ id: 'guru', label: 'Panduan Guru / Sekolah' });
-    tabs.push({ id: 'siswa', label: 'Panduan Siswa Peserta' });
-    if (!tabs.some(function (t) { return t.id === activeTab; })) activeTab = tabs[0].id;
+    var roleDefs = [];
+    if (role === 'Super Admin') {
+      roleDefs.push({
+        id: 'admin',
+        title: 'Panduan Admin Pusat',
+        icon: 'shield-check',
+        desc: 'Susun bank soal pusat, daftarkan sekolah pembeli, serta pantau sesi nasional & pencadangan.',
+        scopeLabel: 'Admin Pusat',
+        steps: [
+          {
+            num: 1,
+            category: 'Bank Soal & Paket',
+            icon: 'layers',
+            title: 'Susun Paket Try Out & Prediksi TKA Pusat',
+            desc: 'Buka menu <b>Paket &amp; Soal Ujian</b>, klik <b>+ Buat Paket Baru</b> (Try Out 1–3 / Prediksi TKA 1–5), lalu input manual atau impor massal soal menggunakan <b>Template Word (.docx)</b> (paling mudah untuk soal &amp; opsi A–D bergambar) atau <b>Template Excel (.xlsx)</b> serta tempel gambar langsung (<code>Ctrl + V</code>).',
+            route: 'paket_ujian',
+            btnText: 'Kelola Paket Pusat'
+          },
+          {
+            num: 2,
+            category: 'Sekolah & Akun Guru',
+            icon: 'building-2',
+            title: 'Daftarkan Sekolah Pembeli & Akun Guru',
+            desc: 'Buka <b>Pengaturan &amp; Branding &rarr; B. Akun &amp; Keamanan</b> lalu tambah akun <b>Guru</b> dengan nama sekolahnya. Setiap sekolah otomatis terisolasi (siswa dan jadwal hanya terlihat di sekolah tersebut).',
+            route: 'pengaturan',
+            subTabProp: 'pengaturan',
+            subTabVal: 'akun',
+            btnText: 'Kelola Akun'
+          },
+          {
+            num: 3,
+            category: 'Monitoring, Survei & Backup',
+            icon: 'activity',
+            title: 'Pantau Sekolah Nasional, Survei & Backup',
+            desc: 'Gunakan <b>Monitoring Ujian</b> untuk memantau sesi per sekolah atau nasional, kelola <b>Survei Lingkungan Belajar</b>, dan lakukan pencadangan berkala di tab <b>F. Backup &amp; Pemulihan</b>.',
+            route: 'proktor',
+            btnText: 'Monitoring Nasional'
+          }
+        ]
+      });
+    }
+    roleDefs.push({
+      id: 'guru',
+      title: 'Panduan Guru / Sekolah',
+      icon: 'graduation-cap',
+      desc: 'Kelola akun siswa sekolah, coba simulasi soal, atur jadwal/token, pantau ujian & rekap nilai.',
+      scopeLabel: 'Guru / Sekolah',
+      steps: [
+        {
+          num: 1,
+          category: 'Manajemen Siswa',
+          icon: 'users',
+          title: 'Tambah atau Impor Data Siswa Sekolah',
+          desc: 'Buka menu <b>Siswa Sekolah</b> lalu klik <b>+ Tambah Siswa</b> atau <b>Impor Excel Siswa</b>. Unduh dan bagikan slip kata sandi sementara kepada siswa (wajib diganti saat login pertama).',
+          route: 'kelola_siswa',
+          btnText: 'Buka Siswa Sekolah'
+        },
+        {
+          num: 2,
+          category: 'Simulasi Guru',
+          icon: 'play-circle',
+          title: 'Coba Soal di Mode Simulasi Guru',
+          desc: 'Buka menu <b>Paket &amp; Simulasi Ujian</b>, pilih Try Out atau Prediksi TKA, lalu klik <b>Coba Kerjakan Soal (Simulasi Guru)</b>. Skor simulasi terpisah dari nilai siswa dan langsung menampilkan kunci &amp; pembahasan.',
+          route: 'paket_ujian',
+          btnText: 'Coba Simulasi'
+        },
+        {
+          num: 3,
+          category: 'Jadwal & Token',
+          icon: 'key-round',
+          title: 'Atur Jadwal, Token & Aturan Kerjakan Ulang',
+          desc: 'Di tab <b>2. Jadwal, Token &amp; Aturan Sekolah</b>, ubah Status menjadi <b>Aktif</b>, atur durasi &amp; jam jadwal, serta pilih apakah siswa <b>Wajib Token</b> dan boleh <b>Kerjakan Ulang</b>.',
+          route: 'paket_ujian',
+          btnText: 'Atur Token'
+        },
+        {
+          num: 4,
+          category: 'Monitoring Live',
+          icon: 'monitor-check',
+          title: 'Pantau Ujian, Jam Login & Cegah Kecurangan di Rumah',
+          desc: 'Buka menu <b>Monitoring Ujian</b>. Klik <b>Mode Proyektor</b> agar token mudah dibaca kelas. Pantau kolom <b>Login Terakhir</b>, <b>Riwayat &amp; Durasi</b>, dan klik <b>Detail Riwayat</b> untuk memeriksa apakah siswa mengakses ujian dari rumah. Gunakan tombol <b>Tutup Sesi</b> setelah jam ujian berakhir.',
+          route: 'proktor',
+          btnText: 'Buka Monitoring'
+        },
+        {
+          num: 5,
+          category: 'Akun & Rekap Nilai',
+          icon: 'bar-chart-3',
+          title: 'Bantu Siswa Lupa Kata Sandi & Rekap Nilai',
+          desc: 'Jika ada siswa mengirim permohonan lupa sandi, notifikasi kuning akan muncul otomatis—klik <b>Buat Sandi Sementara</b>. Setelah selesai, unduh rekap nilai ke Excel/PDF di menu <b>Rekap &amp; Grafik</b>.',
+          route: 'laporan',
+          btnText: 'Buka Rekap'
+        }
+      ]
+    });
+    roleDefs.push({
+      id: 'siswa',
+      title: 'Panduan Siswa Peserta',
+      icon: 'user-check',
+      desc: 'Masuk ke portal dengan aman, mulai ujian TKA ber-token, kerjakan dengan fitur simpan otomatis & cek nilai.',
+      scopeLabel: 'Siswa Peserta',
+      steps: [
+        {
+          num: 1,
+          category: 'Akun & Keamanan',
+          icon: 'shield',
+          title: 'Masuk Portal & Keamanan Akun',
+          desc: 'Login menggunakan Username / NISN dan kata sandi. Centang <b>Ingat saya di perangkat ini</b> hanya di HP/laptop pribadi. Jika lupa kata sandi, klik <b>Lupa Kata Sandi?</b> di halaman depan untuk mengirim pemberitahuan ke Guru.',
+          route: 'profil',
+          btnText: 'Profil & Sandi'
+        },
+        {
+          num: 2,
+          category: 'Persiapan Ujian',
+          icon: 'file-edit',
+          title: 'Pilih Paket & Mulai Ujian TKA',
+          desc: 'Buka menu <b>Ujian TKA</b>. Klik <b>Mulai Ujian</b> dan masukkan 6 digit Token dari Guru (bila paket mewajibkan token).',
+          route: 'ujian_siswa',
+          btnText: 'Buka Ujian TKA'
+        },
+        {
+          num: 3,
+          category: 'Pelaksanaan CBT',
+          icon: 'clock',
+          title: 'Kerjakan Soal dengan Tenang',
+          desc: 'Jawaban otomatis tersimpan tiap berpindah soal maupun secara berkala. Gunakan tombol <b>Tandai Ragu-Ragu</b> dan panel navigasi nomor di kanan. Jangan berpindah tab browser saat ujian berlangsung.',
+          route: '',
+          btnText: ''
+        },
+        {
+          num: 4,
+          category: 'Hasil & Survei',
+          icon: 'award',
+          title: 'Kerjakan Ulang & Lihat Hasil Nilai',
+          desc: 'Setelah klik <b>Selesai &amp; Kumpulkan</b>, jika Guru mengizinkan latihan ulang maka tombol <b>Kerjakan Ulang</b> akan tersedia. Cek riwayat nilai di menu <b>Hasil Nilai</b> dan isi <b>Survei Lingkungan</b>.',
+          route: 'laporan',
+          btnText: 'Lihat Hasil Nilai'
+        }
+      ]
+    });
 
-    function stepCard(num, title, desc, btnRoute, btnText) {
-      return '<div class="card mb-12" style="padding:14px">' +
-        '<div class="row between" style="gap:10px;flex-wrap:wrap">' +
-          '<div class="row" style="gap:12px;align-items:flex-start">' +
-            '<div style="min-width:30px;height:30px;border-radius:10px;background:var(--brand-accent);color:#fff;display:flex;align-items:center;justify-content:center;font-weight:800">' + num + '</div>' +
-            '<div><strong>' + title + '</strong><p class="text-sm text-muted" style="margin:4px 0 0">' + desc + '</p></div>' +
+    if (!roleDefs.some(function (t) { return t.id === activeTab; })) {
+      activeTab = roleDefs[0].id;
+    }
+    state.subTab.panduan = activeTab;
+
+    var faqs = [
+      {
+        idx: 0,
+        q: '1. Bagaimana cara mengetahui jika siswa membuka ujian dari rumah di luar jam kelas?',
+        a: 'Buka menu <b>Monitoring Ujian</b>, lalu lihat kolom <b>Login Terakhir</b> dan tombol <b>Detail Riwayat</b> pada baris siswa. Di sana tercatat lengkap jam mulai, jam selesai, durasi, serta percobaan ke-1, ke-2, dst. Guru juga bisa klik <b>Tutup Sesi</b> saat jam ujian kelas usai.'
+      },
+      {
+        idx: 1,
+        q: '2. Apakah skor Simulasi Guru tercampur dengan nilai siswa?',
+        a: 'Tidak. Skor simulasi Guru disimpan terpisah dan langsung menampilkan kunci jawaban beserta pembahasan setelah Guru selesai mengerjakan.'
+      },
+      {
+        idx: 2,
+        q: '3. Apa yang dilakukan bila HP/laptop siswa mati atau terputus saat ujian?',
+        a: 'Jawaban tersimpan lokal &amp; otomatis ke server. Siswa cukup login kembali lalu klik <b>Lanjutkan Ujian</b> (atau Guru klik <b>Reset Login</b> di Monitoring Ujian bila sesi terkunci).'
+      }
+    ];
+
+    if (!state.guideUI) {
+      state.guideUI = { q: '', faqQ: '', openFaqs: { 0: true } };
+    }
+    var gState = state.guideUI;
+
+    var allowedRoutes = {};
+    getMenuItems(role).forEach(function (m) {
+      allowedRoutes[m.id] = m.label;
+    });
+
+    function toPlainSearch(str) {
+      return String(str || '')
+        .replace(/<[^>]+>/g, ' ')
+        .replace(/&amp;/g, '&')
+        .replace(/&rarr;/g, '->')
+        .replace(/&lt;/g, '<')
+        .replace(/&gt;/g, '>')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .toLowerCase();
+    }
+
+    var roleCardsHtml = roleDefs.map(function (r) {
+      var isAct = r.id === activeTab;
+      return '<button type="button" class="guide-role-card ' + (isAct ? 'active' : '') + '" data-gmode="' + esc(r.id) + '" aria-pressed="' + (isAct ? 'true' : 'false') + '">' +
+        '<div>' +
+          '<div class="guide-role-head mb-12" style="margin-bottom:8px">' +
+            '<div class="guide-role-head-left">' +
+              '<div class="guide-role-ico"><i data-lucide="' + esc(r.icon) + '"></i></div>' +
+              '<div class="guide-role-title">' + esc(r.title) + '</div>' +
+            '</div>' +
+            (isAct ? '<span class="badge badge-info" style="font-size:10.5px">Aktif</span>' : '') +
           '</div>' +
-          (btnRoute ? '<button class="btn btn-sm" data-guide-go="' + btnRoute + '">' + btnText + '</button>' : '') +
+          '<p class="guide-role-desc">' + esc(r.desc) + '</p>' +
         '</div>' +
-      '</div>';
-    }
-
-    var bodyHtml = '';
-    if (activeTab === 'guru') {
-      bodyHtml =
-        stepCard(1, 'Tambah atau Impor Data Siswa Sekolah', 'Buka menu <b>Siswa Sekolah</b> lalu klik <b>+ Tambah Siswa</b> atau <b>Impor Excel Siswa</b>. Unduh dan bagikan slip kata sandi sementara kepada siswa (wajib diganti saat login pertama).', 'kelola_siswa', 'Buka Siswa Sekolah') +
-        stepCard(2, 'Coba Soal di Mode Simulasi Guru', 'Buka menu <b>Paket &amp; Simulasi Ujian</b>, pilih Try Out atau Prediksi TKA, lalu klik <b>Coba Kerjakan Soal (Simulasi Guru)</b>. Skor simulasi terpisah dari nilai siswa dan langsung menampilkan kunci &amp; pembahasan.', 'paket_ujian', 'Coba Simulasi') +
-        stepCard(3, 'Atur Jadwal, Token &amp; Aturan Kerjakan Ulang', 'Di tab <b>2. Jadwal, Token &amp; Aturan Sekolah</b>, ubah Status menjadi <b>Aktif</b>, atur durasi &amp; jam jadwal, serta pilih apakah siswa <b>Wajib Token</b> dan boleh <b>Kerjakan Ulang</b>.', 'paket_ujian', 'Atur Token') +
-        stepCard(4, 'Pantau Ujian, Jam Login &amp; Cegah Kecurangan di Rumah', 'Buka menu <b>Monitoring Ujian</b>. Klik <b>Mode Proyektor</b> agar token mudah dibaca kelas. Pantau kolom <b>Login Terakhir</b>, <b>Riwayat &amp; Durasi</b>, dan klik <b>Detail Riwayat</b> untuk memeriksa apakah siswa mengakses ujian dari rumah. Gunakan tombol <b>Tutup Sesi</b> setelah jam ujian berakhir.', 'proktor', 'Buka Monitoring') +
-        stepCard(5, 'Bantu Siswa Lupa Kata Sandi &amp; Rekap Nilai', 'Jika ada siswa mengirim permohonan lupa sandi, notifikasi kuning akan muncul otomatis—klik <b>Buat Sandi Sementara</b>. Setelah selesai, unduh rekap nilai ke Excel/PDF di menu <b>Rekap &amp; Grafik</b>.', 'laporan', 'Buka Rekap');
-    } else if (activeTab === 'siswa') {
-      bodyHtml =
-        stepCard(1, 'Masuk Portal &amp; Keamanan Akun', 'Login menggunakan Username / NISN dan kata sandi. Centang <b>Ingat saya di perangkat ini</b> hanya di HP/laptop pribadi. Jika lupa kata sandi, klik <b>Lupa Kata Sandi?</b> di halaman depan untuk mengirim pemberitahuan ke Guru.', 'profil', 'Profil &amp; Sandi') +
-        stepCard(2, 'Pilih Paket &amp; Mulai Ujian TKA', 'Buka menu <b>Ujian TKA</b>. Klik <b>Mulai Ujian</b> dan masukkan 6 digit Token dari Guru (bila paket mewajibkan token).', 'ujian_siswa', 'Buka Ujian TKA') +
-        stepCard(3, 'Kerjakan Soal dengan Tenang', 'Jawaban otomatis tersimpan tiap berpindah soal maupun secara berkala. Gunakan tombol <b>Tandai Ragu-Ragu</b> dan panel navigasi nomor di kanan. Jangan berpindah tab browser saat ujian berlangsung.', '', '') +
-        stepCard(4, 'Kerjakan Ulang &amp; Lihat Hasil Nilai', 'Setelah klik <b>Selesai &amp; Kumpulkan</b>, jika Guru mengizinkan latihan ulang maka tombol <b>Kerjakan Ulang</b> akan tersedia. Cek riwayat nilai di menu <b>Hasil Nilai</b> dan isi <b>Survei Lingkungan</b>.', 'laporan', 'Lihat Hasil Nilai');
-    } else {
-      bodyHtml =
-        stepCard(1, 'Susun Paket Try Out &amp; Prediksi TKA Pusat', 'Buka menu <b>Paket &amp; Soal Ujian</b>, klik <b>+ Buat Paket Baru</b> (Try Out 1–3 / Prediksi TKA 1–5), lalu input manual atau impor massal soal menggunakan <b>Template Word (.docx)</b> (paling mudah untuk soal &amp; opsi A–D bergambar) atau <b>Template Excel (.xlsx)</b> serta tempel gambar langsung (<code>Ctrl + V</code>).', 'paket_ujian', 'Kelola Paket Pusat') +
-        stepCard(2, 'Daftarkan Sekolah Pembeli &amp; Akun Guru', 'Buka <b>Pengaturan &amp; Branding &rarr; B. Akun &amp; Keamanan</b> lalu tambah akun <b>Guru</b> dengan nama sekolahnya. Setiap sekolah otomatis terisolasi (siswa dan jadwal hanya terlihat di sekolah tersebut).', 'pengaturan', 'Kelola Akun') +
-        stepCard(3, 'Pantau Sekolah Nasional, Survei &amp; Backup', 'Gunakan <b>Monitoring Ujian</b> untuk memantau sesi per sekolah atau nasional, kelola <b>Survei Lingkungan Belajar</b>, dan lakukan pencadangan berkala di tab <b>F. Backup &amp; Pemulihan</b>.', 'proktor', 'Monitoring Nasional');
-    }
+        '<div class="guide-role-foot">' +
+          '<span>' + r.steps.length + ' Langkah Panduan</span>' +
+          '<span>' + (isAct ? 'Sedang Dibuka' : 'Pilih Panduan') + '</span>' +
+        '</div>' +
+      '</button>';
+    }).join('');
 
     c.innerHTML =
-      '<div class="card mb-20" style="border-left:4px solid var(--brand-accent)">' +
-        '<div class="row between" style="gap:10px;flex-wrap:wrap">' +
-          '<div><h3 style="font-size:18px">Panduan Penggunaan Aplikasi CBT TKA SD 2027</h3><p class="text-sm text-muted" style="margin:2px 0 0">Langkah ringkas agar Guru, Siswa, dan Admin mudah mengoperasikan aplikasi.</p></div>' +
-          '<span class="badge badge-info">Versi 3 Peran (Admin • Guru • Siswa)</span>' +
+      '<div class="guide-page">' +
+        '<section class="guide-hero" aria-label="Pusat Panduan RUANG ADYNA">' +
+          '<div class="guide-hero-top">' +
+            '<div class="guide-hero-brand">' +
+              '<div class="guide-hero-ico"><i data-lucide="book-open-check"></i></div>' +
+              '<div style="min-width:0">' +
+                '<h2 class="guide-hero-title">Pusat Panduan RUANG ADYNA</h2>' +
+                '<p class="guide-hero-desc">Panduan penggunaan interaktif CBT TKA SD 2027 &amp; Survei Lingkungan Belajar untuk Admin Pusat, Guru Sekolah, dan Siswa Peserta.</p>' +
+              '</div>' +
+            '</div>' +
+            '<span class="guide-ver-pill"><i data-lucide="sparkles"></i> ' + esc(verTxt) + ' • ' + roleDefs.length + ' Panduan Peran</span>' +
+          '</div>' +
+          '<div class="guide-hero-search-row">' +
+            '<div class="guide-search-wrap">' +
+              '<span class="guide-search-ico"><i data-lucide="search"></i></span>' +
+              '<input type="search" class="guide-search-input" id="guideSearchInput" value="' + esc(gState.q) + '" placeholder="Cari judul langkah, isi tutorial, kategori, atau FAQ (mis. token, simulasi)..." aria-label="Cari panduan dan FAQ">' +
+              '<button type="button" class="guide-search-clear ' + (gState.q ? '' : 'hidden') + '" id="guideSearchClear" title="Hapus pencarian" aria-label="Hapus pencarian"><i data-lucide="x"></i></button>' +
+            '</div>' +
+            '<div class="guide-search-meta" id="guideSearchMeta"></div>' +
+          '</div>' +
+        '</section>' +
+        '<div class="guide-role-grid ' + (roleDefs.length === 2 ? 'cols-2' : '') + '" id="guideRoleGrid">' +
+          roleCardsHtml +
         '</div>' +
-      '</div>' +
-      '<div class="tabs mb-16">' +
-        tabs.map(function (t) {
-          return '<button class="tab-btn ' + (activeTab === t.id ? 'active' : '') + '" data-gmode="' + t.id + '">' + esc(t.label) + '</button>';
-        }).join('') +
-      '</div>' +
-      bodyHtml +
-      '<div class="card mt-16">' +
-        '<h3 class="mb-12">Tanya Jawab Singkat (FAQ)</h3>' +
-        '<div style="display:grid;gap:10px">' +
-          '<div style="padding:10px 12px;border-radius:10px;background:var(--bg-subtle)"><strong>1. Bagaimana cara mengetahui jika siswa membuka ujian dari rumah di luar jam kelas?</strong><div class="text-sm text-muted mt-12">Buka menu <b>Monitoring Ujian</b>, lalu lihat kolom <b>Login Terakhir</b> dan tombol <b>Detail Riwayat</b> pada baris siswa. Di sana tercatat lengkap jam mulai, jam selesai, durasi, serta percobaan ke-1, ke-2, dst. Guru juga bisa klik <b>Tutup Sesi</b> saat jam ujian kelas usai.</div></div>' +
-          '<div style="padding:10px 12px;border-radius:10px;background:var(--bg-subtle)"><strong>2. Apakah skor Simulasi Guru tercampur dengan nilai siswa?</strong><div class="text-sm text-muted mt-12">Tidak. Skor simulasi Guru disimpan terpisah dan langsung menampilkan kunci jawaban beserta pembahasan setelah Guru selesai mengerjakan.</div></div>' +
-          '<div style="padding:10px 12px;border-radius:10px;background:var(--bg-subtle)"><strong>3. Apa yang dilakukan bila HP/laptop siswa mati atau terputus saat ujian?</strong><div class="text-sm text-muted mt-12">Jawaban tersimpan lokal &amp; otomatis ke server. Siswa cukup login kembali lalu klik <b>Lanjutkan Ujian</b> (atau Guru klik <b>Reset Login</b> di Monitoring Ujian bila sesi terkunci).</div></div>' +
+        '<section class="guide-section-card" id="guideStepsSection" aria-label="Panduan Langkah demi Langkah"></section>' +
+        '<section class="guide-section-card" aria-label="Tanya Jawab Singkat FAQ">' +
+          '<div class="guide-section-head">' +
+            '<div class="row" style="gap:8px">' +
+              '<i data-lucide="help-circle" style="width:19px;height:19px;color:var(--brand-accent)"></i>' +
+              '<h3>Tanya Jawab Singkat (FAQ)</h3>' +
+              '<span class="badge badge-info" id="guideFaqCountBadge">' + faqs.length + ' Pertanyaan</span>' +
+            '</div>' +
+            '<div class="guide-faq-tools">' +
+              '<input type="search" class="input guide-faq-filter" id="guideFaqFilterInput" value="' + esc(gState.faqQ) + '" placeholder="Filter cepat FAQ..." aria-label="Cari pertanyaan FAQ">' +
+            '</div>' +
+          '</div>' +
+          '<div id="guideFaqContainer"></div>' +
+        '</section>' +
+        '<div class="guide-footer-bar">' +
+          '<span class="text-sm text-muted">Menampilkan panduan resmi <b>RUANG ADYNA</b> (' + esc(verTxt) + ') sesuai alur kerja sistem.</span>' +
+          '<button type="button" class="btn btn-sm" id="btnGuideBackTop"><i data-lucide="arrow-up"></i> Kembali ke Atas</button>' +
         '</div>' +
       '</div>';
 
+    function renderStepsSection() {
+      var curRoleObj = roleDefs.find(function (r) { return r.id === state.subTab.panduan; }) || roleDefs[0];
+      var qLow = String(gState.q || '').trim().toLowerCase();
+      var allSteps = curRoleObj.steps;
+      var matchedSteps = qLow
+        ? allSteps.filter(function (st) {
+            var hay = toPlainSearch(st.category + ' ' + st.title + ' ' + st.desc);
+            return hay.indexOf(qLow) > -1;
+          })
+        : allSteps;
+
+      var secEl = document.getElementById('guideStepsSection');
+      if (!secEl) return 0;
+
+      var stepsBody = matchedSteps.length
+        ? '<div class="guide-timeline">' +
+            matchedSteps.map(function (st) {
+              var actionHtml = '';
+              if (st.route && allowedRoutes[st.route]) {
+                actionHtml = '<button type="button" class="btn btn-sm btn-primary" data-guide-go="' + esc(st.route) + '"' +
+                  (st.subTabProp ? ' data-guide-subprop="' + esc(st.subTabProp) + '" data-guide-subval="' + esc(st.subTabVal) + '"' : '') +
+                  '>' + esc(st.btnText) + ' <i data-lucide="arrow-right"></i></button>';
+              } else if (st.route) {
+                actionHtml = '<span class="badge badge-draft"><i data-lucide="lock" style="width:12px;height:12px"></i> Khusus akun ' + esc(curRoleObj.scopeLabel) + '</span>';
+              }
+              return '<article class="guide-step">' +
+                '<div class="guide-step-node" aria-hidden="true">' + st.num + '</div>' +
+                '<div class="guide-step-card">' +
+                  '<div class="guide-step-top">' +
+                    '<div class="guide-step-title-wrap">' +
+                      '<div class="guide-step-ico"><i data-lucide="' + esc(st.icon) + '"></i></div>' +
+                      '<div style="min-width:0">' +
+                        '<div class="guide-step-cat">' + esc(st.category) + '</div>' +
+                        '<h4 class="guide-step-title">' + esc(st.title) + '</h4>' +
+                      '</div>' +
+                    '</div>' +
+                  '</div>' +
+                  '<p class="guide-step-desc">' + st.desc + '</p>' +
+                  (actionHtml ? '<div class="guide-step-actions">' + actionHtml + '</div>' : '') +
+                '</div>' +
+              '</article>';
+            }).join('') +
+          '</div>'
+        : '<div class="empty-state" style="padding:28px 16px">' +
+            '<div class="empty-icon"><i data-lucide="search-x" style="width:24px;height:24px"></i></div>' +
+            '<h4 style="margin:0 0 6px;color:var(--text-primary)">Langkah Panduan Tidak Ditemukan</h4>' +
+            '<p class="text-sm text-muted" style="margin:0 0 14px">Tidak ada tutorial pada <b>' + esc(curRoleObj.title) + '</b> yang cocok dengan kata kunci “' + esc(gState.q) + '”.</p>' +
+            '<button type="button" class="btn btn-sm btn-primary" id="btnResetGuideSteps"><i data-lucide="rotate-ccw"></i> Reset Pencarian</button>' +
+          '</div>';
+
+      secEl.innerHTML =
+        '<div class="guide-section-head">' +
+          '<div class="row" style="gap:8px">' +
+            '<i data-lucide="' + esc(curRoleObj.icon) + '" style="width:19px;height:19px;color:var(--brand-accent)"></i>' +
+            '<h3>' + esc(curRoleObj.title) + '</h3>' +
+          '</div>' +
+          '<span class="badge badge-info">' + matchedSteps.length + ' dari ' + allSteps.length + ' Langkah</span>' +
+        '</div>' +
+        stepsBody;
+
+      var rstBtn = document.getElementById('btnResetGuideSteps');
+      if (rstBtn) rstBtn.onclick = resetGuideFilters;
+
+      secEl.querySelectorAll('[data-guide-go]').forEach(function (b) {
+        b.onclick = function () {
+          var rt = b.getAttribute('data-guide-go');
+          var sp = b.getAttribute('data-guide-subprop');
+          var sv = b.getAttribute('data-guide-subval');
+          if (sp && sv) state.subTab[sp] = sv;
+          state.activeRoute = rt;
+          renderAppShell();
+        };
+      });
+      return matchedSteps.length;
+    }
+
+    function renderFaqSection() {
+      var qMain = String(gState.q || '').trim().toLowerCase();
+      var qFaq = String(gState.faqQ || '').trim().toLowerCase();
+      var matchedFaqs = faqs.filter(function (f) {
+        var hay = toPlainSearch(f.q + ' ' + f.a);
+        if (qMain && hay.indexOf(qMain) === -1) return false;
+        if (qFaq && hay.indexOf(qFaq) === -1) return false;
+        return true;
+      });
+
+      var faqWrap = document.getElementById('guideFaqContainer');
+      var badgeEl = document.getElementById('guideFaqCountBadge');
+      if (badgeEl) badgeEl.textContent = matchedFaqs.length + ' dari ' + faqs.length + ' Pertanyaan';
+      if (!faqWrap) return 0;
+
+      if (!matchedFaqs.length) {
+        faqWrap.innerHTML =
+          '<div class="empty-state" style="padding:22px 16px">' +
+            '<p class="text-sm text-muted" style="margin:0 0 10px">Tidak ada pertanyaan FAQ yang cocok dengan pencarian Anda.</p>' +
+            '<button type="button" class="btn btn-sm" id="btnResetFaqSearch"><i data-lucide="rotate-ccw"></i> Tampilkan Semua FAQ</button>' +
+          '</div>';
+        var rstFaq = document.getElementById('btnResetFaqSearch');
+        if (rstFaq) rstFaq.onclick = resetGuideFilters;
+        return 0;
+      }
+
+      faqWrap.innerHTML =
+        '<div class="guide-faq-list">' +
+          matchedFaqs.map(function (item) {
+            var isOpen = !!gState.openFaqs[item.idx] || !!(qMain || qFaq);
+            return '<div class="guide-faq-item ' + (isOpen ? 'open' : '') + '" data-faq-idx="' + item.idx + '">' +
+              '<button type="button" class="guide-faq-trigger" aria-expanded="' + (isOpen ? 'true' : 'false') + '" aria-controls="faqPanel_' + item.idx + '">' +
+                '<span>' + esc(item.q) + '</span>' +
+                '<i data-lucide="chevron-down" class="guide-faq-chev"></i>' +
+              '</button>' +
+              '<div class="guide-faq-panel" id="faqPanel_' + item.idx + '">' +
+                '<div class="guide-faq-panel-inner">' +
+                  '<div class="guide-faq-ans">' + item.a + '</div>' +
+                '</div>' +
+              '</div>' +
+            '</div>';
+          }).join('') +
+        '</div>';
+
+      faqWrap.querySelectorAll('.guide-faq-item').forEach(function (itemEl) {
+        var trig = itemEl.querySelector('.guide-faq-trigger');
+        var idx = Number(itemEl.getAttribute('data-faq-idx'));
+        if (!trig) return;
+        trig.onclick = function () {
+          var nextOpen = !itemEl.classList.contains('open');
+          itemEl.classList.toggle('open', nextOpen);
+          trig.setAttribute('aria-expanded', nextOpen ? 'true' : 'false');
+          gState.openFaqs[idx] = nextOpen;
+        };
+      });
+      return matchedFaqs.length;
+    }
+
+    function resetGuideFilters() {
+      gState.q = '';
+      gState.faqQ = '';
+      var mainInp = document.getElementById('guideSearchInput');
+      var faqInp = document.getElementById('guideFaqFilterInput');
+      if (mainInp) mainInp.value = '';
+      if (faqInp) faqInp.value = '';
+      var clrBtn = document.getElementById('guideSearchClear');
+      if (clrBtn) clrBtn.classList.add('hidden');
+      updateAllGuideResults();
+    }
+
+    function countMatchedSteps() {
+      var curRoleObj = roleDefs.find(function (r) { return r.id === state.subTab.panduan; }) || roleDefs[0];
+      var qLow = String(gState.q || '').trim().toLowerCase();
+      return qLow
+        ? curRoleObj.steps.filter(function (st) { return toPlainSearch(st.category + ' ' + st.title + ' ' + st.desc).indexOf(qLow) > -1; }).length
+        : curRoleObj.steps.length;
+    }
+
+    function updateAllGuideResults() {
+      var stepCnt = renderStepsSection();
+      var faqCnt = renderFaqSection();
+      var metaEl = document.getElementById('guideSearchMeta');
+      if (metaEl) {
+        metaEl.textContent = stepCnt + ' langkah • ' + faqCnt + ' FAQ';
+      }
+      refreshIcons();
+    }
+
+    var searchInp = document.getElementById('guideSearchInput');
+    var clearBtn = document.getElementById('guideSearchClear');
+    if (searchInp) {
+      searchInp.oninput = function () {
+        gState.q = searchInp.value;
+        if (clearBtn) clearBtn.classList.toggle('hidden', !gState.q);
+        updateAllGuideResults();
+      };
+    }
+    if (clearBtn) {
+      clearBtn.onclick = function () {
+        gState.q = '';
+        if (searchInp) {
+          searchInp.value = '';
+          searchInp.focus();
+        }
+        clearBtn.classList.add('hidden');
+        updateAllGuideResults();
+      };
+    }
+
+    var faqFilterInp = document.getElementById('guideFaqFilterInput');
+    if (faqFilterInp) {
+      faqFilterInp.oninput = function () {
+        gState.faqQ = faqFilterInp.value;
+        var faqCnt = renderFaqSection();
+        var metaEl = document.getElementById('guideSearchMeta');
+        if (metaEl) metaEl.textContent = countMatchedSteps() + ' langkah • ' + faqCnt + ' FAQ';
+        refreshIcons();
+      };
+    }
+
     c.querySelectorAll('[data-gmode]').forEach(function (b) {
-      b.onclick = function () { state.subTab.panduan = b.getAttribute('data-gmode'); renderPanduanPage(c); };
+      b.onclick = function () {
+        state.subTab.panduan = b.getAttribute('data-gmode');
+        renderPanduanPage(c);
+      };
     });
-    c.querySelectorAll('[data-guide-go]').forEach(function (b) {
-      b.onclick = function () { state.activeRoute = b.getAttribute('data-guide-go'); renderAppShell(); };
-    });
-    refreshIcons();
+
+    var backTopBtn = document.getElementById('btnGuideBackTop');
+    if (backTopBtn) {
+      backTopBtn.onclick = function () {
+        try { window.scrollTo({ top: 0, behavior: 'smooth' }); }
+        catch (e) { window.scrollTo(0, 0); }
+      };
+    }
+
+    updateAllGuideResults();
   }
 
   // Mulai Aplikasi
