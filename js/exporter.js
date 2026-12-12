@@ -216,11 +216,250 @@ window.ReportExporter = (function () {
     a.click();
   }
 
+  function htmlToPlainLines(raw) {
+    var s = String(raw === undefined || raw === null ? '' : raw)
+      .replace(/<script[\s\S]*?<\/script>/gi, '')
+      .replace(/<br\s*\/?>/gi, '\n')
+      .replace(/<\/(p|div|li|tr|h[1-6])>/gi, '\n')
+      .replace(/<li\b[^>]*>/gi, '• ')
+      .replace(/<[^>]+>/g, '')
+      .replace(/&nbsp;/gi, ' ')
+      .replace(/&amp;/gi, '&')
+      .replace(/&lt;/gi, '<')
+      .replace(/&gt;/gi, '>')
+      .replace(/&quot;/gi, '"')
+      .replace(/&#39;/gi, "'");
+    var lines = s.split(/\r?\n/).map(function (l) { return l.replace(/\s+/g, ' ').trim(); }).filter(Boolean);
+    return lines.length ? lines : [''];
+  }
+
+  function xmlDocxEsc(str) {
+    return String(str === undefined || str === null ? '' : str)
+      .replace(/[\x00-\x08\x0B\x0C\x0E-\x1F]/g, '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&apos;');
+  }
+
+  function docxPara(text, opts) {
+    var o = opts || {};
+    var sz = o.sizeHalfPt || 21;
+    var color = o.color || '0F172A';
+    var bold = o.bold ? '<w:b/>' : '';
+    var italic = o.italic ? '<w:i/>' : '';
+    var before = o.before !== undefined ? o.before : 40;
+    var after = o.after !== undefined ? o.after : 60;
+    var left = o.left ? (' w:left="' + o.left + '"') : '';
+    var pBdr = o.borderBottom ? '<w:pBdr><w:bottom w:val="single" w:sz="8" w:space="4" w:color="CBD5E1"/></w:pBdr>' : '';
+    var pageBreak = o.pageBreakBefore ? '<w:pageBreakBefore/>' : '';
+    return '<w:p><w:pPr>' + pageBreak + pBdr + '<w:spacing w:before="' + before + '" w:after="' + after + '"/>' +
+      (left ? '<w:ind' + left + '/>' : '') +
+      '</w:pPr><w:r><w:rPr>' + bold + italic + '<w:color w:val="' + color + '"/><w:sz w:val="' + sz + '"/></w:rPr>' +
+      '<w:t xml:space="preserve">' + xmlDocxEsc(text) + '</w:t></w:r></w:p>';
+  }
+
+  async function exportPaketSoalDocx(paket, soalList, options) {
+    if (!window.JSZip) throw new Error('Pustaka pembangun Word (.docx) belum siap. Muat ulang halaman.');
+    var opts = options || {};
+    var includeKey = opts.includeKey !== false;
+    var schoolName = String(opts.schoolName || 'Sekolah Dasar').trim();
+    var p = paket || {};
+    var list = Array.isArray(soalList) ? soalList : [];
+
+    var bodyParts = [];
+    bodyParts.push(docxPara(schoolName.toUpperCase(), { sizeHalfPt: 22, bold: true, color: '1E3A8A', before: 0, after: 20 }));
+    bodyParts.push(docxPara('NASKAH SOAL — ' + String(p.nama_paket || 'Paket Ujian TKA'), { sizeHalfPt: 28, bold: true, color: '0F275C', before: 0, after: 40 }));
+    bodyParts.push(docxPara(
+      'Mata Pelajaran: ' + String(p.mapel || '-') + '  |  Jumlah Soal: ' + list.length + ' Butir  |  Waktu: ' + (p.durasi_menit || 60) + ' Menit',
+      { sizeHalfPt: 20, color: '475569', before: 0, after: 140, borderBottom: true }
+    ));
+
+    list.forEach(function (q, idx) {
+      var no = idx + 1;
+      var qLines = htmlToPlainLines(q.pertanyaan_html || '');
+      var topikHint = (q.topik_kd && q.topik_kd !== 'Umum') ? (' [' + q.topik_kd + ']') : '';
+      bodyParts.push(docxPara(no + '. ' + (qLines[0] || '') + topikHint, { sizeHalfPt: 21, bold: true, before: 140, after: 40 }));
+      for (var li = 1; li < qLines.length; li++) {
+        bodyParts.push(docxPara(qLines[li], { sizeHalfPt: 21, left: 360, before: 20, after: 40 }));
+      }
+      if (q.url_gambar_drive) {
+        bodyParts.push(docxPara('[Gambar Soal tersedia di Portal / tautan: ' + q.url_gambar_drive + ']', { sizeHalfPt: 18, italic: true, color: '2563EB', left: 360, before: 20, after: 40 }));
+      }
+
+      if (q.tipe_soal === 'Isian_Singkat') {
+        bodyParts.push(docxPara('Jawaban Singkat: ________________________________________', { sizeHalfPt: 20, color: '334155', left: 360, before: 40, after: 80 }));
+      } else {
+        [
+          { k: 'A', v: q.opsi_a, img: q.gambar_opsi_a },
+          { k: 'B', v: q.opsi_b, img: q.gambar_opsi_b },
+          { k: 'C', v: q.opsi_c, img: q.gambar_opsi_c },
+          { k: 'D', v: q.opsi_d, img: q.gambar_opsi_d }
+        ].forEach(function (o) {
+          if (!String(o.v || '').trim() && !String(o.img || '').trim()) return;
+          var txt = o.k + '. ' + (String(o.v || '').trim() || '[Lihat Gambar Opsi]');
+          bodyParts.push(docxPara(txt, { sizeHalfPt: 20, left: 440, before: 15, after: 25 }));
+          if (o.img) {
+            bodyParts.push(docxPara('[Gambar Opsi ' + o.k + ': ' + o.img + ']', { sizeHalfPt: 18, italic: true, color: '2563EB', left: 640, before: 0, after: 25 }));
+          }
+        });
+      }
+    });
+
+    if (includeKey) {
+      bodyParts.push(docxPara('KUNCI JAWABAN & PEMBAHASAN', { sizeHalfPt: 26, bold: true, color: '0F275C', pageBreakBefore: true, before: 0, after: 40 }));
+      bodyParts.push(docxPara(String(p.nama_paket || '') + ' (' + String(p.mapel || '') + ')', { sizeHalfPt: 20, color: '475569', before: 0, after: 140, borderBottom: true }));
+      list.forEach(function (q, idx) {
+        var meta = (idx + 1) + '. Kunci: ' + String(q.kunci_jawaban || '-') + '  (' + String(q.tipe_soal || 'PG').replace('_', ' ') + ')';
+        bodyParts.push(docxPara(meta, { sizeHalfPt: 21, bold: true, before: 100, after: 20 }));
+        if (q.pembahasan) {
+          bodyParts.push(docxPara('Pembahasan: ' + htmlToPlainLines(q.pembahasan).join(' '), { sizeHalfPt: 19, color: '334155', left: 320, before: 10, after: 60 }));
+        }
+      });
+    }
+
+    var docXml =
+      '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+      '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">' +
+        '<w:body>' + bodyParts.join('') +
+          '<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1080" w:right="1080" w:bottom="1080" w:left="1080"/></w:sectPr>' +
+        '</w:body>' +
+      '</w:document>';
+
+    var contentTypesXml =
+      '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+      '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">' +
+        '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>' +
+        '<Default Extension="xml" ContentType="application/xml"/>' +
+        '<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>' +
+      '</Types>';
+    var rootRelsXml =
+      '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+      '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
+        '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>' +
+      '</Relationships>';
+
+    var zip = new window.JSZip();
+    zip.file('[Content_Types].xml', contentTypesXml);
+    zip.folder('_rels').file('.rels', rootRelsXml);
+    zip.folder('word').file('document.xml', docXml);
+    zip.folder('word').folder('_rels').file('document.xml.rels', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"/>');
+
+    var blob = await zip.generateAsync({
+      type: 'blob',
+      mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+    });
+    var url = URL.createObjectURL(blob);
+    var a = document.createElement('a');
+    var safeName = String(p.nama_paket || 'Paket_TKA').replace(/[^A-Za-z0-9]+/g, '_');
+    a.href = url;
+    a.download = 'Naskah_Soal_' + safeName + (includeKey ? '_Plus_Kunci' : '') + '.docx';
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(function () { a.remove(); URL.revokeObjectURL(url); }, 1000);
+  }
+
+  function escHtmlSafe(str) {
+    return String(str === undefined || str === null ? '' : str)
+      .replace(/&/g, '&amp;').replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  }
+
+  function formatPrintSoalHtml(raw) {
+    var s = String(raw === undefined || raw === null ? '' : raw)
+      .replace(/<script[\s\S]*?<\/script>/gi, '').trim();
+    if (!s) return '';
+    if (!/<(br|p|div|ul|ol|li)\b/i.test(s)) s = s.replace(/\r?\n/g, '<br>');
+    return s;
+  }
+
+  function openPrintPaketSoal(paket, soalList, options) {
+    var win = window.open('', '_blank');
+    if (!win) return false;
+    var opts = options || {};
+    var includeKey = opts.includeKey !== false;
+    var schoolName = String(opts.schoolName || 'Sekolah Dasar').trim();
+    var p = paket || {};
+    var list = Array.isArray(soalList) ? soalList : [];
+
+    var qHtml = list.map(function (q, idx) {
+      var opsHtml = '';
+      if (q.tipe_soal === 'Isian_Singkat') {
+        opsHtml = '<div style="margin-top:8px;color:#334155">Jawaban: _______________________________</div>';
+      } else {
+        var ops = [
+          { k: 'A', v: q.opsi_a, img: q.gambar_opsi_a },
+          { k: 'B', v: q.opsi_b, img: q.gambar_opsi_b },
+          { k: 'C', v: q.opsi_c, img: q.gambar_opsi_c },
+          { k: 'D', v: q.opsi_d, img: q.gambar_opsi_d }
+        ].filter(function (o) { return String(o.v || '').trim() !== '' || String(o.img || '').trim() !== ''; });
+        opsHtml = '<div class="ops-list">' + ops.map(function (o) {
+          return '<div class="op-row"><span class="op-k">' + escHtmlSafe(o.k) + '.</span><div class="op-v">' +
+            (o.v ? '<span>' + escHtmlSafe(o.v) + '</span>' : '') +
+            (o.img ? '<div style="margin-top:4px"><img src="' + escHtmlSafe(o.img) + '" style="max-width:220px;max-height:150px;border:1px solid #E2E8F0;border-radius:6px"></div>' : '') +
+          '</div></div>';
+        }).join('') + '</div>';
+      }
+      return '<div class="q-item">' +
+        '<div class="q-num">' + (idx + 1) + '.</div>' +
+        '<div class="q-body">' +
+          (q.url_gambar_drive ? '<div style="margin-bottom:8px"><img src="' + escHtmlSafe(q.url_gambar_drive) + '" style="max-width:100%;max-height:240px;border:1px solid #CBD5E1;border-radius:8px;padding:3px"></div>' : '') +
+          '<div class="q-text">' + formatPrintSoalHtml(q.pertanyaan_html) + '</div>' +
+          opsHtml +
+        '</div>' +
+      '</div>';
+    }).join('');
+
+    var keyHtml = includeKey
+      ? '<div class="key-page">' +
+          '<h2>Kunci Jawaban &amp; Pembahasan</h2>' +
+          '<p class="sub">' + escHtmlSafe(p.nama_paket) + ' • ' + escHtmlSafe(p.mapel) + '</p>' +
+          '<table><thead><tr><th style="width:44px">No</th><th style="width:90px">Tipe</th><th style="width:95px">Kunci</th><th>Pembahasan</th></tr></thead><tbody>' +
+            list.map(function (q, idx) {
+              return '<tr><td><b>' + (idx + 1) + '</b></td><td>' + escHtmlSafe(String(q.tipe_soal || 'PG').replace('_', ' ')) + '</td><td><b>' + escHtmlSafe(q.kunci_jawaban || '-') + '</b></td><td>' + (q.pembahasan ? formatPrintSoalHtml(q.pembahasan) : '-') + '</td></tr>';
+            }).join('') +
+          '</tbody></table>' +
+        '</div>'
+      : '';
+
+    win.document.write(
+      '<!DOCTYPE html><html lang="id"><head><meta charset="UTF-8"><title>Naskah Soal — ' + escHtmlSafe(p.nama_paket) + '</title>' +
+      '<style>' +
+        'body{font-family:Inter,Arial,sans-serif;color:#0F172A;margin:0;padding:24px;line-height:1.5;font-size:13px}' +
+        '.toolbar{position:sticky;top:0;background:#0F275C;color:#fff;padding:10px 16px;border-radius:10px;display:flex;justify-content:space-between;align-items:center;margin-bottom:18px;gap:10px}' +
+        '.toolbar button{border:0;border-radius:8px;padding:8px 14px;font-weight:700;cursor:pointer}' +
+        '.btn-print{background:#2563EB;color:#fff}.btn-close{background:rgba(255,255,255,.18);color:#fff}' +
+        '.kop{border-bottom:2px solid #0F275C;padding-bottom:10px;margin-bottom:18px}' +
+        '.kop h1{margin:2px 0 4px;font-size:18px;color:#0F275C}.kop .sub{color:#475569;font-size:12px;margin:0}' +
+        '.q-item{display:flex;gap:8px;margin-bottom:16px;break-inside:avoid;page-break-inside:avoid}' +
+        '.q-num{font-weight:700;min-width:24px}.q-body{flex:1;min-width:0}' +
+        '.ops-list{margin-top:6px;display:grid;gap:4px}.op-row{display:flex;gap:6px;align-items:flex-start}.op-k{font-weight:600;min-width:18px}.op-v{flex:1}' +
+        '.key-page{page-break-before:always;margin-top:24px}.key-page h2{margin:0 0 4px;color:#0F275C;font-size:16px}.key-page .sub{margin:0 0 12px;color:#475569;font-size:12px}' +
+        'table{width:100%;border-collapse:collapse;font-size:12px}th,td{border:1px solid #CBD5E1;padding:6px 8px;text-align:left;vertical-align:top}th{background:#F1F5F9}' +
+        '@media print{.toolbar{display:none!important}body{padding:0}}' +
+      '</style></head><body>' +
+        '<div class="toolbar no-print"><span><b>Lembar Cetak / Simpan PDF</b> — Pastikan gambar sudah muncul semua lalu klik Cetak.</span>' +
+          '<div style="display:flex;gap:8px"><button class="btn-print" onclick="window.print()">Cetak / Simpan PDF</button><button class="btn-close" onclick="window.close()">Tutup</button></div>' +
+        '</div>' +
+        '<div class="kop"><div style="font-size:11.5px;font-weight:700;color:#2563EB;text-transform:uppercase">' + escHtmlSafe(schoolName) + '</div>' +
+          '<h1>' + escHtmlSafe(p.nama_paket) + '</h1>' +
+          '<p class="sub">Mata Pelajaran: <b>' + escHtmlSafe(p.mapel) + '</b> • Jumlah Soal: <b>' + list.length + ' Butir</b> • Durasi: <b>' + (p.durasi_menit || 60) + ' Menit</b></p>' +
+        '</div>' +
+        qHtml + keyHtml +
+      '</body></html>'
+    );
+    win.document.close();
+    return true;
+  }
+
   return {
     exportTkaResultsExcel: exportTkaResultsExcel,
     exportTkaResultsPdf: exportTkaResultsPdf,
     exportSurveyAnalyticsExcel: exportSurveyAnalyticsExcel,
     exportSurveyAnalyticsPdf: exportSurveyAnalyticsPdf,
+    exportPaketSoalDocx: exportPaketSoalDocx,
+    openPrintPaketSoal: openPrintPaketSoal,
     exportPasswordSlipsPdf: exportPasswordSlipsPdf,
     downloadJson: downloadJson
   };
