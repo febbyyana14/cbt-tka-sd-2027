@@ -1163,3 +1163,26 @@ button, input, select, textarea { font-family: inherit; }
   outline: 2px solid var(--brand-accent);
   background: var(--kpi-blue-bg) !important;
 }
+.option-img {
+  max-width: 100%;
+  max-height: 170px;
+  border-radius: 10px;
+  border: 1px solid var(--border-color);
+  background: #FFFFFF;
+  object-fit: contain;
+  display: block;
+}
+.opsi-mini-img {
+  max-width: 100%;
+  max-height: 88px;
+  margin-top: 6px;
+  border-radius: 8px;
+  border: 1px solid var(--border-color);
+  background: #FFFFFF;
+  object-fit: contain;
+  display: block;
+}
+.paste-slot-active {
+  border-color: var(--brand-accent) !important;
+  box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.25);
+}

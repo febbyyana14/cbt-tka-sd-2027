@@ -1216,12 +1216,17 @@
             opsiHtml = '<div class="text-sm mt-12"><span class="badge badge-ok">Kunci Isian: ' + esc(s.kunci_jawaban) + '</span></div>';
           } else {
             var ops = [
-              { k: 'A', v: s.opsi_a }, { k: 'B', v: s.opsi_b },
-              { k: 'C', v: s.opsi_c }, { k: 'D', v: s.opsi_d }
-            ].filter(function (o) { return String(o.v || '').trim() !== ''; });
+              { k: 'A', v: s.opsi_a, img: s.gambar_opsi_a },
+              { k: 'B', v: s.opsi_b, img: s.gambar_opsi_b },
+              { k: 'C', v: s.opsi_c, img: s.gambar_opsi_c },
+              { k: 'D', v: s.opsi_d, img: s.gambar_opsi_d }
+            ].filter(function (o) { return String(o.v || '').trim() !== '' || String(o.img || '').trim() !== ''; });
             opsiHtml = '<div class="opsi-grid-mini">' + ops.map(function (o) {
               var isK = kunci.indexOf(o.k) > -1;
-              return '<div class="opsi-mini ' + (isK ? 'is-key' : '') + '"><b>' + o.k + '.</b> ' + esc(o.v) + (isK ? ' ✓' : '') + '</div>';
+              return '<div class="opsi-mini ' + (isK ? 'is-key' : '') + '">' +
+                '<div><b>' + o.k + '.</b> ' + esc(o.v || '') + (isK ? ' ✓' : '') + '</div>' +
+                (o.img ? '<img src="' + esc(o.img) + '" class="opsi-mini-img" data-zoom-s="' + esc(o.img) + '" alt="Opsi ' + o.k + '">' : '') +
+              '</div>';
             }).join('') + '</div>';
           }
 
@@ -1484,8 +1489,28 @@
       kategori_paket: targetPaket ? targetPaket.nama_paket : 'Umum',
       topik_kd: '', tingkat_kesulitan: 'Sedang',
       tipe_soal: 'PG', pertanyaan_html: '', url_gambar_drive: '',
-      opsi_a: '', opsi_b: '', opsi_c: '', opsi_d: '', kunci_jawaban: 'A', bobot_skor: 1, pembahasan: ''
+      opsi_a: '', opsi_b: '', opsi_c: '', opsi_d: '',
+      gambar_opsi_a: '', gambar_opsi_b: '', gambar_opsi_c: '', gambar_opsi_d: '',
+      kunci_jawaban: 'A', bobot_skor: 1, pembahasan: ''
     };
+    var pasteTargetSlot = 'soal';
+
+    function optInputCard(ltr) {
+      var lo = ltr.toLowerCase();
+      var txtVal = s['opsi_' + lo] || '';
+      var imgVal = s['gambar_opsi_' + lo] || '';
+      return '<div class="card" style="padding:10px;background:var(--bg-subtle)" id="sfOptCard' + ltr + '">' +
+        '<div class="field" style="margin-bottom:6px"><label>Opsi ' + ltr + ' (teks opsional jika pakai gambar)</label><input class="input" id="sf' + ltr + '" value="' + esc(txtVal) + '" placeholder="Teks pilihan ' + ltr + '"></div>' +
+        '<div class="row" style="gap:6px;flex-wrap:wrap">' +
+          '<label class="btn btn-sm" style="height:26px;font-size:11px;padding:0 8px;cursor:pointer">+ Gambar ' + ltr + '<input type="file" accept="image/*" hidden data-sf-optfile="' + ltr + '"></label>' +
+          '<button type="button" class="btn btn-sm" style="height:26px;font-size:11px;padding:0 8px" data-sf-pastetgt="' + ltr + '">Ctrl+V ke ' + ltr + '</button>' +
+          '<button type="button" class="btn btn-danger btn-sm ' + (imgVal ? '' : 'hidden') + '" style="height:26px;font-size:11px;padding:0 8px" id="sfDelOptImg' + ltr + '">Hapus</button>' +
+        '</div>' +
+        '<input type="hidden" id="sfOptImgUrl' + ltr + '" value="' + esc(imgVal) + '">' +
+        '<div id="sfOptImgPrev' + ltr + '" class="mt-12" style="margin-top:6px">' + (imgVal ? '<img src="' + esc(imgVal) + '" class="opsi-mini-img" alt="Opsi ' + ltr + '">' : '') + '</div>' +
+      '</div>';
+    }
+
     openModal(
       soal ? 'Edit Soal' : ('Tambah Soal ke: ' + (targetPaket ? targetPaket.nama_paket : 'Paket')),
       (targetPaket && !soal ? '<div class="badge badge-info mb-12" style="padding:8px 12px;border-radius:10px">Soal otomatis masuk ke paket: <b>' + esc(targetPaket.nama_paket) + '</b> (' + esc(targetPaket.mapel) + ')</div>' : '') +
@@ -1496,20 +1521,21 @@
           '<div class="field"><label>Bobot Skor</label><input class="input" id="sfBobot" type="number" min="1" value="' + esc(s.bobot_skor || 1) + '"></div>' +
         '</div>' +
         '<div class="field"><label>Pertanyaan (Bisa pakai Enter untuk paragraf baru)</label><textarea class="textarea" id="sfTanya" rows="4" placeholder="Ketik soal di sini...">' + esc(s.pertanyaan_html) + '</textarea></div>' +
-        '<div class="field"><label>Gambar Soal (Opsional — Pilih File atau tekan Ctrl+V Tempel Screenshot)</label>' +
-          '<div class="row" style="gap:8px;flex-wrap:wrap">' +
-            '<label class="btn btn-sm" style="cursor:pointer"><i data-lucide="image-plus"></i> Unggah Gambar<input type="file" id="sfGambarFile" accept="image/*" hidden></label>' +
-            '<span class="text-sm text-muted">atau langsung tekan <code>Ctrl + V</code> di jendela ini</span>' +
+        '<div class="card mb-16 paste-slot-active" id="sfSoalImgCard" style="padding:12px;background:var(--bg-subtle)">' +
+          '<div class="row between" style="gap:8px;flex-wrap:wrap">' +
+            '<b>Gambar Badan Soal (Opsional)</b>' +
+            '<span class="text-sm text-muted" id="sfPasteHint">Target Ctrl+V aktif: <b>Badan Soal</b></span>' +
+          '</div>' +
+          '<div class="row mt-12" style="gap:8px;flex-wrap:wrap">' +
+            '<label class="btn btn-sm" style="cursor:pointer"><i data-lucide="image-plus"></i> Unggah Gambar Soal<input type="file" id="sfGambarFile" accept="image/*" hidden></label>' +
+            '<button type="button" class="btn btn-sm" data-sf-pastetgt="soal">Ctrl+V ke Soal</button>' +
             '<button type="button" class="btn btn-danger btn-sm ' + (s.url_gambar_drive ? '' : 'hidden') + '" id="sfDelImg">Hapus Gambar</button>' +
           '</div>' +
           '<input type="hidden" id="sfGambarUrl" value="' + esc(s.url_gambar_drive) + '">' +
           '<div id="sfGambarPrev" class="mt-12">' + (s.url_gambar_drive ? '<img src="' + esc(s.url_gambar_drive) + '" style="max-height:130px;border-radius:10px;border:1px solid var(--border-color)">' : '') + '</div>' +
         '</div>' +
-        '<div class="grid-2">' +
-          '<div class="field"><label>Opsi A (Tanpa huruf "A.")</label><input class="input" id="sfA" value="' + esc(s.opsi_a) + '"></div>' +
-          '<div class="field"><label>Opsi B (Tanpa huruf "B.")</label><input class="input" id="sfB" value="' + esc(s.opsi_b) + '"></div>' +
-          '<div class="field"><label>Opsi C (Tanpa huruf "C.")</label><input class="input" id="sfC" value="' + esc(s.opsi_c) + '"></div>' +
-          '<div class="field"><label>Opsi D (Tanpa huruf "D.")</label><input class="input" id="sfD" value="' + esc(s.opsi_d) + '"></div>' +
+        '<div class="grid-2 mb-16">' +
+          optInputCard('A') + optInputCard('B') + optInputCard('C') + optInputCard('D') +
         '</div>' +
         '<div class="grid-2">' +
           '<div class="field"><label>Kunci Jawaban (Mis. B, atau A,C untuk PG Kompleks)</label><input class="input" id="sfKunci" value="' + esc(s.kunci_jawaban) + '" required></div>' +
@@ -1525,7 +1551,18 @@
       true
     );
 
-    async function uploadSoalImageFile(fileOrBlob) {
+    function setActivePasteTarget(slot) {
+      pasteTargetSlot = slot;
+      document.getElementById('sfSoalImgCard').classList.toggle('paste-slot-active', slot === 'soal');
+      ['A', 'B', 'C', 'D'].forEach(function (ltr) {
+        var el = document.getElementById('sfOptCard' + ltr);
+        if (el) el.classList.toggle('paste-slot-active', slot === ltr);
+      });
+      var hint = document.getElementById('sfPasteHint');
+      if (hint) hint.innerHTML = 'Target Ctrl+V aktif: <b>' + (slot === 'soal' ? 'Badan Soal' : ('Opsi ' + slot)) + '</b>';
+    }
+
+    async function uploadSoalImageTarget(fileOrBlob, slot) {
       toast('Memproses & mengunggah gambar ke Google Drive...', 'info');
       try {
         var compressed = await resizePhotoForUpload(fileOrBlob, 1200, false);
@@ -1534,14 +1571,20 @@
           mimeType: compressed.mimeType,
           base64: compressed.base64
         });
-        if (res.success && res.data && res.data.url) {
+        if (!res.success || !res.data || !res.data.url) {
+          toast(res.message || 'Gagal mengunggah gambar.', 'err');
+          return;
+        }
+        if (slot === 'soal') {
           document.getElementById('sfGambarUrl').value = res.data.url;
           document.getElementById('sfGambarPrev').innerHTML = '<img src="' + esc(res.data.url) + '" style="max-height:130px;border-radius:10px;border:1px solid var(--border-color)">';
           document.getElementById('sfDelImg').classList.remove('hidden');
-          toast('Gambar berhasil diunggah!');
         } else {
-          toast(res.message || 'Gagal mengunggah gambar.', 'err');
+          document.getElementById('sfOptImgUrl' + slot).value = res.data.url;
+          document.getElementById('sfOptImgPrev' + slot).innerHTML = '<img src="' + esc(res.data.url) + '" class="opsi-mini-img" alt="Opsi ' + slot + '">';
+          document.getElementById('sfDelOptImg' + slot).classList.remove('hidden');
         }
+        toast('Gambar berhasil diunggah!');
       } catch (err) {
         toast(err.message, 'err');
       }
@@ -1549,13 +1592,39 @@
 
     document.getElementById('sfGambarFile').onchange = function (ev) {
       var file = ev.target.files[0];
-      if (file) uploadSoalImageFile(file);
+      if (file) uploadSoalImageTarget(file, 'soal');
     };
     document.getElementById('sfDelImg').onclick = function () {
       document.getElementById('sfGambarUrl').value = '';
       document.getElementById('sfGambarPrev').innerHTML = '';
       document.getElementById('sfDelImg').classList.add('hidden');
     };
+    document.querySelectorAll('[data-sf-optfile]').forEach(function (inp) {
+      inp.onchange = function (ev) {
+        var f = ev.target.files[0];
+        if (f) uploadSoalImageTarget(f, inp.getAttribute('data-sf-optfile'));
+      };
+    });
+    document.querySelectorAll('[data-sf-pastetgt]').forEach(function (btn) {
+      btn.onclick = function () {
+        setActivePasteTarget(btn.getAttribute('data-sf-pastetgt'));
+        toast('Silakan tekan Ctrl+V untuk menempel gambar ke ' + (pasteTargetSlot === 'soal' ? 'Badan Soal' : ('Opsi ' + pasteTargetSlot)), 'info');
+      };
+    });
+    ['A', 'B', 'C', 'D'].forEach(function (ltr) {
+      var delBtn = document.getElementById('sfDelOptImg' + ltr);
+      if (delBtn) {
+        delBtn.onclick = function () {
+          document.getElementById('sfOptImgUrl' + ltr).value = '';
+          document.getElementById('sfOptImgPrev' + ltr).innerHTML = '';
+          delBtn.classList.add('hidden');
+        };
+      }
+      var txtInp = document.getElementById('sf' + ltr);
+      if (txtInp) txtInp.onfocus = function () { setActivePasteTarget(ltr); };
+    });
+    document.getElementById('sfTanya').onfocus = function () { setActivePasteTarget('soal'); };
+
     document.getElementById('sfTipe').onchange = function () {
       if (this.value === 'Benar_Salah') {
         if (!document.getElementById('sfA').value.trim()) document.getElementById('sfA').value = 'Benar';
@@ -1566,18 +1635,21 @@
       var tp = document.getElementById('sfTipe').value;
       var qTxt = document.getElementById('sfTanya').value;
       var gUrl = document.getElementById('sfGambarUrl').value;
-      var ops = [
-        { k: 'A', v: FileImporter.cleanOptionText(document.getElementById('sfA').value, 'A') },
-        { k: 'B', v: FileImporter.cleanOptionText(document.getElementById('sfB').value, 'B') },
-        { k: 'C', v: FileImporter.cleanOptionText(document.getElementById('sfC').value, 'C') },
-        { k: 'D', v: FileImporter.cleanOptionText(document.getElementById('sfD').value, 'D') }
-      ].filter(function (o) { return o.v !== ''; });
+      var ops = ['A', 'B', 'C', 'D'].map(function (ltr) {
+        return {
+          k: ltr,
+          v: FileImporter.cleanOptionText(document.getElementById('sf' + ltr).value, ltr),
+          img: document.getElementById('sfOptImgUrl' + ltr).value
+        };
+      }).filter(function (o) { return o.v !== '' || o.img !== ''; });
       document.getElementById('sfLivePreview').innerHTML =
         '<div class="soal-card-item mt-12">' +
           '<div class="text-sm text-muted mb-12"><b>Pratinjau Tampilan di Layar Siswa:</b></div>' +
           (gUrl ? '<div class="mb-12"><img src="' + esc(gUrl) + '" style="max-height:160px;border-radius:10px;border:1px solid var(--border-color)"></div>' : '') +
           '<div class="soal-text-body">' + formatSoalText(qTxt) + '</div>' +
-          (tp !== 'Isian_Singkat' ? '<div class="opsi-grid-mini">' + ops.map(function (o) { return '<div class="opsi-mini"><b>' + o.k + '.</b> ' + esc(o.v) + '</div>'; }).join('') + '</div>' : '') +
+          (tp !== 'Isian_Singkat' ? '<div class="opsi-grid-mini">' + ops.map(function (o) {
+            return '<div class="opsi-mini"><div><b>' + o.k + '.</b> ' + esc(o.v) + '</div>' + (o.img ? '<img src="' + esc(o.img) + '" class="opsi-mini-img" alt="Opsi">' : '') + '</div>';
+          }).join('') + '</div>' : '') +
         '</div>';
     };
 
@@ -1589,7 +1661,7 @@
           if (items[i].type && items[i].type.indexOf('image/') === 0) {
             ev.preventDefault();
             var blob = items[i].getAsFile();
-            if (blob) uploadSoalImageFile(blob);
+            if (blob) uploadSoalImageTarget(blob, pasteTargetSlot);
             return;
           }
         }
@@ -1613,6 +1685,10 @@
         opsi_b: FileImporter.cleanOptionText(document.getElementById('sfB').value, 'B'),
         opsi_c: FileImporter.cleanOptionText(document.getElementById('sfC').value, 'C'),
         opsi_d: FileImporter.cleanOptionText(document.getElementById('sfD').value, 'D'),
+        gambar_opsi_a: document.getElementById('sfOptImgUrlA').value,
+        gambar_opsi_b: document.getElementById('sfOptImgUrlB').value,
+        gambar_opsi_c: document.getElementById('sfOptImgUrlC').value,
+        gambar_opsi_d: document.getElementById('sfOptImgUrlD').value,
         kunci_jawaban: FileImporter.normalizeKunciSoal(document.getElementById('sfKunci').value, tipe),
         pembahasan: FileImporter.cleanMultilineText(document.getElementById('sfBahas').value)
       };
@@ -1627,7 +1703,7 @@
 
   function openBulkImportSoalModal(targetPaket) {
     var parsedRows = [];
-    var activePasteIdx = -1;
+    var activePaste = { idx: -1, slot: 'soal' };
     var previewCardIdx = -1;
     var defMapel = targetPaket ? targetPaket.mapel : 'Bahasa Indonesia';
     var defKat = targetPaket ? targetPaket.nama_paket : 'Umum';
@@ -1639,8 +1715,7 @@
         '<button class="btn btn-primary btn-sm" id="btnDlTplSoal" type="button"><i data-lucide="download"></i> Unduh Template Excel (.xlsx)</button>' +
       '</div>' +
       '<div class="text-sm text-muted mb-12" style="padding:10px 12px;border-radius:10px;background:var(--bg-subtle)">' +
-        '<b>Format Rapi Excel:</b> Kolom <code>Tipe_Soal</code> | <code>Topik_Materi</code> | <code>Pertanyaan</code> | <code>Opsi_A</code>..<code>Opsi_D</code> | <code>Kunci_Jawaban</code> | <code>Bobot</code> | <code>Pembahasan</code>. ' +
-        'Di tabel pratinjau nanti, Anda dapat langsung klik <b>Unggah Gambar</b> atau klik baris lalu tekan <b>Ctrl + V</b> untuk menempel screenshot soal.' +
+        '<b>Langsung Insert Gambar di Excel!</b> Sisipkan gambar (<code>Insert &rarr; Pictures</code>) tepat di kolom <code>Gambar_Soal</code> atau <code>Gambar_Opsi_A..D</code> (atau langsung di kolom <code>Opsi_A..D</code>) pada baris soalnya. Saat file <code>.xlsx</code> diunggah, gambar otomatis terekstrak ke pratinjau tanpa perlu link.' +
       '</div>' +
       '<div class="dropzone mb-16" style="padding:16px">' +
         '<p style="margin:0 0 6px"><b>Pilih File Excel Soal (<code>.xlsx</code>, <code>.xls</code>, atau <code>.csv</code>)</b></p>' +
@@ -1668,7 +1743,7 @@
           r.data.kategori_paket = defKat;
           parsedRows[i] = FileImporter.validateSoalRow(r.data, i);
         });
-        activePasteIdx = parsedRows.length ? 0 : -1;
+        activePaste = { idx: parsedRows.length ? 0 : -1, slot: 'soal' };
         previewCardIdx = -1;
         drawPreview();
       } catch (err) {
@@ -1679,7 +1754,7 @@
     var mb = document.getElementById('modalBody');
     if (mb) {
       mb.onpaste = async function (ev) {
-        if (activePasteIdx < 0 || !parsedRows[activePasteIdx]) return;
+        if (activePaste.idx < 0 || !parsedRows[activePaste.idx]) return;
         var items = (ev.clipboardData && ev.clipboardData.items) || [];
         for (var i = 0; i < items.length; i++) {
           if (items[i].type && items[i].type.indexOf('image/') === 0) {
@@ -1687,14 +1762,20 @@
             var blob = items[i].getAsFile();
             if (blob) {
               var comp = await resizePhotoForUpload(blob, 1200, false);
-              parsedRows[activePasteIdx].data._imageBase64 = comp.base64;
-              parsedRows[activePasteIdx].data._imageMime = comp.mimeType;
-              parsedRows[activePasteIdx].data._imageName = comp.filename;
-              if (!parsedRows[activePasteIdx].data.pertanyaan_html) {
-                parsedRows[activePasteIdx].data.pertanyaan_html = 'Perhatikan gambar soal berikut!';
+              var rowD = parsedRows[activePaste.idx].data;
+              if (activePaste.slot === 'soal') {
+                rowD._imageBase64 = comp.base64;
+                rowD._imageMime = comp.mimeType;
+                rowD._imageName = comp.filename;
+              } else {
+                var sl = activePaste.slot;
+                rowD['_imgOpt' + sl] = comp.base64;
+                rowD['_imgOpt' + sl + 'Mime'] = comp.mimeType;
+                rowD['_imgOpt' + sl + 'Name'] = comp.filename;
               }
-              revalidate(activePasteIdx);
-              toast('Gambar ditempel ke soal #' + (activePasteIdx + 1) + '!');
+              if (!rowD.pertanyaan_html) rowD.pertanyaan_html = 'Perhatikan gambar berikut!';
+              revalidate(activePaste.idx);
+              toast('Gambar ditempel ke #' + (activePaste.idx + 1) + ' (' + (activePaste.slot === 'soal' ? 'Badan Soal' : ('Opsi ' + activePaste.slot)) + ')!');
             }
             return;
           }
@@ -1711,9 +1792,9 @@
       area.innerHTML =
         '<div class="row between mb-12" style="gap:8px;flex-wrap:wrap">' +
           '<div class="row" style="gap:8px"><span class="badge badge-ok">Siap Disimpan: ' + validCount + '</span><span class="badge badge-bad">Perlu Perbaikan: ' + (parsedRows.length - validCount) + '</span></div>' +
-          '<span class="text-sm text-muted">Klik baris lalu tekan <code>Ctrl + V</code> untuk tempel gambar • Klik <b>Kartu</b> untuk pratinjau tampilan siswa</span>' +
+          '<span class="text-sm text-muted">Klik kolom/opsi lalu <code>Ctrl + V</code> untuk tempel gambar • Klik <b>Kartu</b> untuk pratinjau tampilan siswa</span>' +
         '</div>' +
-        '<div class="tbl-wrap" style="max-height:380px"><table class="tbl"><thead><tr><th>#</th><th>Status</th><th>Gambar</th><th>Pertanyaan &amp; Opsi</th><th>Tipe &amp; Kunci</th><th>Kartu</th></tr></thead><tbody>' +
+        '<div class="tbl-wrap" style="max-height:400px"><table class="tbl"><thead><tr><th>#</th><th>Status</th><th>Gambar Soal</th><th>Pertanyaan &amp; Opsi (Teks + Gambar)</th><th>Tipe &amp; Kunci</th><th>Kartu</th></tr></thead><tbody>' +
         parsedRows.map(function (r, idx) {
           var d = r.data;
           var imgSrc = d._imageBase64 || d.url_gambar_drive;
@@ -1731,15 +1812,26 @@
           }
 
           var opsEditHtml = d.tipe_soal === 'Isian_Singkat' ? '' : (
-            '<div class="grid-2" style="gap:4px;margin-top:6px">' +
+            '<div class="grid-2" style="gap:6px;margin-top:6px">' +
               ['A', 'B', 'C', 'D'].slice(0, d.tipe_soal === 'Benar_Salah' ? 2 : 4).map(function (ltr) {
-                var val = d['opsi_' + ltr.toLowerCase()] || '';
-                return '<input class="input" style="height:28px;font-size:12px" data-imp-opt="' + idx + '" data-opt-ltr="' + ltr + '" value="' + esc(val) + '" placeholder="Opsi ' + ltr + '">';
+                var lo = ltr.toLowerCase();
+                var val = d['opsi_' + lo] || '';
+                var optImg = d['_imgOpt' + ltr] || d['gambar_opsi_' + lo] || '';
+                var isActSlot = (activePaste.idx === idx && activePaste.slot === ltr);
+                return '<div style="padding:6px;border-radius:8px;border:1px solid var(--border-color);background:var(--bg-surface)" class="' + (isActSlot ? 'paste-slot-active' : '') + '">' +
+                  '<input class="input" style="height:26px;font-size:12px;margin-bottom:4px" data-imp-opt="' + idx + '" data-opt-ltr="' + ltr + '" value="' + esc(val) + '" placeholder="Opsi ' + ltr + ' (opsional jika gbr)">' +
+                  (optImg ? '<div style="margin-bottom:4px"><img src="' + esc(optImg) + '" class="img-thumb-preview" style="height:44px" data-zoom-optimg="' + idx + '" data-opt-ltr="' + ltr + '"></div>' : '') +
+                  '<div class="row" style="gap:3px">' +
+                    '<label class="btn btn-sm" style="height:22px;font-size:10.5px;padding:0 6px">' + (optImg ? 'Ganti' : '+ Gbr ' + ltr) + '<input type="file" accept="image/*" hidden data-imp-optimg="' + idx + '" data-opt-ltr="' + ltr + '"></label>' +
+                    '<button type="button" class="btn btn-sm" style="height:22px;font-size:10.5px;padding:0 6px" data-imp-slot="' + idx + '" data-slot="' + ltr + '">Ctrl+V</button>' +
+                    (optImg ? '<button type="button" class="btn btn-danger btn-sm" style="height:22px;font-size:10.5px;padding:0 5px" data-imp-deloptimg="' + idx + '" data-opt-ltr="' + ltr + '">×</button>' : '') +
+                  '</div>' +
+                '</div>';
               }).join('') +
             '</div>'
           );
 
-          var rowCls = (idx === activePasteIdx ? 'imp-row-active ' : '');
+          var rowCls = (idx === activePaste.idx ? 'imp-row-active ' : '');
           var cardPreviewHtml = (previewCardIdx === idx)
             ? '<tr><td colspan="6" style="background:var(--bg-surface)"><div class="soal-card-item">' +
                 '<div class="row between mb-12"><span class="badge badge-info">Pratinjau Siswa — Soal #' + r.rowNum + ' (' + esc(d.tipe_soal.replace('_', ' ')) + ')</span><button type="button" class="btn btn-sm" data-imp-prev="' + idx + '">Tutup Pratinjau</button></div>' +
@@ -1747,10 +1839,14 @@
                 '<div class="soal-text-body">' + formatSoalText(d.pertanyaan_html) + '</div>' +
                 (d.tipe_soal !== 'Isian_Singkat'
                   ? '<div class="opsi-grid-mini">' + ['A', 'B', 'C', 'D'].map(function (ltr) {
-                      var ov = d['opsi_' + ltr.toLowerCase()];
-                      if (!ov) return '';
+                      var lo = ltr.toLowerCase();
+                      var ov = d['opsi_' + lo];
+                      var oImg = d['_imgOpt' + ltr] || d['gambar_opsi_' + lo];
+                      if (!ov && !oImg) return '';
                       var isK = kunciArr.indexOf(ltr) > -1;
-                      return '<div class="opsi-mini ' + (isK ? 'is-key' : '') + '"><b>' + ltr + '.</b> ' + esc(ov) + (isK ? ' ✓' : '') + '</div>';
+                      return '<div class="opsi-mini ' + (isK ? 'is-key' : '') + '"><div><b>' + ltr + '.</b> ' + esc(ov || '') + (isK ? ' ✓' : '') + '</div>' +
+                        (oImg ? '<img src="' + esc(oImg) + '" class="opsi-mini-img" alt="Opsi">' : '') +
+                      '</div>';
                     }).join('') + '</div>'
                   : '<div class="mt-12"><span class="badge badge-ok">Kunci Isian: ' + esc(d.kunci_jawaban) + '</span></div>') +
                 (d.pembahasan ? '<div class="text-sm text-muted mt-12"><b>Pembahasan:</b> ' + esc(d.pembahasan) + '</div>' : '') +
@@ -1760,15 +1856,15 @@
           return '<tr class="' + rowCls + '" data-imp-row="' + idx + '" style="background:' + (r.valid ? '' : 'var(--bad-bg)') + '">' +
             '<td><b>' + r.rowNum + '</b></td>' +
             '<td style="min-width:120px">' + (r.valid ? '<span class="badge badge-ok">Rapi &amp; Valid</span>' : '<span class="badge badge-bad" style="white-space:normal">' + esc(r.errors.join('; ')) + '</span>') + '</td>' +
-            '<td style="min-width:95px">' +
+            '<td style="min-width:105px">' +
               (imgSrc ? '<div><img src="' + esc(imgSrc) + '" class="img-thumb-preview" style="margin-bottom:4px" data-zoom-imp="' + idx + '"></div>' : '') +
               '<div class="row" style="gap:4px">' +
                 '<label class="btn btn-sm" style="height:26px;font-size:11px;padding:0 8px">' + (imgSrc ? 'Ganti' : '+ Gambar') + '<input type="file" accept="image/*" hidden data-imp-img="' + idx + '"></label>' +
                 (imgSrc ? '<button type="button" class="btn btn-danger btn-sm" style="height:26px;font-size:11px;padding:0 6px" data-imp-delimg="' + idx + '">×</button>' : '') +
               '</div>' +
             '</td>' +
-            '<td style="min-width:270px">' +
-              '<textarea class="textarea" rows="2" style="min-height:56px;font-size:12.5px" data-imp-q="' + idx + '">' + esc(d.pertanyaan_html) + '</textarea>' +
+            '<td style="min-width:300px">' +
+              '<textarea class="textarea" rows="2" style="min-height:54px;font-size:12.5px" data-imp-q="' + idx + '">' + esc(d.pertanyaan_html) + '</textarea>' +
               opsEditHtml +
               '<input class="input" style="height:26px;font-size:11.5px;margin-top:4px" data-imp-bh="' + idx + '" value="' + esc(d.pembahasan) + '" placeholder="Pembahasan (opsional)">' +
             '</td>' +
@@ -1788,11 +1884,19 @@
       area.querySelectorAll('[data-imp-row]').forEach(function (tr) {
         tr.onclick = function () {
           var nextIdx = Number(tr.getAttribute('data-imp-row'));
-          if (activePasteIdx !== nextIdx) {
-            activePasteIdx = nextIdx;
+          if (activePaste.idx !== nextIdx || activePaste.slot !== 'soal') {
+            activePaste = { idx: nextIdx, slot: 'soal' };
             area.querySelectorAll('[data-imp-row]').forEach(function (el) { el.classList.remove('imp-row-active'); });
             tr.classList.add('imp-row-active');
           }
+        };
+      });
+      area.querySelectorAll('[data-imp-slot]').forEach(function (btn) {
+        btn.onclick = function (ev) {
+          ev.stopPropagation();
+          activePaste = { idx: Number(btn.getAttribute('data-imp-slot')), slot: btn.getAttribute('data-slot') };
+          drawPreview();
+          toast('Tekan Ctrl+V untuk menempel gambar ke Soal #' + (activePaste.idx + 1) + ' Opsi ' + activePaste.slot, 'info');
         };
       });
       area.querySelectorAll('[data-imp-prev]').forEach(function (btn) {
@@ -1808,6 +1912,15 @@
           ev.stopPropagation();
           var row = parsedRows[Number(img.getAttribute('data-zoom-imp'))].data;
           openImageLightbox(row._imageBase64 || row.url_gambar_drive, 'Pratinjau Gambar Soal #' + (Number(img.getAttribute('data-zoom-imp')) + 1));
+        };
+      });
+      area.querySelectorAll('[data-zoom-optimg]').forEach(function (img) {
+        img.onclick = function (ev) {
+          ev.stopPropagation();
+          var idx = Number(img.getAttribute('data-zoom-optimg'));
+          var ltr = img.getAttribute('data-opt-ltr');
+          var row = parsedRows[idx].data;
+          openImageLightbox(row['_imgOpt' + ltr] || row['gambar_opsi_' + ltr.toLowerCase()], 'Pratinjau Gambar Opsi ' + ltr + ' (Soal #' + (idx + 1) + ')');
         };
       });
       area.querySelectorAll('[data-imp-img]').forEach(function (inp) {
@@ -1831,6 +1944,28 @@
           revalidate(i);
         };
       });
+      area.querySelectorAll('[data-imp-optimg]').forEach(function (inp) {
+        inp.onchange = async function (ev) {
+          var f = ev.target.files[0]; if (!f) return;
+          var i = Number(inp.getAttribute('data-imp-optimg'));
+          var ltr = inp.getAttribute('data-opt-ltr');
+          var comp = await resizePhotoForUpload(f, 1200, false);
+          parsedRows[i].data['_imgOpt' + ltr] = comp.base64;
+          parsedRows[i].data['_imgOpt' + ltr + 'Mime'] = comp.mimeType;
+          parsedRows[i].data['_imgOpt' + ltr + 'Name'] = comp.filename;
+          revalidate(i);
+        };
+      });
+      area.querySelectorAll('[data-imp-deloptimg]').forEach(function (btn) {
+        btn.onclick = function (ev) {
+          ev.stopPropagation();
+          var i = Number(btn.getAttribute('data-imp-deloptimg'));
+          var ltr = btn.getAttribute('data-opt-ltr');
+          parsedRows[i].data['_imgOpt' + ltr] = '';
+          parsedRows[i].data['gambar_opsi_' + ltr.toLowerCase()] = '';
+          revalidate(i);
+        };
+      });
       area.querySelectorAll('[data-imp-q]').forEach(function (inp) {
         inp.onchange = function () {
           var i = Number(inp.getAttribute('data-imp-q'));
@@ -1839,6 +1974,9 @@
         };
       });
       area.querySelectorAll('[data-imp-opt]').forEach(function (inp) {
+        inp.onfocus = function () {
+          activePaste = { idx: Number(inp.getAttribute('data-imp-opt')), slot: inp.getAttribute('data-opt-ltr') };
+        };
         inp.onchange = function () {
           var i = Number(inp.getAttribute('data-imp-opt'));
           var ltr = inp.getAttribute('data-opt-ltr');
@@ -1896,20 +2034,35 @@
       var btn = document.getElementById('btnSaveBatchSoal');
       btn.disabled = true;
 
-      var needUpload = validItems.filter(function (it) { return it._imageBase64 && !it.url_gambar_drive; });
-      if (needUpload.length) {
+      var uploadTasks = [];
+      validItems.forEach(function (it) {
+        if (it._imageBase64 && !it.url_gambar_drive) {
+          uploadTasks.push({ item: it, field: 'url_gambar_drive', b64: it._imageBase64, mime: it._imageMime, name: it._imageName });
+        }
+        ['A', 'B', 'C', 'D'].forEach(function (ltr) {
+          var lo = ltr.toLowerCase();
+          if (it['_imgOpt' + ltr] && !it['gambar_opsi_' + lo]) {
+            uploadTasks.push({
+              item: it, field: 'gambar_opsi_' + lo,
+              b64: it['_imgOpt' + ltr], mime: it['_imgOpt' + ltr + 'Mime'], name: it['_imgOpt' + ltr + 'Name']
+            });
+          }
+        });
+      });
+
+      if (uploadTasks.length) {
         var doneUp = 0;
-        for (var i = 0; i < needUpload.length; i += 3) {
-          var batch = needUpload.slice(i, i + 3);
-          btn.textContent = 'Mengunggah gambar ' + Math.min(doneUp + batch.length, needUpload.length) + '/' + needUpload.length + '...';
-          await Promise.all(batch.map(async function (item) {
+        for (var i = 0; i < uploadTasks.length; i += 3) {
+          var batch = uploadTasks.slice(i, i + 3);
+          btn.textContent = 'Mengunggah gambar ' + Math.min(doneUp + batch.length, uploadTasks.length) + '/' + uploadTasks.length + '...';
+          await Promise.all(batch.map(async function (t) {
             var up = await ApiClient.call('uploadMediaSoal', {
-              filename: item._imageName || ('soal_' + Date.now() + '.png'),
-              mimeType: item._imageMime || 'image/png',
-              base64: item._imageBase64
+              filename: t.name || ('soal_' + Date.now() + '.png'),
+              mimeType: t.mime || 'image/png',
+              base64: t.b64
             });
             if (up.success && up.data && up.data.url) {
-              item.url_gambar_drive = up.data.url;
+              t.item[t.field] = up.data.url;
             }
           }));
           doneUp += batch.length;
@@ -1920,6 +2073,11 @@
         delete it._imageBase64;
         delete it._imageMime;
         delete it._imageName;
+        ['A', 'B', 'C', 'D'].forEach(function (ltr) {
+          delete it['_imgOpt' + ltr];
+          delete it['_imgOpt' + ltr + 'Mime'];
+          delete it['_imgOpt' + ltr + 'Name'];
+        });
         return it;
       });
 
@@ -2417,7 +2575,10 @@
           var selected = isMulti ? (Array.isArray(curAns) && curAns.indexOf(o.kode) > -1) : (String(curAns || '') === o.kode);
           return '<div class="option-card ' + (selected ? 'selected' : '') + '" data-opt="' + esc(o.kode) + '">' +
             '<div class="option-key">' + esc(o.kode) + '</div>' +
-            '<div style="font-size:' + ex.fontSize + 'px">' + esc(o.teks) + '</div>' +
+            '<div style="flex:1;min-width:0">' +
+              (o.teks ? '<div style="font-size:' + ex.fontSize + 'px">' + esc(o.teks) + '</div>' : '') +
+              (o.gambar ? '<div style="' + (o.teks ? 'margin-top:8px' : '') + '"><img src="' + esc(o.gambar) + '" class="option-img" alt="Opsi ' + esc(o.kode) + '"><button type="button" class="btn btn-sm" data-zoom-examimg="' + esc(o.gambar) + '" data-zoom-lbl="Opsi ' + esc(o.kode) + '" style="margin-top:6px;height:26px;font-size:11px">🔍 Perbesar</button></div>' : '') +
+            '</div>' +
           '</div>';
         }).join('');
       }
@@ -2484,6 +2645,13 @@
           ex.dirty = true;
           persistLocal();
           drawRunner();
+        };
+      });
+
+      root.querySelectorAll('[data-zoom-examimg]').forEach(function (btn) {
+        btn.onclick = function (ev) {
+          ev.stopPropagation();
+          openImageLightbox(btn.getAttribute('data-zoom-examimg'), 'Gambar ' + (btn.getAttribute('data-zoom-lbl') || 'Opsi'));
         };
       });
 

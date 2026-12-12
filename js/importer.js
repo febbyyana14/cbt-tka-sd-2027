@@ -1,6 +1,6 @@
 /**
- * importer.js — Parser, Validator & Generator Template Excel (.xlsx) untuk Soal TKA, Survei Lingkungan, dan Pengguna.
- * Menghasilkan draf rapi, tervalidasi ketat, dan siap pratinjau sebelum disimpan batch ke Google Sheets.
+ * importer.js — Parser, Validator, Ekstraktor Gambar Excel (.xlsx via JSZip) & Generator Template Excel
+ * untuk Soal TKA (termasuk gambar pada pertanyaan dan opsi A/B/C/D), Survei Lingkungan, dan Pengguna.
  */
 window.FileImporter = (function () {
   function extOf(filename) {
@@ -71,13 +71,18 @@ window.FileImporter = (function () {
 
   function validateSoalRow(row, idx) {
     var errs = [];
-    var hasImg = !!(String(row.url_gambar_drive || '').trim() || String(row._imageBase64 || '').trim());
+    var hasImg = !!(
+      String(row.url_gambar_drive || '').trim() ||
+      String(row._imageBase64 || '').trim() ||
+      String(row.gambar_opsi_a || '').trim() || String(row._imgOptA || '').trim() ||
+      String(row.gambar_opsi_b || '').trim() || String(row._imgOptB || '').trim()
+    );
     var tipe = normalizeTipeSoal(row.tipe_soal);
     row.tipe_soal = tipe;
 
     if (tipe === 'Benar_Salah') {
-      if (!String(row.opsi_a || '').trim()) row.opsi_a = 'Benar';
-      if (!String(row.opsi_b || '').trim()) row.opsi_b = 'Salah';
+      if (!String(row.opsi_a || '').trim() && !row.gambar_opsi_a && !row._imgOptA) row.opsi_a = 'Benar';
+      if (!String(row.opsi_b || '').trim() && !row.gambar_opsi_b && !row._imgOptB) row.opsi_b = 'Salah';
     }
 
     row.kunci_jawaban = normalizeKunciSoal(row.kunci_jawaban, tipe);
@@ -88,28 +93,31 @@ window.FileImporter = (function () {
       errs.push('Mapel harus Bahasa Indonesia atau Matematika');
     }
 
-    var optMap = {
-      A: String(row.opsi_a || '').trim(),
-      B: String(row.opsi_b || '').trim(),
-      C: String(row.opsi_c || '').trim(),
-      D: String(row.opsi_d || '').trim()
-    };
+    function hasOpt(ltr) {
+      var lo = ltr.toLowerCase();
+      var up = ltr.toUpperCase();
+      return !!(
+        String(row['opsi_' + lo] || '').trim() ||
+        String(row['gambar_opsi_' + lo] || '').trim() ||
+        String(row['_imgOpt' + up] || '').trim()
+      );
+    }
 
     if (tipe === 'PG') {
-      if (!optMap.A || !optMap.B) errs.push('Minimal opsi A dan B harus terisi');
+      if (!hasOpt('A') || !hasOpt('B')) errs.push('Minimal opsi A dan B (teks atau gambar) harus terisi');
       if (row.kunci_jawaban && ['A', 'B', 'C', 'D'].indexOf(row.kunci_jawaban) === -1) {
         errs.push('Kunci PG harus A, B, C, atau D');
-      } else if (row.kunci_jawaban && !optMap[row.kunci_jawaban]) {
-        errs.push('Opsi ' + row.kunci_jawaban + ' kosong tetapi dipilih sebagai kunci');
+      } else if (row.kunci_jawaban && !hasOpt(row.kunci_jawaban)) {
+        errs.push('Opsi ' + row.kunci_jawaban + ' kosong (tanpa teks & gambar) tetapi dipilih sebagai kunci');
       }
     } else if (tipe === 'PG_Kompleks') {
-      if (!optMap.A || !optMap.B) errs.push('Minimal opsi A dan B harus terisi');
+      if (!hasOpt('A') || !hasOpt('B')) errs.push('Minimal opsi A dan B (teks atau gambar) harus terisi');
       var ks = String(row.kunci_jawaban || '').split(',').filter(Boolean);
       if (row.kunci_jawaban && !ks.length) {
         errs.push('Format kunci PG Kompleks harus huruf A–D dipisah koma (mis. A,C)');
       } else {
         ks.forEach(function (k) {
-          if (!optMap[k]) errs.push('Opsi ' + k + ' kosong tetapi tercantum di kunci');
+          if (!hasOpt(k)) errs.push('Opsi ' + k + ' kosong tetapi tercantum di kunci');
         });
       }
     } else if (tipe === 'Benar_Salah') {
@@ -135,12 +143,268 @@ window.FileImporter = (function () {
     });
   }
 
-  function pickMainSheet(wb) {
+  function pickMainSheetName(wb) {
     var names = wb.SheetNames || [];
     for (var i = 0; i < names.length; i++) {
-      if (!/panduan|petunjuk|guide/i.test(names[i])) return wb.Sheets[names[i]];
+      if (!/panduan|petunjuk|guide/i.test(names[i])) return names[i];
     }
-    return wb.Sheets[names[0]];
+    return names[0];
+  }
+
+  // ============================================
+  // EKSTRAKTOR GAMBAR LANGSUNG DARI FILE .XLSX (OVER CELLS & PLACE IN CELL)
+  // ============================================
+  function resolveZipPath(ownerXmlPath, relTarget) {
+    var target = String(relTarget || '').trim();
+    if (!target) return '';
+    if (target.charAt(0) === '/') return target.replace(/^\/+/, '');
+    var parts = String(ownerXmlPath || '').split('/');
+    parts.pop(); // buang nama file
+    target.split('/').forEach(function (seg) {
+      if (!seg || seg === '.') return;
+      if (seg === '..') { if (parts.length) parts.pop(); }
+      else parts.push(seg);
+    });
+    return parts.join('/');
+  }
+
+  function parseXmlDoc(xmlStr) {
+    return new DOMParser().parseFromString(xmlStr, 'application/xml');
+  }
+
+  function findFirstLocal(parent, localName) {
+    if (!parent) return null;
+    var all = parent.getElementsByTagName('*');
+    for (var i = 0; i < all.length; i++) {
+      if (all[i].localName === localName) return all[i];
+    }
+    return null;
+  }
+
+  function readXmlInt(parent, localName, defVal) {
+    var el = findFirstLocal(parent, localName);
+    if (!el) return defVal;
+    var n = Number(String(el.textContent || '').trim());
+    return isNaN(n) ? defVal : n;
+  }
+
+  async function readRelsMap(zip, ownerXmlPath) {
+    var dir = ownerXmlPath.split('/');
+    var file = dir.pop();
+    var relsPath = (dir.length ? dir.join('/') + '/' : '') + '_rels/' + file + '.rels';
+    var entry = zip.file(relsPath);
+    if (!entry) return { map: {}, list: [] };
+    var xml = await entry.async('string');
+    var doc = parseXmlDoc(xml);
+    var rels = doc.getElementsByTagName('*');
+    var map = {};
+    var list = [];
+    for (var i = 0; i < rels.length; i++) {
+      if (rels[i].localName !== 'Relationship') continue;
+      var id = rels[i].getAttribute('Id') || '';
+      var type = rels[i].getAttribute('Type') || '';
+      var target = rels[i].getAttribute('Target') || '';
+      var resolved = resolveZipPath(ownerXmlPath, target);
+      if (id) map[id] = { target: resolved, type: type };
+      list.push({ id: id, target: resolved, type: type });
+    }
+    return { map: map, list: list };
+  }
+
+  function mimeFromMediaPath(path) {
+    var ext = extOf(path);
+    if (ext === 'png') return 'image/png';
+    if (ext === 'gif') return 'image/gif';
+    if (ext === 'webp') return 'image/webp';
+    if (ext === 'bmp') return 'image/bmp';
+    return 'image/jpeg';
+  }
+
+  function compressDataUrlIfNeeded(dataUrl, mimeType, filename) {
+    return new Promise(function (resolve) {
+      var img = new Image();
+      img.onerror = function () {
+        resolve({ base64: dataUrl, mimeType: mimeType, filename: filename });
+      };
+      img.onload = function () {
+        var maxDim = 1200;
+        if (Math.max(img.width, img.height) <= maxDim && dataUrl.length <= 280000) {
+          resolve({ base64: dataUrl, mimeType: mimeType, filename: filename });
+          return;
+        }
+        var scale = Math.min(1, maxDim / Math.max(img.width, img.height));
+        var canvas = document.createElement('canvas');
+        canvas.width = Math.max(1, Math.round(img.width * scale));
+        canvas.height = Math.max(1, Math.round(img.height * scale));
+        canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
+        var outMime = (mimeType === 'image/png' && dataUrl.length < 700000) ? 'image/png' : 'image/jpeg';
+        resolve({
+          base64: canvas.toDataURL(outMime, 0.86),
+          mimeType: outMime,
+          filename: filename.replace(/\.[^.]+$/, '') + (outMime === 'image/png' ? '.png' : '.jpg')
+        });
+      };
+      img.src = dataUrl;
+    });
+  }
+
+  async function loadZipMediaImage(zip, mediaPath, cache) {
+    if (!mediaPath) return null;
+    if (cache[mediaPath]) return cache[mediaPath];
+    var f = zip.file(mediaPath);
+    if (!f) return null;
+    var b64 = await f.async('base64');
+    var mime = mimeFromMediaPath(mediaPath);
+    var fname = mediaPath.split('/').pop() || ('excel_img_' + Date.now() + '.png');
+    var res = await compressDataUrlIfNeeded('data:' + mime + ';base64,' + b64, mime, fname);
+    cache[mediaPath] = res;
+    return res;
+  }
+
+  async function extractXlsxImagesByCell(arrayBuffer, targetSheetName) {
+    var result = {}; // key: "row0:col0" -> [{ base64, mimeType, filename }]
+    if (!window.JSZip) return result;
+    var zip;
+    try {
+      zip = await window.JSZip.loadAsync(arrayBuffer);
+    } catch (e) {
+      return result;
+    }
+
+    var wbEntry = zip.file('xl/workbook.xml');
+    if (!wbEntry) return result;
+    var wbDoc = parseXmlDoc(await wbEntry.async('string'));
+    var wbRels = await readRelsMap(zip, 'xl/workbook.xml');
+
+    var sheetPath = 'xl/worksheets/sheet1.xml';
+    var wbNodes = wbDoc.getElementsByTagName('*');
+    for (var s = 0; s < wbNodes.length; s++) {
+      if (wbNodes[s].localName === 'sheet' && wbNodes[s].getAttribute('name') === targetSheetName) {
+        var rId = wbNodes[s].getAttribute('r:id') ||
+                  wbNodes[s].getAttributeNS('http://schemas.openxmlformats.org/officeDocument/2006/relationships', 'id') || '';
+        if (rId && wbRels.map[rId]) sheetPath = wbRels.map[rId].target;
+        break;
+      }
+    }
+
+    var mediaCache = {};
+    function pushCellImg(r0, c0, imgObj) {
+      if (!imgObj || r0 < 0 || c0 < 0) return;
+      var k = r0 + ':' + c0;
+      if (!result[k]) result[k] = [];
+      result[k].push(imgObj);
+    }
+
+    // 1. Jalur Drawing XML (Insert -> Pictures over cells, Google Sheets export, LibreOffice)
+    var sheetRels = await readRelsMap(zip, sheetPath);
+    for (var ri = 0; ri < sheetRels.list.length; ri++) {
+      var rel = sheetRels.list[ri];
+      if (rel.type.indexOf('/drawing') === -1 && rel.target.indexOf('drawing') === -1) continue;
+      var drEntry = zip.file(rel.target);
+      if (!drEntry) continue;
+      var drDoc = parseXmlDoc(await drEntry.async('string'));
+      var drRels = await readRelsMap(zip, rel.target);
+      var anchors = drDoc.getElementsByTagName('*');
+      for (var ai = 0; ai < anchors.length; ai++) {
+        var ln = anchors[ai].localName;
+        if (ln !== 'twoCellAnchor' && ln !== 'oneCellAnchor') continue;
+        var fromEl = findFirstLocal(anchors[ai], 'from');
+        if (!fromEl) continue;
+        var fromCol = readXmlInt(fromEl, 'col', -1);
+        var fromRow = readXmlInt(fromEl, 'row', -1);
+        var fromColOff = readXmlInt(fromEl, 'colOff', 0);
+        var fromRowOff = readXmlInt(fromEl, 'rowOff', 0);
+        var toEl = findFirstLocal(anchors[ai], 'to');
+        var toCol = toEl ? readXmlInt(toEl, 'col', fromCol) : fromCol;
+        var toRow = toEl ? readXmlInt(toEl, 'row', fromRow) : fromRow;
+        var effRow = (toRow > fromRow && fromRowOff > 120000) ? (fromRow + 1) : fromRow;
+        var effCol = (toCol > fromCol && fromColOff > 120000) ? (fromCol + 1) : fromCol;
+
+        var blip = findFirstLocal(anchors[ai], 'blip');
+        if (!blip) continue;
+        var embedId = blip.getAttribute('r:embed') ||
+                      blip.getAttributeNS('http://schemas.openxmlformats.org/officeDocument/2006/relationships', 'embed') || '';
+        if (!embedId || !drRels.map[embedId]) continue;
+        var imgLoaded = await loadZipMediaImage(zip, drRels.map[embedId].target, mediaCache);
+        pushCellImg(effRow, effCol, imgLoaded);
+      }
+    }
+
+    // 2. Jalur RichData "Place in Cell" (Microsoft Excel 365 modern)
+    var richRelPath = 'xl/richData/richValueRel.xml';
+    var richValPath = 'xl/richData/rdrichvalue.xml';
+    var metaPath = 'xl/metadata.xml';
+    var sheetEntry = zip.file(sheetPath);
+    if (sheetEntry && zip.file(richRelPath) && zip.file(richValPath) && zip.file(metaPath)) {
+      try {
+        var richRels = await readRelsMap(zip, richRelPath);
+        var richRelDoc = parseXmlDoc(await zip.file(richRelPath).async('string'));
+        var relTargets = [];
+        var rEls = richRelDoc.getElementsByTagName('*');
+        for (var rri = 0; rri < rEls.length; rri++) {
+          if (rEls[rri].localName === 'rel') {
+            var rid = rEls[rri].getAttribute('r:id') ||
+                      rEls[rri].getAttributeNS('http://schemas.openxmlformats.org/officeDocument/2006/relationships', 'id') || '';
+            relTargets.push(rid && richRels.map[rid] ? richRels.map[rid].target : '');
+          }
+        }
+
+        var rvDoc = parseXmlDoc(await zip.file(richValPath).async('string'));
+        var rvToMedia = [];
+        var rvNodes = rvDoc.getElementsByTagName('*');
+        for (var rvi = 0; rvi < rvNodes.length; rvi++) {
+          if (rvNodes[rvi].localName === 'rv') {
+            var vEl = findFirstLocal(rvNodes[rvi], 'v');
+            var relIdx = vEl ? Number(vEl.textContent) : -1;
+            rvToMedia.push(relIdx >= 0 && relTargets[relIdx] ? relTargets[relIdx] : '');
+          }
+        }
+
+        var metaDoc = parseXmlDoc(await zip.file(metaPath).async('string'));
+        var vmToRv = [];
+        var valMeta = findFirstLocal(metaDoc.documentElement, 'valueMetadata');
+        if (valMeta) {
+          var bkNodes = valMeta.getElementsByTagName('*');
+          for (var bki = 0; bki < bkNodes.length; bki++) {
+            if (bkNodes[bki].localName === 'bk') {
+              var rc = findFirstLocal(bkNodes[bki], 'rc');
+              vmToRv.push(rc ? Number(rc.getAttribute('v')) : -1);
+            }
+          }
+        }
+
+        var sheetDoc = parseXmlDoc(await sheetEntry.async('string'));
+        var cells = sheetDoc.getElementsByTagName('*');
+        for (var ci = 0; ci < cells.length; ci++) {
+          if (cells[ci].localName !== 'c') continue;
+          var vmAttr = cells[ci].getAttribute('vm');
+          var refAttr = cells[ci].getAttribute('r');
+          if (!vmAttr || !refAttr || !window.XLSX) continue;
+          var vmIdx = Number(vmAttr) - 1;
+          var rvIdx = vmToRv[vmIdx];
+          var mPath = (rvIdx >= 0 && rvToMedia[rvIdx]) ? rvToMedia[rvIdx] : '';
+          if (!mPath) continue;
+          var pos = window.XLSX.utils.decode_cell(refAttr);
+          var richImg = await loadZipMediaImage(zip, mPath, mediaCache);
+          pushCellImg(pos.r, pos.c, richImg);
+        }
+      } catch (e) {}
+    }
+
+    return result;
+  }
+
+  function classifyHeaderSlot(headerName) {
+    var h = String(headerName || '').trim().toLowerCase().replace(/[^a-z0-9]+/g, '_');
+    if (!h) return '';
+    if (h === 'gambar_opsi_a' || h === 'opsi_a' || h === 'a') return (h.indexOf('gambar') > -1 ? 'imgA' : 'optA');
+    if (h === 'gambar_opsi_b' || h === 'opsi_b' || h === 'b') return (h.indexOf('gambar') > -1 ? 'imgB' : 'optB');
+    if (h === 'gambar_opsi_c' || h === 'opsi_c' || h === 'c') return (h.indexOf('gambar') > -1 ? 'imgC' : 'optC');
+    if (h === 'gambar_opsi_d' || h === 'opsi_d' || h === 'd') return (h.indexOf('gambar') > -1 ? 'imgD' : 'optD');
+    if (h === 'gambar_soal' || h === 'gambar' || h === 'link_gambar' || h === 'link_gambar_opsional' || h === 'url_gambar_drive' || h === 'pertanyaan' || h === 'pertanyaan_html' || h === 'soal') {
+      return 'soal';
+    }
+    return '';
   }
 
   async function parseSoalFile(file, defaultMapel, defaultKategori) {
@@ -152,13 +416,62 @@ window.FileImporter = (function () {
 
     var buf = await file.arrayBuffer();
     var wb = window.XLSX.read(buf, { type: 'array' });
-    var sheet = pickMainSheet(wb);
-    var json = window.XLSX.utils.sheet_to_json(sheet, { defval: '' });
+    var sheetName = pickMainSheetName(wb);
+    var sheet = wb.Sheets[sheetName];
+    var imgsByCell = (ext === 'xlsx') ? await extractXlsxImagesByCell(buf, sheetName) : {};
+
+    var ref = sheet['!ref'] || 'A1';
+    var range = window.XLSX.utils.decode_range(ref);
+    var aoa = window.XLSX.utils.sheet_to_json(sheet, { header: 1, defval: '', blankrows: true, range: range });
+    if (!aoa.length) throw new Error('Sheet utama file Excel masih kosong.');
+
+    var headers = aoa[0].map(function (h) { return String(h || '').trim(); });
+    var colSlotMap = headers.map(classifyHeaderSlot);
+    var endRowImg = range.e.r;
+    Object.keys(imgsByCell).forEach(function (k) {
+      var rNum = Number(k.split(':')[0]);
+      if (rNum > endRowImg) endRowImg = rNum;
+    });
 
     var rawRows = [];
-    json.forEach(function (r) {
+    var maxDataIdx = Math.max(aoa.length - 1, endRowImg - range.s.r);
+
+    for (var i = 1; i <= maxDataIdx; i++) {
+      var rowArr = aoa[i] || [];
+      var excelRow = range.s.r + i;
+      var r = {};
+      headers.forEach(function (hk, colIdx) {
+        if (hk) r[hk] = rowArr[colIdx] !== undefined ? rowArr[colIdx] : '';
+      });
+
+      // Kumpulkan gambar yang tertancap di baris Excel ini sesuai kolomnya
+      var rowImgs = { soal: null, imgA: null, imgB: null, imgC: null, imgD: null };
+      var maxCol = Math.max(headers.length - 1, 18);
+      for (var c = 0; c <= maxCol; c++) {
+        var listAtCell = imgsByCell[excelRow + ':' + c];
+        if (!listAtCell || !listAtCell.length) continue;
+        var slot = colSlotMap[c] || '';
+        var picked = listAtCell[0];
+        if (slot === 'imgA' || slot === 'optA') {
+          if (!rowImgs.imgA) rowImgs.imgA = picked;
+        } else if (slot === 'imgB' || slot === 'optB') {
+          if (!rowImgs.imgB) rowImgs.imgB = picked;
+        } else if (slot === 'imgC' || slot === 'optC') {
+          if (!rowImgs.imgC) rowImgs.imgC = picked;
+        } else if (slot === 'imgD' || slot === 'optD') {
+          if (!rowImgs.imgD) rowImgs.imgD = picked;
+        } else if (slot === 'soal' || !rowImgs.soal) {
+          rowImgs.soal = picked;
+        }
+      }
+
       var mapelVal = String(r.mapel || r.Mapel || r.Mata_Pelajaran || defaultMapel || 'Bahasa Indonesia').trim();
-      var imgUrl = normalizeDriveUrl(r.Link_Gambar_Opsional || r.Link_Gambar || r.url_gambar_drive || r.Gambar || r.gambar || '');
+      var imgUrl = normalizeDriveUrl(r.Gambar_Soal || r.Link_Gambar_Opsional || r.Link_Gambar || r.url_gambar_drive || r.Gambar || r.gambar || '');
+      var urlOptA = normalizeDriveUrl(r.Gambar_Opsi_A || r.gambar_opsi_a || '');
+      var urlOptB = normalizeDriveUrl(r.Gambar_Opsi_B || r.gambar_opsi_b || '');
+      var urlOptC = normalizeDriveUrl(r.Gambar_Opsi_C || r.gambar_opsi_c || '');
+      var urlOptD = normalizeDriveUrl(r.Gambar_Opsi_D || r.gambar_opsi_d || '');
+
       var qTxt = cleanMultilineText(r.Pertanyaan || r.pertanyaan || r.pertanyaan_html || r.Soal || r.soal || '');
       var tipe = normalizeTipeSoal(r.Tipe_Soal || r.tipe_soal || r.Tipe || r.tipe || 'PG');
       var oA = cleanOptionText(r.Opsi_A || r.opsi_a || r.A || '', 'A');
@@ -167,12 +480,12 @@ window.FileImporter = (function () {
       var oD = cleanOptionText(r.Opsi_D || r.opsi_d || r.D || '', 'D');
       var kunciRaw = String(r.Kunci_Jawaban !== undefined ? r.Kunci_Jawaban : (r.kunci_jawaban !== undefined ? r.kunci_jawaban : (r.Kunci !== undefined ? r.Kunci : (r.kunci || ''))));
 
-      // Lewati baris yang seluruh kolom utamanya kosong
-      if (!qTxt && !imgUrl && !oA && !oB && !kunciRaw.trim()) return;
+      var hasAnyContent = !!(qTxt || imgUrl || rowImgs.soal || oA || oB || rowImgs.imgA || rowImgs.imgB || urlOptA || urlOptB || kunciRaw.trim());
+      if (!hasAnyContent) continue;
 
       if (tipe === 'Benar_Salah') {
-        if (!oA) oA = 'Benar';
-        if (!oB) oB = 'Salah';
+        if (!oA && !rowImgs.imgA && !urlOptA) oA = 'Benar';
+        if (!oB && !rowImgs.imgB && !urlOptB) oB = 'Salah';
       }
 
       rawRows.push({
@@ -181,17 +494,36 @@ window.FileImporter = (function () {
         topik_kd: cleanMultilineText(r.Topik_Materi || r.topik_kd || r.Topik || r.KD || r.Materi || 'Umum') || 'Umum',
         tingkat_kesulitan: cleanMultilineText(r.Tingkat_Kesulitan || r.tingkat_kesulitan || r.Kesulitan || 'Sedang') || 'Sedang',
         tipe_soal: tipe,
-        pertanyaan_html: qTxt || (imgUrl ? 'Perhatikan gambar soal berikut!' : ''),
+        pertanyaan_html: qTxt || ((imgUrl || rowImgs.soal || rowImgs.imgA) ? 'Perhatikan gambar berikut!' : ''),
         url_gambar_drive: imgUrl,
+        _imageBase64: rowImgs.soal ? rowImgs.soal.base64 : '',
+        _imageMime: rowImgs.soal ? rowImgs.soal.mimeType : '',
+        _imageName: rowImgs.soal ? rowImgs.soal.filename : '',
         opsi_a: oA,
         opsi_b: oB,
         opsi_c: oC,
         opsi_d: oD,
+        gambar_opsi_a: urlOptA,
+        gambar_opsi_b: urlOptB,
+        gambar_opsi_c: urlOptC,
+        gambar_opsi_d: urlOptD,
+        _imgOptA: rowImgs.imgA ? rowImgs.imgA.base64 : '',
+        _imgOptAMime: rowImgs.imgA ? rowImgs.imgA.mimeType : '',
+        _imgOptAName: rowImgs.imgA ? rowImgs.imgA.filename : '',
+        _imgOptB: rowImgs.imgB ? rowImgs.imgB.base64 : '',
+        _imgOptBMime: rowImgs.imgB ? rowImgs.imgB.mimeType : '',
+        _imgOptBName: rowImgs.imgB ? rowImgs.imgB.filename : '',
+        _imgOptC: rowImgs.imgC ? rowImgs.imgC.base64 : '',
+        _imgOptCMime: rowImgs.imgC ? rowImgs.imgC.mimeType : '',
+        _imgOptCName: rowImgs.imgC ? rowImgs.imgC.filename : '',
+        _imgOptD: rowImgs.imgD ? rowImgs.imgD.base64 : '',
+        _imgOptDMime: rowImgs.imgD ? rowImgs.imgD.mimeType : '',
+        _imgOptDName: rowImgs.imgD ? rowImgs.imgD.filename : '',
         kunci_jawaban: normalizeKunciSoal(kunciRaw, tipe),
         bobot_skor: Math.max(1, Number(r.Bobot || r.bobot_skor || r.Skor || 1) || 1),
         pembahasan: cleanMultilineText(r.Pembahasan || r.pembahasan || '')
       });
-    });
+    }
 
     if (!rawRows.length) {
       throw new Error('Tidak ditemukan baris soal di sheet utama file Excel tersebut.');
@@ -219,11 +551,11 @@ window.FileImporter = (function () {
 
     var buf = await file.arrayBuffer();
     var wb = window.XLSX.read(buf, { type: 'array' });
-    var sheet = pickMainSheet(wb);
+    var sheet = wb.Sheets[pickMainSheetName(wb)];
     var json = window.XLSX.utils.sheet_to_json(sheet, { defval: '' });
     var list = [];
 
-    json.forEach(function (r, idx) {
+    json.forEach(function (r) {
       var teks = cleanMultilineText(r.Pertanyaan || r.teks_pertanyaan || r.pertanyaan || '');
       var dim = cleanMultilineText(r.Dimensi_Aspek || r.dimensi_aspek || r.Dimensi || 'Iklim Belajar') || 'Iklim Belajar';
       var tipe = normalizeTipeSurvei(r.Tipe_Pertanyaan || r.tipe_pertanyaan || r.Tipe || 'Skala_Penilaian');
@@ -266,7 +598,7 @@ window.FileImporter = (function () {
     if (!window.XLSX) throw new Error('Pustaka SheetJS belum siap.');
     var buf = await file.arrayBuffer();
     var wb = window.XLSX.read(buf, { type: 'array' });
-    var json = window.XLSX.utils.sheet_to_json(pickMainSheet(wb), { defval: '' });
+    var json = window.XLSX.utils.sheet_to_json(wb.Sheets[pickMainSheetName(wb)], { defval: '' });
     return json.map(function (r) {
       return {
         username_nisn: String(r.username_nisn || r.NISN || r.Username || '').trim(),
@@ -287,71 +619,92 @@ window.FileImporter = (function () {
           {
             No: 1, Tipe_Soal: 'PG', Topik_Materi: 'Operasi Hitung Bilangan', Tingkat_Kesulitan: 'Mudah',
             Pertanyaan: 'Ibu membeli 3 kotak pensil. Setiap kotak berisi 12 pensil.\nJika 8 pensil diberikan kepada adik, sisa pensil Ibu adalah...',
+            Gambar_Soal: '',
             Opsi_A: '24 pensil', Opsi_B: '28 pensil', Opsi_C: '30 pensil', Opsi_D: '36 pensil',
-            Kunci_Jawaban: 'B', Bobot: 1, Pembahasan: 'Total pensil = 3 x 12 = 36. Sisa = 36 - 8 = 28 pensil.', Link_Gambar_Opsional: ''
+            Gambar_Opsi_A: '', Gambar_Opsi_B: '', Gambar_Opsi_C: '', Gambar_Opsi_D: '',
+            Kunci_Jawaban: 'B', Bobot: 1, Pembahasan: 'Total pensil = 3 x 12 = 36. Sisa = 36 - 8 = 28 pensil.'
           },
           {
             No: 2, Tipe_Soal: 'PG_Kompleks', Topik_Materi: 'Bangun Datar', Tingkat_Kesulitan: 'Sedang',
             Pertanyaan: 'Perhatikan sifat-sifat bangun datar Persegi dengan sisi 10 cm.\nPilih DUA pernyataan yang benar di bawah ini!',
+            Gambar_Soal: '',
             Opsi_A: 'Keliling persegi adalah 40 cm', Opsi_B: 'Luas persegi adalah 40 cm2', Opsi_C: 'Luas persegi adalah 100 cm2', Opsi_D: 'Memiliki 3 buah sisi sama panjang',
-            Kunci_Jawaban: 'A,C', Bobot: 2, Pembahasan: 'Keliling = 4 x 10 = 40 cm dan Luas = 10 x 10 = 100 cm2.', Link_Gambar_Opsional: ''
+            Gambar_Opsi_A: '', Gambar_Opsi_B: '', Gambar_Opsi_C: '', Gambar_Opsi_D: '',
+            Kunci_Jawaban: 'A,C', Bobot: 2, Pembahasan: 'Keliling = 4 x 10 = 40 cm dan Luas = 10 x 10 = 100 cm2.'
           },
           {
             No: 3, Tipe_Soal: 'Benar_Salah', Topik_Materi: 'Pecahan & Desimal', Tingkat_Kesulitan: 'Mudah',
             Pertanyaan: 'Pernyataan: Nilai pecahan 3/4 sama dengan 75% atau 0,75.\nTentukan apakah pernyataan tersebut Benar atau Salah!',
+            Gambar_Soal: '',
             Opsi_A: 'Benar', Opsi_B: 'Salah', Opsi_C: '', Opsi_D: '',
-            Kunci_Jawaban: 'A', Bobot: 1, Pembahasan: '3 dibagi 4 = 0,75 = 75/100 = 75%.', Link_Gambar_Opsional: ''
+            Gambar_Opsi_A: '', Gambar_Opsi_B: '', Gambar_Opsi_C: '', Gambar_Opsi_D: '',
+            Kunci_Jawaban: 'A', Bobot: 1, Pembahasan: '3 dibagi 4 = 0,75 = 75/100 = 75%.'
           },
           {
             No: 4, Tipe_Soal: 'Isian_Singkat', Topik_Materi: 'Rata-rata Data', Tingkat_Kesulitan: 'Sedang',
             Pertanyaan: 'Nilai ulangan Matematika Rina adalah 80, 90, 85, dan 85.\nBerapakah nilai rata-rata Rina? (Tulis angka saja)',
+            Gambar_Soal: '',
             Opsi_A: '', Opsi_B: '', Opsi_C: '', Opsi_D: '',
-            Kunci_Jawaban: '85', Bobot: 2, Pembahasan: 'Jumlah = 340 dibagi 4 ulangan = 85.', Link_Gambar_Opsional: ''
+            Gambar_Opsi_A: '', Gambar_Opsi_B: '', Gambar_Opsi_C: '', Gambar_Opsi_D: '',
+            Kunci_Jawaban: '85', Bobot: 2, Pembahasan: 'Jumlah = 340 dibagi 4 ulangan = 85.'
           }
         ]
       : [
           {
             No: 1, Tipe_Soal: 'PG', Topik_Materi: 'Ide Pokok Paragraf', Tingkat_Kesulitan: 'Mudah',
             Pertanyaan: 'Bacalah paragraf berikut dengan saksama!\n"Setiap pagi sebelum pelajaran dimulai, siswa kelas 6 membaca buku cerita di pojok baca. Kebiasaan selama 15 menit ini melatih kelancaran membaca dan memperkaya kosakata siswa."\n\nIde pokok paragraf tersebut adalah...',
+            Gambar_Soal: '',
             Opsi_A: 'Bel masuk sekolah berbunyi pagi hari', Opsi_B: 'Manfaat kegiatan membaca 15 menit sebelum pelajaran', Opsi_C: 'Siswa kelas 6 wajib membeli buku cerita baru', Opsi_D: 'Pojok baca kelas harus selalu dikunci',
-            Kunci_Jawaban: 'B', Bobot: 1, Pembahasan: 'Kalimat utama membahas dampak positif kebiasaan membaca 15 menit sebelum pelajaran.', Link_Gambar_Opsional: ''
+            Gambar_Opsi_A: '', Gambar_Opsi_B: '', Gambar_Opsi_C: '', Gambar_Opsi_D: '',
+            Kunci_Jawaban: 'B', Bobot: 1, Pembahasan: 'Kalimat utama membahas dampak positif kebiasaan membaca 15 menit sebelum pelajaran.'
           },
           {
             No: 2, Tipe_Soal: 'PG_Kompleks', Topik_Materi: 'Kalimat Efektif', Tingkat_Kesulitan: 'Sedang',
             Pertanyaan: 'Pilih DUA kalimat yang sudah ditulis secara efektif dan sesuai kaidah bahasa Indonesia baku!',
+            Gambar_Soal: '',
             Opsi_A: 'Para murid-murid sedang berbaris di lapangan.', Opsi_B: 'Peserta didik kelas 6 mengikuti simulasi dengan tertib.', Opsi_C: 'Agar supaya lulus ujian, kita harus rajin belajar.', Opsi_D: 'Ibu guru membagikan lembar pembahasan setelah ujian usai.',
-            Kunci_Jawaban: 'B,D', Bobot: 2, Pembahasan: 'Kalimat A dan C tidak efektif karena pemborosan kata ("para murid-murid" dan "agar supaya").', Link_Gambar_Opsional: ''
+            Gambar_Opsi_A: '', Gambar_Opsi_B: '', Gambar_Opsi_C: '', Gambar_Opsi_D: '',
+            Kunci_Jawaban: 'B,D', Bobot: 2, Pembahasan: 'Kalimat A dan C tidak efektif karena pemborosan kata ("para murid-murid" dan "agar supaya").'
           },
           {
             No: 3, Tipe_Soal: 'Benar_Salah', Topik_Materi: 'Ciri-ciri Pantun', Tingkat_Kesulitan: 'Mudah',
             Pertanyaan: 'Pernyataan: Pada pantun bersajak a-b-a-b, baris ke-1 dan ke-2 disebut sampiran, sedangkan baris ke-3 dan ke-4 merupakan isi pantun.\nApakah pernyataan ini Benar atau Salah?',
+            Gambar_Soal: '',
             Opsi_A: 'Benar', Opsi_B: 'Salah', Opsi_C: '', Opsi_D: '',
-            Kunci_Jawaban: 'A', Bobot: 1, Pembahasan: 'Struktur baku pantun terdiri atas 2 baris sampiran dan 2 baris isi.', Link_Gambar_Opsional: ''
+            Gambar_Opsi_A: '', Gambar_Opsi_B: '', Gambar_Opsi_C: '', Gambar_Opsi_D: '',
+            Kunci_Jawaban: 'A', Bobot: 1, Pembahasan: 'Struktur baku pantun terdiri atas 2 baris sampiran dan 2 baris isi.'
           },
           {
             No: 4, Tipe_Soal: 'Isian_Singkat', Topik_Materi: 'Sinonim & Makna Kata', Tingkat_Kesulitan: 'Mudah',
             Pertanyaan: 'Anton berlatih soal matematika dengan tekun agar meraih nilai terbaik.\nKata yang bermakna sama (sinonim) dengan kata "gigih" pada teks di atas adalah... (tulis satu kata)',
+            Gambar_Soal: '',
             Opsi_A: '', Opsi_B: '', Opsi_C: '', Opsi_D: '',
-            Kunci_Jawaban: 'tekun', Bobot: 1, Pembahasan: 'Gigih memiliki persamaan arti dengan tekun atau rajin berusaha.', Link_Gambar_Opsional: ''
+            Gambar_Opsi_A: '', Gambar_Opsi_B: '', Gambar_Opsi_C: '', Gambar_Opsi_D: '',
+            Kunci_Jawaban: 'tekun', Bobot: 1, Pembahasan: 'Gigih memiliki persamaan arti dengan tekun atau rajin berusaha.'
           }
         ];
 
     var guideRows = [
       { Kolom: 'Tipe_Soal', Aturan_Pengisian: 'Isi persis salah satu: PG | PG_Kompleks | Benar_Salah | Isian_Singkat' },
       { Kolom: 'Pertanyaan', Aturan_Pengisian: 'Gunakan Alt + Enter di Excel untuk membuat baris baru/paragraf agar teks bacaan tampil rapi di layar siswa.' },
-      { Kolom: 'Opsi_A s/d Opsi_D', Aturan_Pengisian: 'Isi teks jawaban saja TANPA menulis awalan "A. " atau "B. ". Untuk Benar_Salah isi Opsi_A=Benar, Opsi_B=Salah. Untuk Isian_Singkat kosongkan.' },
-      { Kolom: 'Kunci_Jawaban', Aturan_Pengisian: 'PG: A/B/C/D | PG_Kompleks: pisah koma mis. A,C | Benar_Salah: A (Benar) atau B (Salah) | Isian_Singkat: tulis kata/angka jawaban.' },
-      { Kolom: 'Link_Gambar_Opsional', Aturan_Pengisian: 'Boleh dikosongkan dulu di Excel! Setelah Excel diunggah, di tabel Pratinjau Anda bisa langsung klik "+ Gambar" atau tekan Ctrl+V untuk menempel screenshot.' }
+      { Kolom: 'Gambar_Soal (Insert Langsung)', Aturan_Pengisian: 'Di Excel tinggal klik Insert -> Pictures lalu taruh gambar tepat di kolom Gambar_Soal pada baris soalnya! TIDAK PERLU mengisi link. Sistem otomatis mengekstrak gambar dari .xlsx.' },
+      { Kolom: 'Opsi_A s/d Opsi_D', Aturan_Pengisian: 'Isi teks jawaban saja TANPA menulis awalan "A. " atau "B. ". Jika opsi berupa gambar saja, kolom teks Opsi_A..D boleh dikosongkan.' },
+      { Kolom: 'Gambar_Opsi_A s/d D', Aturan_Pengisian: 'Sisipkan (Insert -> Pictures) gambar pilihan A, B, C, atau D langsung di kolom Gambar_Opsi_A..D (atau tepat di kolom Opsi_A..D) pada baris soal yang sama.' },
+      { Kolom: 'Kunci_Jawaban', Aturan_Pengisian: 'PG: A/B/C/D | PG_Kompleks: pisah koma mis. A,C | Benar_Salah: A (Benar) atau B (Salah) | Isian_Singkat: tulis kata/angka jawaban.' }
     ];
 
     var ws = window.XLSX.utils.json_to_sheet(rows);
     ws['!cols'] = [
-      { wch: 5 }, { wch: 15 }, { wch: 24 }, { wch: 16 },
-      { wch: 52 }, { wch: 26 }, { wch: 26 }, { wch: 26 }, { wch: 26 },
-      { wch: 14 }, { wch: 8 }, { wch: 38 }, { wch: 24 }
+      { wch: 5 }, { wch: 15 }, { wch: 22 }, { wch: 15 },
+      { wch: 48 }, { wch: 20 },
+      { wch: 22 }, { wch: 22 }, { wch: 22 }, { wch: 22 },
+      { wch: 18 }, { wch: 18 }, { wch: 18 }, { wch: 18 },
+      { wch: 14 }, { wch: 8 }, { wch: 36 }
     ];
+    ws['!rows'] = [{ hpt: 24 }, { hpt: 52 }, { hpt: 52 }, { hpt: 52 }, { hpt: 52 }];
+
     var wsGuide = window.XLSX.utils.json_to_sheet(guideRows);
-    wsGuide['!cols'] = [{ wch: 22 }, { wch: 95 }];
+    wsGuide['!cols'] = [{ wch: 28 }, { wch: 96 }];
 
     var wb = window.XLSX.utils.book_new();
     window.XLSX.utils.book_append_sheet(wb, ws, 'Soal_TKA');
