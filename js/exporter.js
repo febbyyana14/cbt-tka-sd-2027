@@ -153,7 +153,7 @@ window.ReportExporter = (function () {
 
     doc.setFontSize(14);
     doc.setTextColor(15, 39, 92);
-    doc.text('Laporan Survei Karakter & Rapor Pendidikan Sekolah', 14, 18);
+    doc.text('Laporan Survei Lingkungan, Karakter & Rapor Pendidikan', 14, 18);
 
     doc.setFontSize(9.5);
     doc.setTextColor(71, 85, 105);

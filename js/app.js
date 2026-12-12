@@ -55,8 +55,26 @@
     autosaveTimer: null,
     lastActivityTs: Date.now(),
     networkErrorMsg: '',
-    isRetryingBoot: false
+    isRetryingBoot: false,
+    isLoggingOut: false
   };
+  var loginRequestSeq = 0;
+  var activeLoginReqId = 0;
+  var activeLightboxCleanup = null;
+  var activeExamVisCleanup = null;
+  var activeOnlineCleanup = null;
+  var sbResizeTimer = null;
+  var proktorReqSeq = 0;
+  var svMonReqSeq = 0;
+  var svAnaReqSeq = 0;
+
+  function isStaleCall(res, reqEpoch, reqToken) {
+    if (res && res.stale) return true;
+    if (reqEpoch !== undefined && reqEpoch !== ApiClient.getSessionEpoch()) return true;
+    if (reqToken !== undefined && reqToken !== ApiClient.getToken()) return true;
+    return false;
+  }
+
   var activeUsrMenuCleanup = null;
   function closeActiveUsrMenu() {
     if (typeof activeUsrMenuCleanup === 'function') {
@@ -64,7 +82,38 @@
       activeUsrMenuCleanup = null;
     }
     var staleMenu = document.getElementById('usrFloatingMenu');
-    if (staleMenu) staleMenu.remove();
+    if (staleMenu && staleMenu.parentNode) staleMenu.parentNode.removeChild(staleMenu);
+  }
+
+  function closeImageLightbox() {
+    if (typeof activeLightboxCleanup === 'function') {
+      try { activeLightboxCleanup(); } catch (e) {}
+      activeLightboxCleanup = null;
+    }
+    var lb = document.getElementById('lightboxRoot');
+    if (lb) {
+      lb.innerHTML = '';
+      if (lb.parentNode) lb.parentNode.removeChild(lb);
+    }
+  }
+
+  function detachExamVisListener() {
+    if (typeof activeExamVisCleanup === 'function') {
+      try { activeExamVisCleanup(); } catch (e) {}
+      activeExamVisCleanup = null;
+    }
+  }
+
+  function detachOnlineSyncListeners() {
+    if (typeof activeOnlineCleanup === 'function') {
+      try { activeOnlineCleanup(); } catch (e) {}
+      activeOnlineCleanup = null;
+    }
+  }
+
+  function removeSbFloatingTip() {
+    var tip = document.getElementById('sbFloatingTip');
+    if (tip && tip.parentNode) tip.parentNode.removeChild(tip);
   }
 
   // ============================================
@@ -194,15 +243,23 @@
   }
 
   function toast(msg, type) {
+    if (!toastRoot) return;
+    var text = String(msg === undefined || msg === null ? '' : msg).trim();
+    if (!text) return;
     var cls = type === 'err' ? 'toast-err' : (type === 'warn' ? 'toast-warn' : (type === 'info' ? 'toast-info' : 'toast-ok'));
     var el = document.createElement('div');
     el.className = 'toast ' + cls;
-    el.textContent = msg;
+    el.textContent = text;
     toastRoot.appendChild(el);
-    setTimeout(function () { el.remove(); }, 3500);
+    setTimeout(function () {
+      try {
+        if (el && el.parentNode) el.parentNode.removeChild(el);
+      } catch (e) {}
+    }, 3500);
   }
 
   function openModal(title, bodyHtml, footHtml, large) {
+    if (!modalRoot) return;
     modalRoot.innerHTML =
       '<div class="modal-backdrop" id="modalBackdrop">' +
         '<div class="modal-box ' + (large ? 'modal-lg' : '') + '" role="dialog" aria-modal="true">' +
@@ -250,7 +307,32 @@
 
   function closeModal() {
     closeActiveUsrMenu();
-    modalRoot.innerHTML = '';
+    if (modalRoot) modalRoot.innerHTML = '';
+  }
+
+  async function runWithBtnLock(btn, busyText, asyncFn) {
+    if (btn && btn.getAttribute('data-busy') === '1') return null;
+    var prevDisabled = false;
+    var prevHtml = '';
+    if (btn) {
+      prevDisabled = !!btn.disabled;
+      prevHtml = btn.innerHTML;
+      btn.setAttribute('data-busy', '1');
+      btn.disabled = true;
+      if (busyText) btn.textContent = busyText;
+    }
+    try {
+      return await asyncFn();
+    } finally {
+      if (btn) {
+        btn.removeAttribute('data-busy');
+        if (document.body.contains(btn)) {
+          btn.disabled = prevDisabled;
+          btn.innerHTML = prevHtml;
+          refreshIcons();
+        }
+      }
+    }
   }
 
   function refreshIcons() {
@@ -349,6 +431,18 @@
     if (state.examTimer) { clearInterval(state.examTimer); state.examTimer = null; }
     if (state.surveyTimer) { clearInterval(state.surveyTimer); state.surveyTimer = null; }
     if (state.autosaveTimer) { clearInterval(state.autosaveTimer); state.autosaveTimer = null; }
+    if (sbResizeTimer) { clearTimeout(sbResizeTimer); sbResizeTimer = null; }
+  }
+
+  function cleanupUiOverlaysAndListeners() {
+    stopBackgroundTimers();
+    destroyCharts();
+    closeModal();
+    closeImageLightbox();
+    closeActiveUsrMenu();
+    removeSbFloatingTip();
+    detachExamVisListener();
+    detachOnlineSyncListeners();
   }
 
   function hasUnsavedBrandChanges() {
@@ -368,10 +462,9 @@
   }
 
   function resetClientSessionState() {
-    stopBackgroundTimers();
-    destroyCharts();
-    closeModal();
-    closeActiveUsrMenu();
+    activeLoginReqId = 0;
+    cleanupUiOverlaysAndListeners();
+    if (toastRoot) toastRoot.innerHTML = '';
     state.boot = null;
     state.brandDraft = null;
     state.userLogsCache = null;
@@ -395,6 +488,7 @@
       guruSiswa: 'users',
       dashChart: 'paket'
     };
+    state.guideUI = null;
     state.activeRoute = 'dashboard';
     state.exam = null;
     state.surveyRun = null;
@@ -420,6 +514,7 @@
   }
 
   function forceExpireToLogin(rawMsg) {
+    if (state.isLoggingOut) return;
     if (!state.boot && !ApiClient.getToken() && !document.getElementById('bootRetryCard') && document.getElementById('loginForm')) {
       return;
     }
@@ -435,6 +530,52 @@
       msg = String(rawMsg);
     }
     renderLoginScreen(msg);
+  }
+
+  async function performSafeLogout() {
+    if (state.isLoggingOut) return;
+    if (!confirmLeaveUnsaved()) return;
+    state.isLoggingOut = true;
+
+    // Segera kunci UI interaktif & bersihkan listener/timer sebelum panggilan jaringan keluar
+    var logoutBtnEl = document.getElementById('logoutBtn');
+    if (logoutBtnEl) {
+      logoutBtnEl.disabled = true;
+      logoutBtnEl.setAttribute('aria-busy', 'true');
+      logoutBtnEl.innerHTML = '<span class="login-btn-spin" aria-hidden="true"></span><span>Keluar...</span>';
+    }
+    ['helpBtn', 'themeToggleBtn', 'notifBtn', 'btnBootRetry', 'btnBootBackLogin'].forEach(function (id) {
+      var el = document.getElementById(id);
+      if (el) el.disabled = true;
+    });
+    var shellEl = document.getElementById('appShell');
+    if (shellEl) {
+      shellEl.style.pointerEvents = 'none';
+      shellEl.style.opacity = '0.7';
+      shellEl.setAttribute('aria-busy', 'true');
+    }
+
+    var lastSettings = (state.boot && state.boot.settings) ? Object.assign({}, state.boot.settings) : null;
+    cleanupUiOverlaysAndListeners();
+
+    // Kirim notifikasi logout ke server secara best-effort, lalu segera bersihkan sesi lokal
+    var logoutReq = ApiClient.call('logout', {}).catch(function () { return null; });
+    ApiClient.clearSession();
+    resetClientSessionState();
+    state.isLoggingOut = true;
+
+    await Promise.race([
+      logoutReq,
+      new Promise(function (resolve) { setTimeout(resolve, 450); })
+    ]);
+
+    state.isLoggingOut = false;
+    if (lastSettings) {
+      state.publicBranding = { branding: lastSettings };
+    }
+    applyBranding();
+    renderLoginScreen();
+    toast('Anda telah keluar dari akun.', 'info');
   }
 
   function renderAppNetworkBanner() {
@@ -459,9 +600,12 @@
     if (retryBtn) {
       retryBtn.onclick = async function () {
         if (state.isRetryingBoot) return;
+        var reqEpoch = ApiClient.getSessionEpoch();
+        var reqToken = ApiClient.getToken();
         state.isRetryingBoot = true;
         renderAppNetworkBanner();
         var ok = await refreshBoot(true);
+        if (isStaleCall(null, reqEpoch, reqToken)) return;
         state.isRetryingBoot = false;
         if (!ok && document.getElementById('appNetworkBanner')) {
           renderAppNetworkBanner();
@@ -473,10 +617,8 @@
   }
 
   function renderBootNetworkRetryScreen(errMsg) {
-    stopBackgroundTimers();
-    destroyCharts();
-    closeModal();
-    closeActiveUsrMenu();
+    if (!root) return;
+    cleanupUiOverlaysAndListeners();
     var s = getSettings();
     root.innerHTML =
       '<div class="boot-splash">' +
@@ -504,7 +646,7 @@
     var backBtn = document.getElementById('btnBootBackLogin');
     if (backBtn) {
       backBtn.onclick = function () {
-        forceExpireToLogin('Anda keluar dari sesi sebelumnya. Silakan login kembali.');
+        performSafeLogout();
       };
     }
   }
@@ -513,8 +655,13 @@
   // INITIALISASI APLIKASI (INSTANT BOOT + SWR)
   // ============================================
   async function initApp() {
-    window.addEventListener('mousemove', function () { state.lastActivityTs = Date.now(); }, { passive: true });
-    window.addEventListener('keydown', function () { state.lastActivityTs = Date.now(); }, { passive: true });
+    if (!root) return;
+    window.addEventListener('mousemove', function () {
+      if (!state.isLoggingOut) state.lastActivityTs = Date.now();
+    }, { passive: true });
+    window.addEventListener('keydown', function () {
+      if (!state.isLoggingOut) state.lastActivityTs = Date.now();
+    }, { passive: true });
     window.addEventListener('beforeunload', function (e) {
       if (hasUnsavedBrandChanges()) {
         e.preventDefault();
@@ -533,11 +680,12 @@
       ApiClient.setBootCache(null);
       applyBranding();
       renderLoginScreen();
+      var pubEpoch = ApiClient.getSessionEpoch();
       ApiClient.publicConfig().then(function (pub) {
-        if (pub) {
+        if (pub && pubEpoch === ApiClient.getSessionEpoch() && !ApiClient.getToken()) {
           state.publicBranding = pub;
           applyBranding();
-          if (!ApiClient.getToken()) updateLoginBrandingDom();
+          updateLoginBrandingDom();
         }
       });
       return;
@@ -557,7 +705,14 @@
   }
 
   async function refreshBoot(silent) {
+    if (state.isLoggingOut) return false;
+    var reqEpoch = ApiClient.getSessionEpoch();
+    var reqToken = ApiClient.getToken();
+    var reqUid = ApiClient.getTokenUserId(reqToken);
     var res = await ApiClient.call('boot', {});
+    if (isStaleCall(res, reqEpoch, reqToken)) {
+      return false;
+    }
     if (!res || !res.success) {
       if (isSessionRejectedFailure(res) || !ApiClient.getToken()) {
         forceExpireToLogin('Sesi Anda telah berakhir atau diakhiri. Silakan login kembali.');
@@ -580,6 +735,9 @@
 
     var prevUid = (state.boot && state.boot.user && state.boot.user.id_user) ? String(state.boot.user.id_user) : '';
     var nextUid = (res.data && res.data.user && res.data.user.id_user) ? String(res.data.user.id_user) : '';
+    if (reqUid && nextUid && reqUid !== nextUid) {
+      return false;
+    }
     if (prevUid && nextUid && prevUid !== nextUid) {
       resetClientSessionState();
     }
@@ -599,15 +757,33 @@
   // ============================================
   // HALAMAN 1: LOGIN & PAKSA GANTI SANDI SEMENTARA
   // ============================================
+  function getLoginBranding(rawSettings) {
+    var s = rawSettings || getSettings();
+    var hasStoredConfig = !!(
+      (state.boot && state.boot.settings) ||
+      (state.publicBranding && state.publicBranding.branding) ||
+      (typeof ApiClient !== 'undefined' && ApiClient.getPublicBrandingCache && ApiClient.getPublicBrandingCache())
+    );
+    var appName = String(s.nama_aplikasi || '').trim();
+    var tagline = String(s.nama_website || '').trim();
+    if (!hasStoredConfig || !appName) appName = 'RUANG ADYNA';
+    if (!hasStoredConfig || !tagline) tagline = 'RUANGNYA UNTUK BERTUMBUH';
+    return Object.assign({}, s, {
+      nama_aplikasi: appName,
+      nama_website: tagline
+    });
+  }
+
   function setLoginLogoElement(boxEl, appName, logoUrl) {
     if (!boxEl) return;
     var url = String(logoUrl || '').trim();
     var words = String(appName || '').trim().split(/\s+/).filter(Boolean);
-    var letters = words.map(function (w) { return w.replace(/[^A-Za-z0-9]/g, '').charAt(0); }).join('').toUpperCase().slice(0, 3) || 'TKA';
+    var letters = words.map(function (w) { return w.replace(/[^A-Za-z0-9]/g, '').charAt(0); }).join('').toUpperCase().slice(0, 3) || 'RA';
 
     if (!url) {
       boxEl.innerHTML = '';
       boxEl.textContent = letters;
+      boxEl.classList.remove('is-image');
       boxEl.classList.add('is-fallback');
       return;
     }
@@ -615,24 +791,29 @@
     var curImg = boxEl.querySelector('img');
     if (curImg && curImg.getAttribute('src') === url) {
       curImg.alt = 'Logo ' + (appName || 'Aplikasi');
+      boxEl.classList.remove('is-fallback');
+      boxEl.classList.add('is-image');
       return;
     }
 
     boxEl.innerHTML = '';
     boxEl.classList.remove('is-fallback');
+    boxEl.classList.add('is-image');
     var img = document.createElement('img');
     img.src = url;
     img.alt = 'Logo ' + (appName || 'Aplikasi');
     img.onerror = function () {
+      if (!document.body.contains(boxEl)) return;
       boxEl.innerHTML = '';
       boxEl.textContent = letters;
+      boxEl.classList.remove('is-image');
       boxEl.classList.add('is-fallback');
     };
     boxEl.appendChild(img);
   }
 
   function updateLoginBrandingDom() {
-    var s = getSettings();
+    var s = getLoginBranding();
     setLoginLogoElement(document.getElementById('loginLogoBox'), s.nama_aplikasi, s.logo_aplikasi_url);
 
     var elSch = document.getElementById('loginSchoolName');
@@ -659,16 +840,18 @@
   }
 
   function renderLoginScreen(bannerErr) {
-    stopBackgroundTimers();
-    destroyCharts();
-    var s = getSettings();
+    if (!root) return;
+    activeLoginReqId = 0;
+    cleanupUiOverlaysAndListeners();
+    var s = getLoginBranding();
     var hasConfig = !!ApiClient.getGasUrl();
 
     root.innerHTML =
       '<div class="login-shell">' +
         '<div class="login-grid">' +
           '<section class="login-hero" aria-label="Informasi Aplikasi">' +
-            '<div class="login-hero-top">' +
+            '<div class="login-hero-decor" aria-hidden="true"></div>' +
+            '<div class="login-hero-head">' +
               '<div class="login-brand-row">' +
                 '<div class="login-brand-logo" id="loginLogoBox"></div>' +
                 '<div class="login-brand-meta">' +
@@ -678,6 +861,8 @@
                 '</div>' +
               '</div>' +
               '<p class="login-hero-desc" id="loginAppDesc">' + esc(s.deskripsi_aplikasi || '') + '</p>' +
+            '</div>' +
+            '<div class="login-hero-info">' +
               '<div class="login-ann-list">' +
                 '<div class="login-ann-item">' +
                   '<div class="login-ann-ico"><i data-lucide="book-open" aria-hidden="true"></i></div>' +
@@ -692,31 +877,53 @@
                   '<div class="login-ann-body"><strong>Panduan &amp; Token Ujian</strong><span>Masuk dengan Username/NISN, lalu masukkan Token Ujian dari Guru/Pengawas setelah login untuk memulai ujian.</span></div>' +
                 '</div>' +
               '</div>' +
+              '<div class="login-hero-foot" id="loginYearMeta"></div>' +
             '</div>' +
-            '<div class="login-hero-foot" id="loginYearMeta"></div>' +
           '</section>' +
           '<section class="login-form-pane" aria-label="Formulir Masuk">' +
             '<div class="login-form-head">' +
+              '<div class="login-pane-eyebrow"><i data-lucide="graduation-cap" aria-hidden="true"></i><span>Portal Ujian &amp; Survei Digital</span></div>' +
               '<h1>Masuk ke Portal</h1>' +
-              '<p class="text-muted">Gunakan Username / NISN dan kata sandi akun Anda.</p>' +
+              '<p class="text-muted">Silakan masuk menggunakan Username / NISN siswa atau akun Guru Anda.</p>' +
             '</div>' +
             (!hasConfig ? '<div class="login-alert is-network mb-16" role="alert"><i data-lucide="wifi-off" aria-hidden="true"></i><div><b>Konfigurasi Belum Lengkap:</b> Isi <code>GAS_URL</code> di <code>js/config.js</code> terlebih dahulu.</div></div>' : '') +
             (bannerErr ? '<div class="login-alert is-auth mb-16" role="alert"><i data-lucide="alert-circle" aria-hidden="true"></i><div>' + esc(bannerErr) + '</div></div>' : '') +
             '<form id="loginForm" novalidate>' +
-              '<div class="field"><label for="loginUser">Username / NISN</label><input class="input" id="loginUser" value="" placeholder="Masukkan NISN siswa atau username guru" required autocomplete="username"></div>' +
-              renderPasswordField('loginPass', 'Kata Sandi', 'Masukkan kata sandi akun Anda', 'required autocomplete="current-password"') +
+              '<div class="field login-field">' +
+                '<label for="loginUser">Username / NISN</label>' +
+                '<div class="login-input-wrap">' +
+                  '<span class="login-input-ico" aria-hidden="true"><i data-lucide="user"></i></span>' +
+                  '<input class="input" id="loginUser" value="" placeholder="Masukkan NISN siswa atau username guru" required autocomplete="username">' +
+                '</div>' +
+              '</div>' +
+              '<div class="field login-field">' +
+                '<label for="loginPass">Kata Sandi</label>' +
+                '<div class="pw-wrap login-input-wrap">' +
+                  '<span class="login-input-ico" aria-hidden="true"><i data-lucide="lock"></i></span>' +
+                  '<input class="input" id="loginPass" type="password" placeholder="Masukkan kata sandi akun Anda" required autocomplete="current-password">' +
+                  '<button type="button" class="pw-toggle" data-pw-for="loginPass" aria-label="Tampilkan kata sandi" title="Tampilkan / sembunyikan kata sandi">' +
+                    '<i data-lucide="eye"></i>' +
+                  '</button>' +
+                '</div>' +
+              '</div>' +
               '<div id="loginCapsWarn" class="login-caps-hint hidden" role="status" aria-live="polite">' +
                 '<i data-lucide="arrow-big-up" aria-hidden="true"></i>' +
                 '<span>Caps Lock aktif — perhatikan huruf besar dan kecil pada kata sandi.</span>' +
               '</div>' +
               '<div class="login-options-row">' +
-                '<label class="login-remember-lbl" for="loginRemember">' +
-                  '<input type="checkbox" id="loginRemember"> <span>Ingat saya di perangkat ini</span>' +
+                '<label class="login-remember-wrap" for="loginRemember">' +
+                  '<input type="checkbox" id="loginRemember">' +
+                  '<span class="login-remember-txt">' +
+                    '<strong>Tetap masuk di perangkat ini</strong>' +
+                    '<small>Gunakan hanya untuk perangkat pribadi</small>' +
+                  '</span>' +
                 '</label>' +
                 '<button type="button" id="btnForgotPw" class="login-forgot-btn">Lupa Kata Sandi?</button>' +
               '</div>' +
               '<div id="loginErr" class="login-alert hidden" role="alert" aria-live="assertive"></div>' +
-              '<button class="btn btn-primary btn-lg login-submit-btn" id="loginBtn" type="submit" aria-busy="false">Masuk Sekarang</button>' +
+              '<button class="btn btn-primary btn-lg login-submit-btn" id="loginBtn" type="submit" aria-busy="false">' +
+                '<i data-lucide="log-in" aria-hidden="true"></i><span>Masuk Sekarang</span>' +
+              '</button>' +
             '</form>' +
           '</section>' +
         '</div>' +
@@ -767,9 +974,20 @@
       });
     }
 
-    document.getElementById('btnForgotPw').onclick = openForgotPasswordModal;
+    function resetLoginBtnIdle() {
+      if (!btn) return;
+      btn.disabled = false;
+      btn.setAttribute('aria-busy', 'false');
+      btn.innerHTML = '<i data-lucide="log-in" aria-hidden="true"></i><span>Masuk Sekarang</span>';
+      refreshIcons();
+    }
 
-    document.getElementById('loginForm').onsubmit = async function (e) {
+    var forgotBtnEl = document.getElementById('btnForgotPw');
+    if (forgotBtnEl) forgotBtnEl.onclick = openForgotPasswordModal;
+
+    var loginFormElRef = document.getElementById('loginForm');
+    if (!loginFormElRef) return;
+    loginFormElRef.onsubmit = async function (e) {
       e.preventDefault();
       if (isSubmitting) return;
 
@@ -785,6 +1003,10 @@
       }
 
       isSubmitting = true;
+      var myLoginReqId = ++loginRequestSeq;
+      activeLoginReqId = myLoginReqId;
+      var startEpoch = ApiClient.getSessionEpoch();
+      var loginFormEl = this;
       showLoginAlert('');
       btn.disabled = true;
       btn.setAttribute('aria-busy', 'true');
@@ -801,11 +1023,18 @@
         res = { success: false, code: 'NETWORK', message: 'Tidak dapat terhubung ke server aplikasi. Periksa koneksi internet Anda.' };
       }
 
+      if (myLoginReqId !== activeLoginReqId || startEpoch !== ApiClient.getSessionEpoch() || ApiClient.getToken() || !document.body.contains(loginFormEl) || (res && res.stale)) {
+        if (document.body.contains(loginFormEl)) {
+          isSubmitting = false;
+          resetLoginBtnIdle();
+        }
+        return;
+      }
+
       if (!res || !res.success) {
+        if (activeLoginReqId === myLoginReqId) activeLoginReqId = 0;
         isSubmitting = false;
-        btn.disabled = false;
-        btn.setAttribute('aria-busy', 'false');
-        btn.textContent = 'Masuk Sekarang';
+        resetLoginBtnIdle();
 
         var code = res && res.code;
         var isNetErr = (code === 'OFFLINE' || code === 'NETWORK' || code === 'SERVER_ERROR' || code === 'NO_CONFIG');
@@ -816,6 +1045,7 @@
         return;
       }
 
+      activeLoginReqId = 0;
       if (passInp) passInp.value = '';
       var prevSettings = getSettings();
       resetClientSessionState();
@@ -866,6 +1096,7 @@
       }
 
       fpBusy = true;
+      var fpEpoch = ApiClient.getSessionEpoch();
       btn.disabled = true;
       btn.innerHTML = '<span class="login-btn-spin" aria-hidden="true"></span><span>Mengirim Permintaan...</span>';
       out.innerHTML = '';
@@ -880,6 +1111,10 @@
         });
       } catch (err) {
         res = { success: false, code: 'NETWORK', message: 'Tidak dapat terhubung ke server aplikasi.' };
+      }
+
+      if (fpEpoch !== ApiClient.getSessionEpoch() || ApiClient.getToken() || !document.body.contains(out)) {
+        return;
       }
 
       fpBusy = false;
@@ -914,16 +1149,30 @@
     var closeBtn = document.getElementById('modalCloseBtn');
     if (closeBtn) closeBtn.style.display = 'none';
 
-    document.getElementById('forcePassForm').onsubmit = async function (e) {
+    var forceForm = document.getElementById('forcePassForm');
+    if (!forceForm) return;
+    var fpLock = false;
+    forceForm.onsubmit = async function (e) {
       e.preventDefault();
-      var p1 = document.getElementById('fpNew1').value;
-      var p2 = document.getElementById('fpNew2').value;
+      if (fpLock) return;
+      var p1El = document.getElementById('fpNew1');
+      var p2El = document.getElementById('fpNew2');
       var err = document.getElementById('fpErr');
-      if (p1.length < 6) { err.textContent = 'Minimal 6 karakter.'; return; }
-      if (p1 !== p2) { err.textContent = 'Konfirmasi kata sandi tidak cocok.'; return; }
+      var p1 = p1El ? p1El.value : '';
+      var p2 = p2El ? p2El.value : '';
+      if (p1.length < 6) { if (err) err.textContent = 'Minimal 6 karakter.'; return; }
+      if (p1 !== p2) { if (err) err.textContent = 'Konfirmasi kata sandi tidak cocok.'; return; }
 
+      fpLock = true;
+      var subBtn = forceForm.querySelector('button[type="submit"]');
+      if (subBtn) { subBtn.disabled = true; subBtn.textContent = 'Menyimpan...'; }
+      var reqEpoch = ApiClient.getSessionEpoch();
+      var reqToken = ApiClient.getToken();
       var res = await ApiClient.call('changeOwnPassword', { newPassword: p1 });
-      if (!res.success) { err.textContent = res.message; return; }
+      if (isStaleCall(res, reqEpoch, reqToken)) return;
+      fpLock = false;
+      if (subBtn && document.body.contains(subBtn)) { subBtn.disabled = false; subBtn.textContent = 'Simpan Sandi Baru & Lanjutkan'; }
+      if (!res.success) { if (err && document.body.contains(err)) err.textContent = res.message; return; }
       if (res.data && res.data.token) ApiClient.setToken(res.data.token);
       closeModal();
       toast('Kata sandi baru berhasil disimpan!');
@@ -961,7 +1210,7 @@
       items.push({ id: 'ujian_siswa', label: 'Ujian TKA', icon: 'file-edit', group: 'Ujian & Evaluasi' });
     }
     if (role === 'Super Admin') {
-      items.push({ id: 'survei', label: 'Survei & Karakter', shortLabel: 'Survei', icon: 'clipboard-check', group: 'Ujian & Evaluasi' });
+      items.push({ id: 'survei', label: 'Survei Lingkungan & Karakter', shortLabel: 'Survei', icon: 'clipboard-check', group: 'Ujian & Evaluasi' });
     } else {
       items.push({ id: 'survei_lingkungan', label: 'Survei Lingkungan Belajar', shortLabel: 'Lingkungan', icon: 'school', group: 'Ujian & Evaluasi' });
       items.push({ id: 'survei_karakter', label: 'Survei Karakter', shortLabel: 'Karakter', icon: 'heart-handshake', group: 'Ujian & Evaluasi' });
@@ -986,7 +1235,7 @@
   }
 
   function renderAppShell() {
-    if (!state.boot || !state.boot.user) return;
+    if (!root || !state.boot || !state.boot.user || state.isLoggingOut) return;
     closeActiveUsrMenu();
     var staleSbTip = document.getElementById('sbFloatingTip');
     if (staleSbTip) staleSbTip.remove();
@@ -1159,7 +1408,9 @@
         colBtn.setAttribute('aria-expanded', !state.sidebarCollapsed ? 'true' : 'false');
         colBtn.innerHTML = '<i data-lucide="' + (state.sidebarCollapsed ? 'chevrons-right' : 'chevrons-left') + '"></i>';
         refreshIcons();
-        setTimeout(function () {
+        if (sbResizeTimer) clearTimeout(sbResizeTimer);
+        sbResizeTimer = setTimeout(function () {
+          sbResizeTimer = null;
           try { window.dispatchEvent(new Event('resize')); } catch (err) {}
         }, 240);
       };
@@ -1201,34 +1452,34 @@
 
     var bdEl = document.getElementById('sidebarBackdrop');
     if (bdEl) bdEl.onclick = closeMobileDrawer;
-    document.getElementById('menuToggleBtn').onclick = function () {
-      var sb = document.getElementById('sidebarNav');
-      var bd = document.getElementById('sidebarBackdrop');
-      var isOpen = !!(sb && sb.classList.toggle('open'));
-      if (bd) bd.classList.toggle('open', isOpen);
-      this.setAttribute('aria-expanded', isOpen ? 'true' : 'false');
-    };
-    document.getElementById('helpBtn').onclick = function () {
-      if (state.activeRoute !== 'panduan' && !confirmLeaveUnsaved()) return;
-      hideSbTooltip();
-      state.activeRoute = 'panduan';
-      renderAppShell();
-    };
-    document.getElementById('themeToggleBtn').onclick = toggleThemeMode;
-    document.getElementById('notifBtn').onclick = showNotificationsModal;
-    document.getElementById('logoutBtn').onclick = async function () {
-      if (!confirmLeaveUnsaved()) return;
-      hideSbTooltip();
-      var lastSettings = (state.boot && state.boot.settings) ? Object.assign({}, state.boot.settings) : null;
-      try { await ApiClient.call('logout', {}); } catch (e) {}
-      ApiClient.clearSession();
-      resetClientSessionState();
-      if (lastSettings) {
-        state.publicBranding = { branding: lastSettings };
-      }
-      applyBranding();
-      renderLoginScreen();
-    };
+    var menuToggleEl = document.getElementById('menuToggleBtn');
+    if (menuToggleEl) {
+      menuToggleEl.onclick = function () {
+        var sb = document.getElementById('sidebarNav');
+        var bd = document.getElementById('sidebarBackdrop');
+        var isOpen = !!(sb && sb.classList.toggle('open'));
+        if (bd) bd.classList.toggle('open', isOpen);
+        this.setAttribute('aria-expanded', isOpen ? 'true' : 'false');
+      };
+    }
+    var helpBtnEl = document.getElementById('helpBtn');
+    if (helpBtnEl) {
+      helpBtnEl.onclick = function () {
+        if (state.isLoggingOut) return;
+        if (state.activeRoute !== 'panduan' && !confirmLeaveUnsaved()) return;
+        hideSbTooltip();
+        state.activeRoute = 'panduan';
+        renderAppShell();
+      };
+    }
+    var themeBtnEl = document.getElementById('themeToggleBtn');
+    if (themeBtnEl) themeBtnEl.onclick = toggleThemeMode;
+    var notifBtnEl = document.getElementById('notifBtn');
+    if (notifBtnEl) notifBtnEl.onclick = showNotificationsModal;
+    var logoutBtnEl = document.getElementById('logoutBtn');
+    if (logoutBtnEl) {
+      logoutBtnEl.onclick = performSafeLogout;
+    }
 
     renderAppNetworkBanner();
     renderRoutePage();
@@ -1334,7 +1585,7 @@
         '<div class="kpi-grid">' +
           '<div class="kpi-card kpi-blue kpi-clickable" data-kpi-go="ujian_siswa" tabindex="0" role="button"><div class="kpi-icon"><i data-lucide="book-open"></i></div><div class="kpi-body"><div class="kpi-val">' + pakets.length + '</div><div class="kpi-lbl">Paket Ujian TKA</div><div class="kpi-sub">' + doneExams + ' paket selesai</div></div><span class="kpi-go-arrow"><i data-lucide="chevron-right"></i></span></div>' +
           '<div class="kpi-card kpi-green kpi-clickable" data-kpi-go="ujian_siswa" tabindex="0" role="button"><div class="kpi-icon"><i data-lucide="check-circle-2"></i></div><div class="kpi-body"><div class="kpi-val">' + doneExams + '</div><div class="kpi-lbl">Ujian Selesai</div><div class="kpi-sub">Jawaban tersimpan otomatis</div></div><span class="kpi-go-arrow"><i data-lucide="chevron-right"></i></span></div>' +
-          '<div class="kpi-card kpi-purple kpi-clickable" data-kpi-go="' + svKpiRoute + '" tabindex="0" role="button"><div class="kpi-icon"><i data-lucide="clipboard-check"></i></div><div class="kpi-body"><div class="kpi-val">' + doneSurveys + '/' + surveis.length + '</div><div class="kpi-lbl">Survei &amp; Karakter</div><div class="kpi-sub">Rahasia &amp; tanpa token</div></div><span class="kpi-go-arrow"><i data-lucide="chevron-right"></i></span></div>' +
+          '<div class="kpi-card kpi-purple kpi-clickable" data-kpi-go="' + svKpiRoute + '" tabindex="0" role="button"><div class="kpi-icon"><i data-lucide="clipboard-check"></i></div><div class="kpi-body"><div class="kpi-val">' + doneSurveys + '/' + surveis.length + '</div><div class="kpi-lbl">Survei Lingkungan &amp; Karakter</div><div class="kpi-sub">Rahasia &amp; tanpa token</div></div><span class="kpi-go-arrow"><i data-lucide="chevron-right"></i></span></div>' +
           '<div class="kpi-card kpi-amber kpi-clickable" data-kpi-go="laporan" tabindex="0" role="button"><div class="kpi-icon"><i data-lucide="award"></i></div><div class="kpi-body"><div class="kpi-val">' + esc(avgScore) + '</div><div class="kpi-lbl">Rata-rata Nilai</div><div class="kpi-sub">Sesuai kebijakan sekolah</div></div><span class="kpi-go-arrow"><i data-lucide="chevron-right"></i></span></div>' +
         '</div>' +
         '<div class="grid-dash">' +
@@ -1465,28 +1716,29 @@
       '<div class="dash-section-box dash-section-survei">' +
         '<div class="dash-section-head">' +
           '<span class="text-sm" style="font-weight:700">Survei Lingkungan &amp; Karakter</span>' +
-          '<div class="row" style="gap:5px">' +
+          '<div class="dash-section-actions">' +
+            '<span class="badge badge-purple" style="font-size:10.5px">' + activeSurveis + ' Aktif / ' + sortedSurveis.length + ' Total</span>' +
             (isSuper
-              ? '<button class="btn btn-sm" type="button" data-goto="survei" style="height:26px;font-size:11px;padding:0 9px">Kelola Semua</button>'
-              : '<button class="btn btn-sm" type="button" data-goto="survei_lingkungan" style="height:26px;font-size:11px;padding:0 9px">Lingkungan</button>' +
-                '<button class="btn btn-sm" type="button" data-goto="survei_karakter" style="height:26px;font-size:11px;padding:0 9px">Karakter</button>') +
+              ? '<button class="btn btn-sm dash-mini-btn" type="button" data-goto="survei">Kelola</button>'
+              : '<button class="btn btn-sm dash-mini-btn" type="button" data-goto="survei_lingkungan">Lingkungan</button>' +
+                '<button class="btn btn-sm dash-mini-btn" type="button" data-goto="survei_karakter">Karakter</button>') +
           '</div>' +
         '</div>' +
         (sortedSurveis.length
           ? sortedSurveis.slice(0, 2).map(function (sv) {
-              var svCls = sv.status_survei === 'Aktif' ? 'badge-purple' : 'badge-draft';
+              var svSt = sv.status_survei || 'Draft';
+              var svCls = svSt === 'Aktif' ? 'badge-ok' : (svSt === 'Tutup' ? 'badge-warn' : 'badge-draft');
               var isKar = isKarakterSurvei(sv);
               var targetRt = surveiRouteOf(sv, user.role);
               return '<div class="dash-list-row">' +
                 '<div style="min-width:0;flex:1">' +
-                  '<div class="row" style="gap:6px;margin-bottom:2px;flex-wrap:wrap">' +
+                  '<div class="row" style="gap:6px;margin-bottom:3px;flex-wrap:wrap">' +
                     '<strong style="font-size:13px">' + esc(sv.judul_survei) + '</strong>' +
-                    '<span class="badge ' + (isKar ? 'badge-purple' : 'badge-info') + '" style="font-size:10px">' + (isKar ? 'Karakter' : 'Lingkungan') + '</span>' +
-                    '<span class="badge ' + svCls + '" style="font-size:10.5px">' + esc(sv.status_survei || 'Draft') + '</span>' +
+                    '<span class="badge ' + svCls + '" style="font-size:10.5px">' + esc(svSt) + '</span>' +
                   '</div>' +
-                  '<div class="text-sm text-muted">' + (sv.jumlah_pertanyaan || 0) + ' butir • ' + (sv.durasi_menit || 45) + ' mnt • ' + esc(sv.mode_rahasia || 'Anonim') + '</div>' +
+                  '<div class="text-sm text-muted">' + (isKar ? 'Survei Karakter' : 'Lingkungan Belajar') + ' • ' + (sv.jumlah_pertanyaan || 0) + ' butir • ' + (sv.durasi_menit || 45) + ' mnt • ' + esc(sv.mode_rahasia || 'Anonim') + '</div>' +
                 '</div>' +
-                '<button class="btn btn-sm" type="button" data-goto="' + targetRt + '">' + (sv.status_survei === 'Aktif' ? (isGuru ? 'Uji Coba / Pantau' : 'Pantau') : 'Kelola') + '</button>' +
+                '<button class="btn btn-sm' + (svSt === 'Aktif' ? ' btn-primary' : '') + '" type="button" data-goto="' + targetRt + '">' + (svSt === 'Aktif' ? (isGuru ? 'Uji Coba' : 'Pantau') : 'Kelola') + '</button>' +
               '</div>';
             }).join('')
           : '<div class="text-sm text-muted">Belum ada survei aktif.</div>') +
@@ -1957,13 +2209,14 @@
       ? '<div class="dash-section-box dash-section-exam"><div class="dash-section-head"><span class="text-sm" style="font-weight:700">Paket Ujian TKA</span><span class="badge badge-info" style="font-size:10.5px">' + pakets.length + ' Paket</span></div>' + examRows + '</div>'
       : '') +
       (eligibleSurveys.length
-        ? '<div class="dash-section-box dash-section-survei"><div class="dash-section-head"><span class="text-sm" style="font-weight:700">Survei Karakter &amp; Lingkungan</span><span class="badge badge-purple" style="font-size:10.5px">' + eligibleSurveys.length + ' Survei</span></div>' + surveyRows + '</div>'
+        ? '<div class="dash-section-box dash-section-survei"><div class="dash-section-head"><span class="text-sm" style="font-weight:700">Survei Lingkungan &amp; Karakter</span><span class="badge badge-purple" style="font-size:10.5px">' + eligibleSurveys.length + ' Survei</span></div>' + surveyRows + '</div>'
         : '');
   }
 
   function bindStudentQuickActions(c) {
+    if (!c) return;
     c.querySelectorAll('[data-start-exam]').forEach(function (btn) {
-      btn.onclick = function () { promptStartExam(btn.getAttribute('data-start-exam')); };
+      btn.onclick = function () { promptStartExam(btn.getAttribute('data-start-exam'), btn); };
     });
     c.querySelectorAll('[data-start-survey]').forEach(function (btn) {
       btn.onclick = function () { promptStartSurvey(btn.getAttribute('data-start-survey')); };
@@ -1997,6 +2250,7 @@
 
   function openImageLightbox(src, title) {
     if (!src) return;
+    closeImageLightbox();
     var lbRoot = document.getElementById('lightboxRoot');
     if (!lbRoot) {
       lbRoot = document.createElement('div');
@@ -2005,12 +2259,15 @@
     }
     var zoomMode = 'fit';
 
-    function closeLb() {
-      lbRoot.innerHTML = '';
-      document.removeEventListener('keydown', onLbKey);
-    }
     function onLbKey(ev) {
-      if (ev.key === 'Escape') closeLb();
+      if (ev.key === 'Escape') closeImageLightbox();
+    }
+    activeLightboxCleanup = function () {
+      document.removeEventListener('keydown', onLbKey);
+      if (lbRoot) lbRoot.innerHTML = '';
+    };
+    function closeLb() {
+      closeImageLightbox();
     }
 
     lbRoot.innerHTML =
@@ -2052,10 +2309,14 @@
         });
       };
     });
-    document.getElementById('lbCloseBtn').onclick = closeLb;
-    document.getElementById('lbBackdrop').onclick = function (ev) {
-      if (ev.target && ev.target.id === 'lbBackdrop') closeLb();
-    };
+    var lbClose = document.getElementById('lbCloseBtn');
+    if (lbClose) lbClose.onclick = closeLb;
+    var lbBackdrop = document.getElementById('lbBackdrop');
+    if (lbBackdrop) {
+      lbBackdrop.onclick = function (ev) {
+        if (ev.target && ev.target.id === 'lbBackdrop') closeLb();
+      };
+    }
     document.addEventListener('keydown', onLbKey);
     refreshIcons();
   }
@@ -2068,9 +2329,9 @@
     var user = (state.boot && state.boot.user) || {};
     var schoolLabel = (user.nama_sekolah && user.id_sekolah !== 'PUSAT') ? user.nama_sekolah : (getSettings().identitas_sekolah || 'Sekolah Dasar');
     openModal(
-      'Unduh Soal Offline — ' + paket.nama_paket,
+      'Unduh Soal — ' + paket.nama_paket,
       '<div class="badge badge-info mb-16" style="padding:10px 14px;border-radius:10px;white-space:normal;display:flex">' +
-        'Unduh naskah <b>' + esc(paket.nama_paket) + '</b> (' + soalList.length + ' butir • ' + esc(paket.mapel) + ') untuk latihan maupun pembahasan offline di kelas.' +
+        'Unduh naskah <b>' + esc(paket.nama_paket) + '</b> (' + soalList.length + ' butir • ' + esc(paket.mapel) + ') untuk latihan maupun pembahasan di kelas.' +
       '</div>' +
       '<label class="mb-16" style="display:flex;align-items:center;gap:8px;cursor:pointer;font-size:13.5px;font-weight:600">' +
         '<input type="checkbox" id="dlSoalIncludeKey" checked> Sertakan Kunci Jawaban &amp; Pembahasan (halaman terpisah)' +
@@ -2367,12 +2628,15 @@
     if (delPktBtn) {
       delPktBtn.onclick = async function () {
         if (!confirm('Hapus paket "' + curP.nama_paket + '"?')) return;
+        var reqEpoch = ApiClient.getSessionEpoch();
+        var reqToken = ApiClient.getToken();
         var res = await ApiClient.call('deletePaketUjian', { id_paket: curP.id_paket });
+        if (isStaleCall(res, reqEpoch, reqToken)) return;
         if (res.success) {
           toast('Paket dihapus.');
           state.paketUI.selectedId = '';
           await refreshBoot(true);
-          renderPaketUjian(parentContainer);
+          if (!isStaleCall(null, reqEpoch, reqToken)) renderPaketUjian(parentContainer);
         } else toast(res.message, 'err');
       };
     }
@@ -2391,7 +2655,7 @@
           '</div>' +
           '<div class="row" style="gap:10px;flex-wrap:wrap">' +
             '<button class="btn btn-primary btn-lg" id="btnStartGuruSim" type="button"' + (totalSoalCount ? '' : ' disabled') + '><i data-lucide="play-circle"></i> ' + (totalSoalCount ? 'Coba Kerjakan Soal (Simulasi Guru)' : 'Soal Belum Tersedia') + '</button>' +
-            '<button class="btn" id="btnDownloadPaketGuru" type="button"' + (totalSoalCount ? '' : ' disabled') + '><i data-lucide="download"></i> Unduh Soal (Offline)</button>' +
+            '<button class="btn" id="btnDownloadPaketGuru" type="button"' + (totalSoalCount ? '' : ' disabled') + '><i data-lucide="download"></i> Unduh Soal</button>' +
             '<button class="btn" id="btnGoActivateSchool" type="button"><i data-lucide="settings"></i> Atur Jadwal &amp; Token Sekolah</button>' +
           '</div>' +
         '</div>' +
@@ -2416,9 +2680,12 @@
       var simBtn = document.getElementById('btnStartGuruSim');
       if (simBtn) {
         simBtn.onclick = async function () {
+          var reqEpoch = ApiClient.getSessionEpoch();
+          var reqToken = ApiClient.getToken();
           simBtn.disabled = true;
           simBtn.textContent = 'Memuat soal simulasi...';
           var res = await ApiClient.call('startExamSession', { id_paket: curP.id_paket, token_ujian: '' });
+          if (isStaleCall(res, reqEpoch, reqToken)) return;
           if (!res.success) {
             toast(res.message || 'Gagal memulai simulasi.', 'err');
             simBtn.disabled = false;
@@ -2439,10 +2706,13 @@
       var dlGuruBtn = document.getElementById('btnDownloadPaketGuru');
       if (dlGuruBtn) {
         dlGuruBtn.onclick = async function () {
+          var reqEpoch = ApiClient.getSessionEpoch();
+          var reqToken = ApiClient.getToken();
           dlGuruBtn.disabled = true;
           var origHtml = dlGuruBtn.innerHTML;
           dlGuruBtn.textContent = 'Memuat soal...';
           var res = await ApiClient.call('getPaketSoalOffline', { id_paket: curP.id_paket });
+          if (isStaleCall(res, reqEpoch, reqToken)) return;
           dlGuruBtn.disabled = false;
           dlGuruBtn.innerHTML = origHtml;
           refreshIcons();
@@ -2465,7 +2735,7 @@
               '<button class="btn btn-navy" id="btnImportSoalPaket"><i data-lucide="upload"></i> Import Soal</button>' +
               '<button class="btn" id="btnDlTplPaket"><i data-lucide="download"></i> Unduh Template Soal</button>' +
               '<button class="btn" id="btnPreviewPaket"><i data-lucide="eye"></i> Pratinjau Layar Siswa</button>' +
-              '<button class="btn" id="btnDownloadPaketAdmin"><i data-lucide="file-down"></i> Unduh Soal (Offline)</button>' +
+              '<button class="btn" id="btnDownloadPaketAdmin"><i data-lucide="file-down"></i> Unduh Soal</button>' +
             '</div>' +
             (pktSoal.length > 3 ? '<input class="input" id="searchPktSoal" placeholder="Cari soal di paket ini..." style="max-width:220px;height:36px">' : '') +
           '</div>' +
@@ -2563,28 +2833,44 @@
           b.onclick = function () { openSoalEditorModal(soalMap[b.getAttribute('data-edit-s')], curP); };
         });
         wrap.querySelectorAll('[data-rem-s]').forEach(function (b) {
-          b.onclick = async function () {
-            var sid = b.getAttribute('data-rem-s');
-            var nextIds = pktSoalIds.filter(function (x) { return String(x) !== String(sid); });
-            var res = await ApiClient.call('savePaketUjian', {
-              id_paket: curP.id_paket, nama_paket: curP.nama_paket, mapel: curP.mapel,
-              durasi_menit: curP.durasi_menit, status_paket: curP.status_paket,
-              jadwal_mulai: curP.jadwal_mulai, jadwal_selesai: curP.jadwal_selesai,
-              token_ujian: curP.token_ujian, acak_soal: curP.acak_soal, acak_opsi: curP.acak_opsi,
-              tampilkan_nilai: curP.tampilkan_nilai, tampilkan_pembahasan: curP.tampilkan_pembahasan,
-              izinkan_ulang: curP.izinkan_ulang !== false,
-              daftar_id_soal: nextIds
+          b.onclick = function () {
+            runWithBtnLock(b, 'Mengeluarkan...', async function () {
+              var reqEpoch = ApiClient.getSessionEpoch();
+              var reqToken = ApiClient.getToken();
+              var sid = b.getAttribute('data-rem-s');
+              var nextIds = pktSoalIds.filter(function (x) { return String(x) !== String(sid); });
+              var res = await ApiClient.call('savePaketUjian', {
+                id_paket: curP.id_paket, nama_paket: curP.nama_paket, mapel: curP.mapel,
+                durasi_menit: curP.durasi_menit, status_paket: curP.status_paket,
+                jadwal_mulai: curP.jadwal_mulai, jadwal_selesai: curP.jadwal_selesai,
+                token_ujian: curP.token_ujian, acak_soal: curP.acak_soal, acak_opsi: curP.acak_opsi,
+                tampilkan_nilai: curP.tampilkan_nilai, tampilkan_pembahasan: curP.tampilkan_pembahasan,
+                izinkan_ulang: curP.izinkan_ulang !== false,
+                daftar_id_soal: nextIds
+              });
+              if (isStaleCall(res, reqEpoch, reqToken)) return;
+              if (res && res.success) {
+                toast('Soal dikeluarkan dari paket.');
+                await refreshBoot(true);
+                if (!isStaleCall(null, reqEpoch, reqToken) && document.body.contains(parentContainer)) renderPaketUjian(parentContainer);
+              } else toast((res && res.message) || 'Gagal mengeluarkan soal.', 'err');
             });
-            if (res.success) { toast('Soal dikeluarkan dari paket.'); await refreshBoot(true); renderPaketUjian(parentContainer); }
-            else toast(res.message, 'err');
           };
         });
         wrap.querySelectorAll('[data-del-s]').forEach(function (b) {
-          b.onclick = async function () {
+          b.onclick = function () {
             if (!confirm('Hapus soal ini secara permanen?')) return;
-            var res = await ApiClient.call('deleteSoal', { id_soal: b.getAttribute('data-del-s') });
-            if (res.success) { toast('Soal dihapus permanen.'); await refreshBoot(true); renderPaketUjian(parentContainer); }
-            else toast(res.message, 'err');
+            runWithBtnLock(b, 'Menghapus...', async function () {
+              var reqEpoch = ApiClient.getSessionEpoch();
+              var reqToken = ApiClient.getToken();
+              var res = await ApiClient.call('deleteSoal', { id_soal: b.getAttribute('data-del-s') });
+              if (isStaleCall(res, reqEpoch, reqToken)) return;
+              if (res && res.success) {
+                toast('Soal dihapus permanen.');
+                await refreshBoot(true);
+                if (!isStaleCall(null, reqEpoch, reqToken) && document.body.contains(parentContainer)) renderPaketUjian(parentContainer);
+              } else toast((res && res.message) || 'Gagal menghapus soal.', 'err');
+            });
           };
         });
         refreshIcons();
@@ -2673,24 +2959,31 @@
         document.getElementById('skToken').value = tok;
       };
 
-      document.getElementById('pktSchoolActForm').onsubmit = async function (e) {
+      var pktSekForm = document.getElementById('pktSchoolActForm');
+      if (pktSekForm) pktSekForm.onsubmit = function (e) {
         e.preventDefault();
-        var res = await ApiClient.call('activateSchoolPaket', {
-          id_paket: curP.id_paket,
-          status_jadwal: document.getElementById('skStatus').value,
-          durasi_menit: Number(document.getElementById('skDur').value || 60),
-          jadwal_mulai: document.getElementById('skMulai').value,
-          jadwal_selesai: document.getElementById('skSelesai').value,
-          token_ujian: document.getElementById('skToken').value.trim().toUpperCase(),
-          tampilkan_nilai: document.getElementById('skTampilNilai').checked,
-          tampilkan_pembahasan: document.getElementById('skTampilBahas').checked,
-          izinkan_ulang: document.getElementById('skIzinkanUlang').checked,
-          wajib_token: document.getElementById('skWajibToken').checked
+        var subBtn = pktSekForm.querySelector('button[type="submit"]');
+        runWithBtnLock(subBtn, 'Menyimpan...', async function () {
+          var reqEpoch = ApiClient.getSessionEpoch();
+          var reqToken = ApiClient.getToken();
+          var res = await ApiClient.call('activateSchoolPaket', {
+            id_paket: curP.id_paket,
+            status_jadwal: document.getElementById('skStatus').value,
+            durasi_menit: Number(document.getElementById('skDur').value || 60),
+            jadwal_mulai: document.getElementById('skMulai').value,
+            jadwal_selesai: document.getElementById('skSelesai').value,
+            token_ujian: document.getElementById('skToken').value.trim().toUpperCase(),
+            tampilkan_nilai: document.getElementById('skTampilNilai').checked,
+            tampilkan_pembahasan: document.getElementById('skTampilBahas').checked,
+            izinkan_ulang: document.getElementById('skIzinkanUlang').checked,
+            wajib_token: document.getElementById('skWajibToken').checked
+          });
+          if (isStaleCall(res, reqEpoch, reqToken)) return;
+          if (!res || !res.success) { toast((res && res.message) || 'Gagal menyimpan pengaturan sekolah.', 'err'); return; }
+          toast(res.message + (res.data && res.data.wajib_token ? (' Token: ' + res.data.token_ujian) : ''));
+          await refreshBoot(true);
+          if (!isStaleCall(null, reqEpoch, reqToken) && document.body.contains(parentContainer)) renderPaketUjian(parentContainer);
         });
-        if (!res.success) { toast(res.message, 'err'); return; }
-        toast(res.message + (res.data && res.data.wajib_token ? (' Token: ' + res.data.token_ujian) : ''));
-        await refreshBoot(true);
-        renderPaketUjian(parentContainer);
       };
     } else {
       // Tab 2: Pengaturan Ujian Inline (Super Admin)
@@ -2724,30 +3017,37 @@
         document.getElementById('pkToken').value = tok;
       };
 
-      document.getElementById('pktInlineForm').onsubmit = async function (e) {
+      var pktInForm = document.getElementById('pktInlineForm');
+      if (pktInForm) pktInForm.onsubmit = function (e) {
         e.preventDefault();
-        var nextMapel = document.getElementById('pkMapel').value;
-        var res = await ApiClient.call('savePaketUjian', {
-          id_paket: curP.id_paket,
-          nama_paket: document.getElementById('pkNama').value.trim(),
-          mapel: nextMapel,
-          durasi_menit: Number(document.getElementById('pkDur').value || 60),
-          status_paket: document.getElementById('pkStatus').value,
-          jadwal_mulai: document.getElementById('pkMulai').value,
-          jadwal_selesai: document.getElementById('pkSelesai').value,
-          token_ujian: document.getElementById('pkToken').value.trim().toUpperCase(),
-          acak_soal: document.getElementById('pkAcakSoal').checked,
-          acak_opsi: document.getElementById('pkAcakOpsi').checked,
-          tampilkan_nilai: document.getElementById('pkTampilNilai').checked,
-          tampilkan_pembahasan: document.getElementById('pkTampilBahas').checked,
-          izinkan_ulang: document.getElementById('pkIzinkanUlang').checked,
-          daftar_id_soal: pktSoalIds
+        var subBtn = pktInForm.querySelector('button[type="submit"]');
+        runWithBtnLock(subBtn, 'Menyimpan...', async function () {
+          var reqEpoch = ApiClient.getSessionEpoch();
+          var reqToken = ApiClient.getToken();
+          var nextMapel = document.getElementById('pkMapel').value;
+          var res = await ApiClient.call('savePaketUjian', {
+            id_paket: curP.id_paket,
+            nama_paket: document.getElementById('pkNama').value.trim(),
+            mapel: nextMapel,
+            durasi_menit: Number(document.getElementById('pkDur').value || 60),
+            status_paket: document.getElementById('pkStatus').value,
+            jadwal_mulai: document.getElementById('pkMulai').value,
+            jadwal_selesai: document.getElementById('pkSelesai').value,
+            token_ujian: document.getElementById('pkToken').value.trim().toUpperCase(),
+            acak_soal: document.getElementById('pkAcakSoal').checked,
+            acak_opsi: document.getElementById('pkAcakOpsi').checked,
+            tampilkan_nilai: document.getElementById('pkTampilNilai').checked,
+            tampilkan_pembahasan: document.getElementById('pkTampilBahas').checked,
+            izinkan_ulang: document.getElementById('pkIzinkanUlang').checked,
+            daftar_id_soal: pktSoalIds
+          });
+          if (isStaleCall(res, reqEpoch, reqToken)) return;
+          if (!res || !res.success) { toast((res && res.message) || 'Gagal menyimpan pengaturan paket.', 'err'); return; }
+          state.paketUI.mapelTab = nextMapel;
+          toast('Pengaturan ujian disimpan!');
+          await refreshBoot(true);
+          if (!isStaleCall(null, reqEpoch, reqToken) && document.body.contains(parentContainer)) renderPaketUjian(parentContainer);
         });
-        if (!res.success) { toast(res.message, 'err'); return; }
-        state.paketUI.mapelTab = nextMapel;
-        toast('Pengaturan ujian disimpan!');
-        await refreshBoot(true);
-        renderPaketUjian(parentContainer);
       };
     }
   }
@@ -2795,28 +3095,35 @@
     document.getElementById('npMapel').onchange = syncName;
     document.getElementById('npPreset').onchange = syncName;
 
-    document.getElementById('newPktForm').onsubmit = async function (e) {
+    var newPktFormEl = document.getElementById('newPktForm');
+    if (newPktFormEl) newPktFormEl.onsubmit = function (e) {
       e.preventDefault();
-      var chosenMapel = document.getElementById('npMapel').value;
-      var res = await ApiClient.call('savePaketUjian', {
-        nama_paket: document.getElementById('npNama').value.trim(),
-        mapel: chosenMapel,
-        durasi_menit: Number(document.getElementById('npDur').value || 60),
-        status_paket: document.getElementById('npStatus').value,
-        acak_soal: true,
-        acak_opsi: false,
-        tampilkan_nilai: true,
-        izinkan_ulang: true,
-        daftar_id_soal: []
+      var subBtn = newPktFormEl.querySelector('button[type="submit"]');
+      runWithBtnLock(subBtn, 'Membuat paket...', async function () {
+        var reqEpoch = ApiClient.getSessionEpoch();
+        var reqToken = ApiClient.getToken();
+        var chosenMapel = document.getElementById('npMapel').value;
+        var res = await ApiClient.call('savePaketUjian', {
+          nama_paket: document.getElementById('npNama').value.trim(),
+          mapel: chosenMapel,
+          durasi_menit: Number(document.getElementById('npDur').value || 60),
+          status_paket: document.getElementById('npStatus').value,
+          acak_soal: true,
+          acak_opsi: false,
+          tampilkan_nilai: true,
+          izinkan_ulang: true,
+          daftar_id_soal: []
+        });
+        if (isStaleCall(res, reqEpoch, reqToken)) return;
+        if (!res || !res.success) { toast((res && res.message) || 'Gagal membuat paket.', 'err'); return; }
+        closeModal();
+        state.paketUI.mapelTab = chosenMapel;
+        state.paketUI.selectedId = res.data.id_paket;
+        state.paketUI.rightTab = 'soal';
+        toast('Paket baru dibuat! Silakan tambah atau impor soalnya.');
+        await refreshBoot(true);
+        if (!isStaleCall(null, reqEpoch, reqToken)) renderRoutePage();
       });
-      if (!res.success) { toast(res.message, 'err'); return; }
-      closeModal();
-      state.paketUI.mapelTab = chosenMapel;
-      state.paketUI.selectedId = res.data.id_paket;
-      state.paketUI.rightTab = 'soal';
-      toast('Paket baru dibuat! Silakan tambah atau impor soalnya.');
-      await refreshBoot(true);
-      renderRoutePage();
     };
   }
 
@@ -2901,14 +3208,19 @@
     }
 
     async function uploadSoalImageTarget(fileOrBlob, slot) {
+      var reqEpoch = ApiClient.getSessionEpoch();
+      var reqToken = ApiClient.getToken();
+      var formEl = document.getElementById('soalForm');
       toast('Memproses & mengunggah gambar ke Google Drive...', 'info');
       try {
         var compressed = await resizePhotoForUpload(fileOrBlob, 1200, false);
+        if (isStaleCall(null, reqEpoch, reqToken) || !document.body.contains(formEl)) return;
         var res = await ApiClient.call('uploadMediaSoal', {
           filename: compressed.filename,
           mimeType: compressed.mimeType,
           base64: compressed.base64
         });
+        if (isStaleCall(res, reqEpoch, reqToken) || !document.body.contains(formEl)) return;
         if (!res.success || !res.data || !res.data.url) {
           toast(res.message || 'Gagal mengunggah gambar.', 'err');
           return;
@@ -3012,37 +3324,44 @@
       };
     }
 
-    document.getElementById('soalForm').onsubmit = async function (e) {
+    var soalFormEl = document.getElementById('soalForm');
+    if (soalFormEl) soalFormEl.onsubmit = function (e) {
       e.preventDefault();
-      var tipe = document.getElementById('sfTipe').value;
-      var payload = {
-        id_soal: s.id_soal,
-        targetPaketId: (!s.id_soal && targetPaket) ? targetPaket.id_paket : '',
-        mapel: targetPaket ? targetPaket.mapel : s.mapel,
-        kategori_paket: targetPaket ? targetPaket.nama_paket : (s.kategori_paket || 'Umum'),
-        tipe_soal: tipe,
-        topik_kd: document.getElementById('sfTopik').value.trim() || 'Umum',
-        bobot_skor: Math.max(1, Number(document.getElementById('sfBobot').value || 1)),
-        pertanyaan_html: FileImporter.cleanMultilineText(document.getElementById('sfTanya').value),
-        url_gambar_drive: document.getElementById('sfGambarUrl').value,
-        opsi_a: FileImporter.cleanOptionText(document.getElementById('sfA').value, 'A'),
-        opsi_b: FileImporter.cleanOptionText(document.getElementById('sfB').value, 'B'),
-        opsi_c: FileImporter.cleanOptionText(document.getElementById('sfC').value, 'C'),
-        opsi_d: FileImporter.cleanOptionText(document.getElementById('sfD').value, 'D'),
-        gambar_opsi_a: document.getElementById('sfOptImgUrlA').value,
-        gambar_opsi_b: document.getElementById('sfOptImgUrlB').value,
-        gambar_opsi_c: document.getElementById('sfOptImgUrlC').value,
-        gambar_opsi_d: document.getElementById('sfOptImgUrlD').value,
-        kunci_jawaban: FileImporter.normalizeKunciSoal(document.getElementById('sfKunci').value, tipe),
-        pembahasan: FileImporter.cleanMultilineText(document.getElementById('sfBahas').value)
-      };
-      var res = await ApiClient.call('saveSoal', payload);
-      if (!res.success) { toast(res.message, 'err'); return; }
-      closeModal();
-      state.paketUI.justSavedBanner = targetPaket ? targetPaket.id_paket : '';
-      toast('Soal berhasil disimpan!');
-      await refreshBoot(true);
-      renderRoutePage();
+      var subBtn = soalFormEl.querySelector('button[type="submit"]');
+      runWithBtnLock(subBtn, 'Menyimpan soal...', async function () {
+        var tipe = document.getElementById('sfTipe').value;
+        var payload = {
+          id_soal: s.id_soal,
+          targetPaketId: (!s.id_soal && targetPaket) ? targetPaket.id_paket : '',
+          mapel: targetPaket ? targetPaket.mapel : s.mapel,
+          kategori_paket: targetPaket ? targetPaket.nama_paket : (s.kategori_paket || 'Umum'),
+          tipe_soal: tipe,
+          topik_kd: document.getElementById('sfTopik').value.trim() || 'Umum',
+          bobot_skor: Math.max(1, Number(document.getElementById('sfBobot').value || 1)),
+          pertanyaan_html: FileImporter.cleanMultilineText(document.getElementById('sfTanya').value),
+          url_gambar_drive: document.getElementById('sfGambarUrl').value,
+          opsi_a: FileImporter.cleanOptionText(document.getElementById('sfA').value, 'A'),
+          opsi_b: FileImporter.cleanOptionText(document.getElementById('sfB').value, 'B'),
+          opsi_c: FileImporter.cleanOptionText(document.getElementById('sfC').value, 'C'),
+          opsi_d: FileImporter.cleanOptionText(document.getElementById('sfD').value, 'D'),
+          gambar_opsi_a: document.getElementById('sfOptImgUrlA').value,
+          gambar_opsi_b: document.getElementById('sfOptImgUrlB').value,
+          gambar_opsi_c: document.getElementById('sfOptImgUrlC').value,
+          gambar_opsi_d: document.getElementById('sfOptImgUrlD').value,
+          kunci_jawaban: FileImporter.normalizeKunciSoal(document.getElementById('sfKunci').value, tipe),
+          pembahasan: FileImporter.cleanMultilineText(document.getElementById('sfBahas').value)
+        };
+        var reqEpoch = ApiClient.getSessionEpoch();
+        var reqToken = ApiClient.getToken();
+        var res = await ApiClient.call('saveSoal', payload);
+        if (isStaleCall(res, reqEpoch, reqToken)) return;
+        if (!res || !res.success) { toast((res && res.message) || 'Gagal menyimpan soal.', 'err'); return; }
+        closeModal();
+        state.paketUI.justSavedBanner = targetPaket ? targetPaket.id_paket : '';
+        toast('Soal berhasil disimpan!');
+        await refreshBoot(true);
+        if (!isStaleCall(null, reqEpoch, reqToken)) renderRoutePage();
+      });
     };
   }
 
@@ -3118,7 +3437,10 @@
             ev.preventDefault();
             var blob = items[i].getAsFile();
             if (blob) {
+              var pEpoch = ApiClient.getSessionEpoch();
+              var pToken = ApiClient.getToken();
               var comp = await resizePhotoForUpload(blob, 1200, false);
+              if (isStaleCall(null, pEpoch, pToken) || !document.body.contains(mb) || !parsedRows[activePaste.idx]) return;
               var rowD = parsedRows[activePaste.idx].data;
               if (activePaste.slot === 'soal') {
                 rowD._imageBase64 = comp.base64;
@@ -3404,6 +3726,8 @@
     }
 
     document.getElementById('btnSaveBatchSoal').onclick = async function () {
+      var reqEpoch = ApiClient.getSessionEpoch();
+      var reqToken = ApiClient.getToken();
       var validItems = parsedRows.filter(function (r) { return r.valid; }).map(function (r) { return Object.assign({}, r.data); });
       if (!validItems.length) return;
       var btn = document.getElementById('btnSaveBatchSoal');
@@ -3428,6 +3752,7 @@
       if (uploadTasks.length) {
         var doneUp = 0;
         for (var i = 0; i < uploadTasks.length; i += 3) {
+          if (isStaleCall(null, reqEpoch, reqToken)) return;
           var batch = uploadTasks.slice(i, i + 3);
           btn.textContent = 'Mengunggah gambar ' + Math.min(doneUp + batch.length, uploadTasks.length) + '/' + uploadTasks.length + '...';
           await Promise.all(batch.map(async function (t) {
@@ -3436,10 +3761,11 @@
               mimeType: t.mime || 'image/png',
               base64: t.b64
             });
-            if (up.success && up.data && up.data.url) {
+            if (!isStaleCall(up, reqEpoch, reqToken) && up.success && up.data && up.data.url) {
               t.item[t.field] = up.data.url;
             }
           }));
+          if (isStaleCall(null, reqEpoch, reqToken)) return;
           doneUp += batch.length;
         }
       }
@@ -3463,12 +3789,13 @@
         defaultMapel: defMapel,
         kategori_paket: defKat
       });
+      if (isStaleCall(res, reqEpoch, reqToken)) return;
       if (!res.success) { toast(res.message, 'err'); btn.disabled = false; btn.textContent = 'Simpan & Masukkan ke Paket Ini'; return; }
       closeModal();
       state.paketUI.justSavedBanner = targetPaket ? targetPaket.id_paket : '';
       toast(res.message);
       await refreshBoot(true);
-      renderRoutePage();
+      if (!isStaleCall(null, reqEpoch, reqToken)) renderRoutePage();
     };
   }
 
@@ -3504,10 +3831,14 @@
       '<div id="proktorBody"><div class="skeleton" style="height:220px"></div></div>';
 
     async function loadMonitor() {
+      var reqEpoch = ApiClient.getSessionEpoch();
+      var reqToken = ApiClient.getToken();
+      var reqSeq = ++proktorReqSeq;
       var idP = document.getElementById('prokPaketSel') ? document.getElementById('prokPaketSel').value : '';
       var idSek = document.getElementById('prokSekSel') ? document.getElementById('prokSekSel').value : '';
       if (isSuper) state.proktorFilterSekolah = idSek;
       var res = await ApiClient.call('getProktorMonitoring', { id_paket: idP, id_sekolah: idSek });
+      if (isStaleCall(res, reqEpoch, reqToken) || reqSeq !== proktorReqSeq || !document.getElementById('proktorBody')) return;
       if (!res.success) return;
       mon = res.data;
       drawMonitor();
@@ -3682,15 +4013,25 @@
         drawMonitor();
       };
 
-      async function doRotate() {
-        var curSek = document.getElementById('prokSekSel') ? document.getElementById('prokSekSel').value : '';
-        var r = await ApiClient.call('rotateExamToken', { id_paket: p.id_paket, id_sekolah: curSek });
-        if (r.success) { toast('Token baru: ' + r.data.token_ujian); await refreshBoot(false); loadMonitor(); }
-        else toast(r.message, 'err');
+      function doRotate(btnEl) {
+        runWithBtnLock(btnEl, 'Mengacak...', async function () {
+          var reqEpoch = ApiClient.getSessionEpoch();
+          var reqToken = ApiClient.getToken();
+          var curSek = document.getElementById('prokSekSel') ? document.getElementById('prokSekSel').value : '';
+          var r = await ApiClient.call('rotateExamToken', { id_paket: p.id_paket, id_sekolah: curSek });
+          if (isStaleCall(r, reqEpoch, reqToken)) return;
+          if (r && r.success) {
+            toast('Token baru: ' + r.data.token_ujian);
+            await refreshBoot(false);
+            if (!isStaleCall(null, reqEpoch, reqToken) && document.getElementById('proktorBody')) loadMonitor();
+          }
+          else toast((r && r.message) || 'Gagal mengacak token.', 'err');
+        });
       }
-      document.getElementById('btnRotateToken').onclick = doRotate;
+      var rotBtn = document.getElementById('btnRotateToken');
+      if (rotBtn) rotBtn.onclick = function () { doRotate(rotBtn); };
       var qAct = document.getElementById('btnQuickActivateProk');
-      if (qAct) qAct.onclick = doRotate;
+      if (qAct) qAct.onclick = function () { doRotate(qAct); };
 
       document.getElementById('btnProyektorToken').onclick = function () {
         openModal(
@@ -3714,25 +4055,30 @@
 
       var togSekBtn = document.getElementById('btnToggleSekSesi');
       if (togSekBtn) {
-        togSekBtn.onclick = async function () {
-          var nextSt = isSekAktif ? 'Nonaktif' : 'Aktif';
-          var curSek = document.getElementById('prokSekSel') ? document.getElementById('prokSekSel').value : '';
-          var r = await ApiClient.call('activateSchoolPaket', {
-            id_paket: p.id_paket,
-            id_sekolah: curSek,
-            status_jadwal: nextSt,
-            durasi_menit: p.durasi_menit || 60,
-            jadwal_mulai: p.jadwal_mulai || '',
-            jadwal_selesai: p.jadwal_selesai || '',
-            token_ujian: p.token_ujian || '',
-            izinkan_ulang: p.izinkan_ulang !== false,
-            wajib_token: p.wajib_token !== false
+        togSekBtn.onclick = function () {
+          runWithBtnLock(togSekBtn, 'Memproses...', async function () {
+            var reqEpoch = ApiClient.getSessionEpoch();
+            var reqToken = ApiClient.getToken();
+            var nextSt = isSekAktif ? 'Nonaktif' : 'Aktif';
+            var curSek = document.getElementById('prokSekSel') ? document.getElementById('prokSekSel').value : '';
+            var r = await ApiClient.call('activateSchoolPaket', {
+              id_paket: p.id_paket,
+              id_sekolah: curSek,
+              status_jadwal: nextSt,
+              durasi_menit: p.durasi_menit || 60,
+              jadwal_mulai: p.jadwal_mulai || '',
+              jadwal_selesai: p.jadwal_selesai || '',
+              token_ujian: p.token_ujian || '',
+              izinkan_ulang: p.izinkan_ulang !== false,
+              wajib_token: p.wajib_token !== false
+            });
+            if (isStaleCall(r, reqEpoch, reqToken)) return;
+            if (r && r.success) {
+              toast('Status sesi sekolah diubah menjadi ' + nextSt + '.');
+              await refreshBoot(true);
+              if (!isStaleCall(null, reqEpoch, reqToken) && document.getElementById('proktorBody')) loadMonitor();
+            } else toast((r && r.message) || 'Gagal mengubah status sesi sekolah.', 'err');
           });
-          if (r.success) {
-            toast('Status sesi sekolah diubah menjadi ' + nextSt + '.');
-            await refreshBoot(true);
-            loadMonitor();
-          } else toast(r.message, 'err');
         };
       }
 
@@ -3744,27 +4090,42 @@
         };
       });
       body.querySelectorAll('[data-rst-pw]').forEach(function (b) {
-        b.onclick = async function () {
+        b.onclick = function () {
           if (!confirm('Buat sandi sementara baru (8 karakter) untuk siswa ini?')) return;
-          var r = await ApiClient.call('resetUserPassword', { id_user: b.getAttribute('data-rst-pw') });
-          if (r.success) {
-            showOneTimeSlipsModal([r.data], 'Kata Sandi Sementara (Sekali Tampil)');
-            await refreshBoot(true);
-            loadMonitor();
-          } else toast(r.message, 'err');
+          runWithBtnLock(b, 'Memproses...', async function () {
+            var reqEpoch = ApiClient.getSessionEpoch();
+            var reqToken = ApiClient.getToken();
+            var r = await ApiClient.call('resetUserPassword', { id_user: b.getAttribute('data-rst-pw') });
+            if (isStaleCall(r, reqEpoch, reqToken)) return;
+            if (r && r.success) {
+              showOneTimeSlipsModal([r.data], 'Kata Sandi Sementara (Sekali Tampil)');
+              await refreshBoot(true);
+              if (!isStaleCall(null, reqEpoch, reqToken) && document.getElementById('proktorBody')) loadMonitor();
+            } else toast((r && r.message) || 'Gagal mereset kata sandi.', 'err');
+          });
         };
       });
       body.querySelectorAll('[data-rst-ses]').forEach(function (b) {
-        b.onclick = async function () {
-          var r = await ApiClient.call('resetStudentSession', { id_paket: p.id_paket, id_siswa: b.getAttribute('data-rst-ses') });
-          if (r.success) { toast(r.message); loadMonitor(); } else toast(r.message, 'err');
+        b.onclick = function () {
+          runWithBtnLock(b, 'Memproses...', async function () {
+            var reqEpoch = ApiClient.getSessionEpoch();
+            var reqToken = ApiClient.getToken();
+            var r = await ApiClient.call('resetStudentSession', { id_paket: p.id_paket, id_siswa: b.getAttribute('data-rst-ses') });
+            if (isStaleCall(r, reqEpoch, reqToken)) return;
+            if (r && r.success) { toast(r.message); loadMonitor(); } else toast((r && r.message) || 'Gagal mereset sesi siswa.', 'err');
+          });
         };
       });
       body.querySelectorAll('[data-end-ses]').forEach(function (b) {
-        b.onclick = async function () {
+        b.onclick = function () {
           if (!confirm('Akhiri paksa ujian siswa ini dan hitung skor sekarang?')) return;
-          var r = await ApiClient.call('forceFinishSession', { id_paket: p.id_paket, id_siswa: b.getAttribute('data-end-ses') });
-          if (r.success) { toast('Sesi diakhiri.'); loadMonitor(); } else toast(r.message, 'err');
+          runWithBtnLock(b, 'Memproses...', async function () {
+            var reqEpoch = ApiClient.getSessionEpoch();
+            var reqToken = ApiClient.getToken();
+            var r = await ApiClient.call('forceFinishSession', { id_paket: p.id_paket, id_siswa: b.getAttribute('data-end-ses') });
+            if (isStaleCall(r, reqEpoch, reqToken)) return;
+            if (r && r.success) { toast('Sesi diakhiri.'); loadMonitor(); } else toast((r && r.message) || 'Gagal mengakhiri sesi.', 'err');
+          });
         };
       });
       refreshIcons();
@@ -3828,21 +4189,26 @@
       '</div>';
 
     c.querySelectorAll('[data-start-exam]').forEach(function (b) {
-      b.onclick = function () { promptStartExam(b.getAttribute('data-start-exam')); };
+      b.onclick = function () { promptStartExam(b.getAttribute('data-start-exam'), b); };
     });
     refreshIcons();
   }
 
-  async function promptStartExam(idPaket) {
+  async function promptStartExam(idPaket, triggerBtn) {
     var pkt = (state.boot && state.boot.pakets || []).find(function (x) { return x.id_paket === idPaket; });
     if (pkt && pkt.wajib_token === false) {
-      toast('Memuat soal ujian...', 'info');
-      var directRes = await ApiClient.call('startExamSession', { id_paket: idPaket, token_ujian: '' });
-      if (!directRes.success) {
-        toast(directRes.message || 'Gagal memulai ujian.', 'err');
-        return;
-      }
-      launchExamRunner(directRes.data);
+      runWithBtnLock(triggerBtn, 'Memuat...', async function () {
+        var reqEpochDirect = ApiClient.getSessionEpoch();
+        var reqTokenDirect = ApiClient.getToken();
+        toast('Memuat soal ujian...', 'info');
+        var directRes = await ApiClient.call('startExamSession', { id_paket: idPaket, token_ujian: '' });
+        if (isStaleCall(directRes, reqEpochDirect, reqTokenDirect)) return;
+        if (!directRes || !directRes.success) {
+          toast((directRes && directRes.message) || 'Gagal memulai ujian.', 'err');
+          return;
+        }
+        launchExamRunner(directRes.data);
+      });
       return;
     }
 
@@ -3859,14 +4225,18 @@
     );
     document.getElementById('tokenExamForm').onsubmit = async function (e) {
       e.preventDefault();
+      var reqEpoch = ApiClient.getSessionEpoch();
+      var reqToken = ApiClient.getToken();
       var btn = document.getElementById('btnEnterExam');
       btn.disabled = true; btn.textContent = 'Memuat soal...';
       var res = await ApiClient.call('startExamSession', {
         id_paket: idPaket,
         token_ujian: document.getElementById('examTokenInp').value.trim().toUpperCase()
       });
+      if (isStaleCall(res, reqEpoch, reqToken)) return;
       if (!res.success) {
-        document.getElementById('examTokenErr').textContent = res.message;
+        var errBox = document.getElementById('examTokenErr');
+        if (errBox) errBox.textContent = res.message;
         btn.disabled = false; btn.textContent = 'Verifikasi & Masuk Ruang Ujian';
         return;
       }
@@ -3875,59 +4245,292 @@
     };
   }
 
+  function cloneAnswerMap(obj) {
+    var out = {};
+    if (!obj || typeof obj !== 'object') return out;
+    Object.keys(obj).forEach(function (k) {
+      var v = obj[k];
+      out[k] = Array.isArray(v) ? v.slice() : v;
+    });
+    return out;
+  }
+
+  function hasNonEmptyAnswer(val) {
+    return Array.isArray(val) ? val.length > 0 : String(val !== undefined && val !== null ? val : '').trim() !== '';
+  }
+
+  function answersDiffer(a, b) {
+    var sa = Array.isArray(a) ? a.slice().sort().join('|') : String(a !== undefined && a !== null ? a : '');
+    var sb = Array.isArray(b) ? b.slice().sort().join('|') : String(b !== undefined && b !== null ? b : '');
+    return sa !== sb;
+  }
+
+  function hasAnswerMapChanges(baseMap, candMap) {
+    if (!candMap || typeof candMap !== 'object') return false;
+    var base = baseMap || {};
+    var keys = Object.keys(candMap);
+    for (var i = 0; i < keys.length; i++) {
+      if (answersDiffer(base[keys[i]], candMap[keys[i]])) return true;
+    }
+    return false;
+  }
+
   function launchExamRunner(data) {
     stopBackgroundTimers();
     destroyCharts();
+    detachExamVisListener();
+    detachOnlineSyncListeners();
 
-    var localKey = 'cbt_exam_backup_' + data.sesi.id_sesi;
+    var examUid = (state.boot && state.boot.user && state.boot.user.id_user)
+      ? String(state.boot.user.id_user).trim()
+      : ApiClient.getTokenUserId();
+    var sesiId = (data && data.sesi && data.sesi.id_sesi) ? String(data.sesi.id_sesi).trim() : '';
+    var localKey = sesiId ? ('cbt_exam_backup_' + sesiId) : '';
     var savedLocal = null;
-    try { savedLocal = JSON.parse(localStorage.getItem(localKey) || 'null'); } catch (e) {}
+    if (localKey) {
+      try {
+        var parsedEx = JSON.parse(localStorage.getItem(localKey) || 'null');
+        if (
+          parsedEx && typeof parsedEx === 'object' &&
+          (!parsedEx.uid || !examUid || String(parsedEx.uid) === examUid) &&
+          (!parsedEx.id_sesi || String(parsedEx.id_sesi) === sesiId)
+        ) {
+          savedLocal = parsedEx;
+        }
+      } catch (e) {}
+    }
+
+    var srvJawaban = cloneAnswerMap((data && data.sesi && data.sesi.jawaban) || {});
+    var srvRagu = Object.assign({}, (data && data.sesi && data.sesi.ragu_ragu) || {});
+    var srvSisa = Number((data && data.sesi && data.sesi.sisa_waktu_detik) || 0);
+    var srvSyncTs = (data && data.sesi && data.sesi.last_sync) ? new Date(data.sesi.last_sync).getTime() : 0;
+    if (isNaN(srvSyncTs)) srvSyncTs = 0;
+
+    var useLocalJawaban = false;
+    var initMutRev = 0;
+    var initSyncedRev = 0;
+    if (savedLocal) {
+      var localTs = Number(savedLocal.updatedAt || 0);
+      if (isNaN(localTs)) localTs = 0;
+      if (typeof savedLocal.mutRev === 'number') {
+        var hasUnsyncedEx = (Number(savedLocal.mutRev || 0) > Number(savedLocal.syncedRev || 0)) || !!savedLocal.unsynced;
+        initMutRev = Math.max(0, Number(savedLocal.mutRev || 0));
+        initSyncedRev = Math.max(0, Number(savedLocal.syncedRev || 0));
+        if (hasUnsyncedEx && (!srvSyncTs || !localTs || localTs >= srvSyncTs)) {
+          useLocalJawaban = true;
+        }
+      } else if (hasAnswerMapChanges(srvJawaban, savedLocal.jawaban)) {
+        if (!srvSyncTs || !localTs || localTs >= srvSyncTs) {
+          useLocalJawaban = true;
+          initMutRev = 1;
+          initSyncedRev = 0;
+        }
+      }
+    }
+
+    var mergedJawaban = useLocalJawaban
+      ? Object.assign({}, srvJawaban, cloneAnswerMap((savedLocal && savedLocal.jawaban) || {}))
+      : srvJawaban;
+    var mergedRagu = useLocalJawaban
+      ? Object.assign({}, srvRagu, (savedLocal && savedLocal.ragu) || {})
+      : srvRagu;
+    var initSisa = (useLocalJawaban && savedLocal && typeof savedLocal.sisaDetik === 'number' && !isNaN(savedLocal.sisaDetik))
+      ? Math.min(srvSisa, savedLocal.sisaDetik)
+      : srvSisa;
+    var initDirty = useLocalJawaban && (initMutRev > initSyncedRev);
 
     state.exam = {
-      id_sesi: data.sesi.id_sesi,
-      modeSimulasi: !!(data.sesi && data.sesi.mode_simulasi),
-      percobaanKe: Number((data.sesi && data.sesi.percobaan_ke) || 1),
+      uid: examUid,
+      id_sesi: sesiId,
+      modeSimulasi: !!(data && data.sesi && data.sesi.mode_simulasi),
+      percobaanKe: Number((data && data.sesi && data.sesi.percobaan_ke) || 1),
       paket: data.paket,
-      soal: data.soal,
+      soal: data.soal || [],
       idx: 0,
       fontSize: 16,
-      sisaDetik: savedLocal ? Math.min(data.sesi.sisa_waktu_detik, savedLocal.sisaDetik) : data.sesi.sisa_waktu_detik,
-      jawaban: Object.assign({}, data.sesi.jawaban || {}, (savedLocal && savedLocal.jawaban) || {}),
-      ragu: Object.assign({}, data.sesi.ragu_ragu || {}, (savedLocal && savedLocal.ragu) || {}),
-      pelanggaran: data.sesi.jumlah_pelanggaran || 0,
-      dirty: false
+      sisaDetik: initSisa,
+      jawaban: mergedJawaban,
+      ragu: mergedRagu,
+      pelanggaran: (data && data.sesi && data.sesi.jumlah_pelanggaran) || 0,
+      mutRev: initMutRev,
+      syncedRev: initSyncedRev,
+      dirty: initDirty,
+      isSyncing: false,
+      syncQueued: false,
+      isSubmitting: false,
+      timeExpired: initSisa <= 0,
+      lastSyncAt: (savedLocal && Number(savedLocal.syncedAt)) || srvSyncTs || 0,
+      syncStatus: initDirty ? (navigator.onLine === false ? 'offline' : 'pending') : 'synced'
     };
 
+    function getExamSyncBadgeInfo() {
+      var ex = state.exam;
+      if (!ex) return { cls: 'badge-ok', text: 'Tersimpan otomatis' };
+      if (ex.isSubmitting) return { cls: 'badge-info', text: 'Mengirim ujian...' };
+      if (ex.isSyncing) return { cls: 'badge-info', text: 'Menyimpan ke server...' };
+      if (ex.syncStatus === 'error') return { cls: 'badge-bad', text: 'Gagal kirim • Tersimpan lokal' };
+      if (ex.syncStatus === 'offline' || (ex.dirty && navigator.onLine === false)) return { cls: 'badge-warn', text: 'Offline • Disimpan lokal' };
+      if (ex.dirty) return { cls: 'badge-warn', text: 'Belum sinkron • Disimpan lokal' };
+      return { cls: 'badge-ok', text: 'Tersimpan otomatis' };
+    }
+
+    function refreshExamSyncPill() {
+      var pill = document.getElementById('examSyncPill');
+      if (pill && document.body.contains(pill)) {
+        var info = getExamSyncBadgeInfo();
+        pill.className = 'badge ' + info.cls;
+        pill.textContent = info.text;
+      }
+      var ex = state.exam;
+      var lockBtns = !!(ex && ex.isSubmitting);
+      var bq = document.getElementById('btnFinishQ');
+      var bs = document.getElementById('btnFinishSide');
+      if (bq) {
+        bq.disabled = lockBtns;
+        if (lockBtns) bq.textContent = 'Mengumpulkan...';
+        else bq.textContent = 'Selesai & Kumpulkan';
+      }
+      if (bs) {
+        bs.disabled = lockBtns;
+        if (lockBtns) bs.textContent = 'Mengumpulkan...';
+        else bs.textContent = 'Kumpulkan Ujian';
+      }
+    }
+
     function persistLocal() {
+      var ex = state.exam;
+      if (!localKey || !ex || ex.id_sesi !== sesiId) return;
       try {
         localStorage.setItem(localKey, JSON.stringify({
-          sisaDetik: state.exam.sisaDetik,
-          jawaban: state.exam.jawaban,
-          ragu: state.exam.ragu
+          uid: examUid,
+          id_sesi: sesiId,
+          mutRev: ex.mutRev,
+          syncedRev: ex.syncedRev,
+          unsynced: !!ex.dirty,
+          updatedAt: Date.now(),
+          syncedAt: ex.lastSyncAt || 0,
+          sisaDetik: ex.sisaDetik,
+          jawaban: cloneAnswerMap(ex.jawaban),
+          ragu: Object.assign({}, ex.ragu)
         }));
       } catch (e) {}
     }
 
-    async function syncServer() {
-      if (!state.exam) return;
-      var pill = document.getElementById('examSyncPill');
-      var res = await ApiClient.call('autosaveExam', {
-        id_sesi: state.exam.id_sesi,
-        sisa_waktu_detik: state.exam.sisaDetik,
-        jawaban: state.exam.jawaban,
-        ragu_ragu: state.exam.ragu,
-        jumlah_pelanggaran: state.exam.pelanggaran
-      });
-      if (pill) {
-        if (res.success) {
-          pill.className = 'badge badge-ok';
-          pill.textContent = 'Tersimpan otomatis';
-          state.exam.dirty = false;
-        } else {
-          pill.className = 'badge badge-warn';
-          pill.textContent = 'Offline • Disimpan lokal';
-        }
+    function markExamMutated() {
+      var ex = state.exam;
+      if (!ex || ex.id_sesi !== sesiId) return;
+      ex.mutRev = (ex.mutRev || 0) + 1;
+      ex.dirty = true;
+      ex.syncStatus = (navigator.onLine === false) ? 'offline' : 'pending';
+      persistLocal();
+      refreshExamSyncPill();
+    }
+
+    async function handleExamAlreadyFinishedOnServer(reqEpoch, reqToken, msg) {
+      if (isStaleCall(null, reqEpoch, reqToken) || !state.exam || state.exam.id_sesi !== sesiId) return;
+      var isSimulasi = !!(state.exam && state.exam.modeSimulasi);
+      detachExamVisListener();
+      detachOnlineSyncListeners();
+      stopBackgroundTimers();
+      closeModal();
+      if (localKey) {
+        try { localStorage.removeItem(localKey); } catch (e) {}
       }
+      state.exam = null;
+      await refreshBoot(true);
+      if (isStaleCall(null, reqEpoch, reqToken)) return;
+      state.activeRoute = isSimulasi ? 'paket_ujian' : 'dashboard';
+      renderAppShell();
+      openModal(
+        'Ujian Sudah Tercatat Selesai',
+        '<div class="badge badge-info mb-12" style="padding:10px 14px;border-radius:10px;white-space:normal;display:flex">' +
+          esc(msg || 'Sesi ujian Anda sudah tercatat selesai dan tersimpan di server. Silakan periksa riwayat atau hasil nilai bila sudah dipublikasikan oleh Guru.') +
+        '</div>' +
+        '<button type="button" class="btn btn-primary" onclick="document.getElementById(\'modalCloseBtn\').click()" style="width:100%">Mengerti</button>',
+        null,
+        false
+      );
+    }
+
+    async function syncServer(force) {
+      var ex = state.exam;
+      if (!ex || ex.id_sesi !== sesiId || ex.isSubmitting) return false;
+      if (!force && !ex.dirty && ex.mutRev <= ex.syncedRev) return true;
+      if (ex.isSyncing) {
+        ex.syncQueued = true;
+        return false;
+      }
+
+      ex.isSyncing = true;
+      ex.syncQueued = false;
+      ex.syncStatus = 'syncing';
+      refreshExamSyncPill();
+
+      var sentRev = ex.mutRev;
+      var snapshotJawaban = cloneAnswerMap(ex.jawaban);
+      var snapshotRagu = Object.assign({}, ex.ragu);
+      var snapshotSisa = ex.sisaDetik;
+      var snapshotPelanggaran = ex.pelanggaran;
+      var reqEpoch = ApiClient.getSessionEpoch();
+      var reqToken = ApiClient.getToken();
+
+      var res;
+      try {
+        res = await ApiClient.call('autosaveExam', {
+          id_sesi: sesiId,
+          sisa_waktu_detik: snapshotSisa,
+          jawaban: snapshotJawaban,
+          ragu_ragu: snapshotRagu,
+          jumlah_pelanggaran: snapshotPelanggaran
+        });
+      } catch (err) {
+        res = { success: false, code: 'NETWORK_ERROR', message: 'Koneksi ke server gagal.' };
+      }
+
+      if (isStaleCall(res, reqEpoch, reqToken) || !state.exam || state.exam.id_sesi !== sesiId) {
+        return false;
+      }
+
+      ex = state.exam;
+      ex.isSyncing = false;
+      if (ex.isSubmitting) {
+        return false;
+      }
+
+      if (res && res.success) {
+        ex.syncedRev = Math.max(ex.syncedRev || 0, sentRev);
+        ex.lastSyncAt = Date.now();
+        if (ex.mutRev === sentRev) {
+          ex.dirty = false;
+          ex.syncStatus = 'synced';
+        } else {
+          ex.dirty = true;
+          ex.syncQueued = true;
+          ex.syncStatus = 'pending';
+        }
+        persistLocal();
+        refreshExamSyncPill();
+        if (ex.syncQueued && !ex.isSubmitting) {
+          ex.syncQueued = false;
+          return await syncServer(true);
+        }
+        return true;
+      }
+
+      if (res && res.code === 'ALREADY_FINISHED') {
+        ex.syncQueued = false;
+        ex.syncStatus = 'error';
+        refreshExamSyncPill();
+        await handleExamAlreadyFinishedOnServer(reqEpoch, reqToken, res.message);
+        return false;
+      }
+
+      ex.dirty = true;
+      ex.syncStatus = 'offline';
+      ex.syncQueued = false;
+      persistLocal();
+      refreshExamSyncPill();
+      return false;
     }
 
     function fmtTime(sec) {
@@ -3938,13 +4541,15 @@
 
     function drawRunner() {
       var ex = state.exam;
+      if (!ex || !ex.soal.length) return;
       var q = ex.soal[ex.idx];
       var curAns = ex.jawaban[q.id_soal];
       var isDoubt = !!ex.ragu[q.id_soal];
+      var pillInfo = getExamSyncBadgeInfo();
 
       var optionsHtml = '';
       if (q.tipe_soal === 'Isian_Singkat') {
-        optionsHtml = '<div class="field"><label>Jawaban Singkat Anda:</label><input class="input" id="isianInput" value="' + esc(curAns || '') + '" placeholder="Ketik jawaban singkat..."></div>';
+        optionsHtml = '<div class="field"><label>Jawaban Singkat Anda:</label><input class="input" id="isianInput" value="' + esc(curAns || '') + '" placeholder="Ketik jawaban singkat..." ' + (ex.timeExpired ? 'disabled' : '') + '></div>';
       } else {
         var isMulti = q.tipe_soal === 'PG_Kompleks';
         optionsHtml = (q.opsi || []).map(function (o) {
@@ -3968,7 +4573,7 @@
             '</div>' +
           '</div>' +
           '<div class="row">' +
-            '<span class="badge badge-ok" id="examSyncPill">Tersimpan otomatis</span>' +
+            '<span class="badge ' + pillInfo.cls + '" id="examSyncPill">' + esc(pillInfo.text) + '</span>' +
             '<button class="btn btn-sm" id="btnFontMinus">A-</button><button class="btn btn-sm" id="btnFontPlus">A+</button>' +
             '<div class="exam-timer" id="examTimerTxt">' + fmtTime(ex.sisaDetik) + '</div>' +
           '</div>' +
@@ -3984,10 +4589,10 @@
             '<div>' + optionsHtml + '</div>' +
             '<div class="row between mt-12" style="padding-top:16px;border-top:1px solid var(--border-color)">' +
               '<button class="btn" id="btnPrevQ" ' + (ex.idx === 0 ? 'disabled' : '') + '>← Sebelumnya</button>' +
-              '<button class="btn btn-amber" id="btnDoubtQ">' + (isDoubt ? 'Batal Ragu-Ragu' : 'Tandai Ragu-Ragu') + '</button>' +
+              '<button class="btn btn-amber" id="btnDoubtQ" ' + (ex.timeExpired ? 'disabled' : '') + '>' + (isDoubt ? 'Batal Ragu-Ragu' : 'Tandai Ragu-Ragu') + '</button>' +
               (ex.idx < ex.soal.length - 1
                 ? '<button class="btn btn-primary" id="btnNextQ">Selanjutnya →</button>'
-                : '<button class="btn btn-success" id="btnFinishQ">Selesai &amp; Kumpulkan</button>') +
+                : '<button class="btn btn-success" id="btnFinishQ" ' + (ex.isSubmitting ? 'disabled' : '') + '>' + (ex.isSubmitting ? 'Mengumpulkan...' : 'Selesai &amp; Kumpulkan') + '</button>') +
             '</div>' +
           '</div>' +
           '<div class="card" style="height:fit-content">' +
@@ -4002,13 +4607,14 @@
                 return '<button class="q-tile ' + cls + '" data-jump-q="' + idx + '">' + (idx + 1) + '</button>';
               }).join('') +
             '</div>' +
-            '<button class="btn btn-success" id="btnFinishSide" style="width:100%">Kumpulkan Ujian</button>' +
+            '<button class="btn btn-success" id="btnFinishSide" style="width:100%" ' + (ex.isSubmitting ? 'disabled' : '') + '>' + (ex.isSubmitting ? 'Mengumpulkan...' : 'Kumpulkan Ujian') + '</button>' +
           '</div>' +
         '</div>';
 
       // Bindings
       root.querySelectorAll('[data-opt]').forEach(function (card) {
         card.onclick = function () {
+          if (!state.exam || state.exam.isSubmitting || state.exam.timeExpired) return;
           var code = card.getAttribute('data-opt');
           if (q.tipe_soal === 'PG_Kompleks') {
             var arr = Array.isArray(ex.jawaban[q.id_soal]) ? ex.jawaban[q.id_soal].slice() : [];
@@ -4018,8 +4624,7 @@
           } else {
             ex.jawaban[q.id_soal] = code;
           }
-          ex.dirty = true;
-          persistLocal();
+          markExamMutated();
           drawRunner();
         };
       });
@@ -4035,19 +4640,38 @@
       var isianInp = document.getElementById('isianInput');
       if (isianInp) {
         isianInp.oninput = function () {
+          if (!state.exam || state.exam.isSubmitting || state.exam.timeExpired) return;
           ex.jawaban[q.id_soal] = isianInp.value;
-          ex.dirty = true;
-          persistLocal();
+          markExamMutated();
         };
       }
 
       document.getElementById('btnFontMinus').onclick = function () { ex.fontSize = Math.max(13, ex.fontSize - 1); drawRunner(); };
       document.getElementById('btnFontPlus').onclick = function () { ex.fontSize = Math.min(22, ex.fontSize + 1); drawRunner(); };
-      document.getElementById('btnDoubtQ').onclick = function () { ex.ragu[q.id_soal] = !ex.ragu[q.id_soal]; persistLocal(); drawRunner(); };
-      if (document.getElementById('btnPrevQ')) document.getElementById('btnPrevQ').onclick = function () { ex.idx--; drawRunner(); syncServer(); };
-      if (document.getElementById('btnNextQ')) document.getElementById('btnNextQ').onclick = function () { ex.idx++; drawRunner(); syncServer(); };
+      document.getElementById('btnDoubtQ').onclick = function () {
+        if (!state.exam || state.exam.isSubmitting || state.exam.timeExpired) return;
+        ex.ragu[q.id_soal] = !ex.ragu[q.id_soal];
+        markExamMutated();
+        drawRunner();
+      };
+      if (document.getElementById('btnPrevQ')) document.getElementById('btnPrevQ').onclick = function () {
+        if (ex.idx <= 0) return;
+        ex.idx--;
+        drawRunner();
+        if (ex.dirty) syncServer();
+      };
+      if (document.getElementById('btnNextQ')) document.getElementById('btnNextQ').onclick = function () {
+        if (ex.idx >= ex.soal.length - 1) return;
+        ex.idx++;
+        drawRunner();
+        if (ex.dirty) syncServer();
+      };
       root.querySelectorAll('[data-jump-q]').forEach(function (b) {
-        b.onclick = function () { ex.idx = Number(b.getAttribute('data-jump-q')); drawRunner(); };
+        b.onclick = function () {
+          ex.idx = Number(b.getAttribute('data-jump-q'));
+          drawRunner();
+          if (ex.dirty) syncServer();
+        };
       });
       var finFn = function () { confirmSubmitExam(false); };
       if (document.getElementById('btnFinishQ')) document.getElementById('btnFinishQ').onclick = finFn;
@@ -4055,33 +4679,188 @@
     }
 
     function onExamVisChange() {
-      if (state.exam && !state.exam.modeSimulasi && document.visibilityState === 'hidden') {
+      if (state.exam && state.exam.id_sesi === sesiId && !state.exam.modeSimulasi && !state.exam.isSubmitting && !state.exam.timeExpired && document.visibilityState === 'hidden') {
         state.exam.pelanggaran = (state.exam.pelanggaran || 0) + 1;
-        state.exam.dirty = true;
-        persistLocal();
+        markExamMutated();
       }
     }
     document.addEventListener('visibilitychange', onExamVisChange);
-
-    async function confirmSubmitExam(autoByTimer) {
-      if (!autoByTimer && !confirm('Apakah Anda yakin ingin mengumpulkan seluruh jawaban sekarang?')) return;
+    activeExamVisCleanup = function () {
       document.removeEventListener('visibilitychange', onExamVisChange);
+    };
+
+    function onExamOnline() {
+      if (state.exam && state.exam.id_sesi === sesiId && state.exam.dirty && !state.exam.isSubmitting) {
+        syncServer(true);
+      }
+    }
+    window.addEventListener('online', onExamOnline);
+    activeOnlineCleanup = function () {
+      window.removeEventListener('online', onExamOnline);
+    };
+
+    function openExamSubmitRecoveryModal(errRes) {
+      var ex = state.exam;
+      if (!ex || ex.id_sesi !== sesiId) return;
+      var isTimeout = !!(errRes && errRes.code === 'TIMEOUT');
+      var errDetail = (errRes && errRes.message) ? errRes.message : 'Gagal menghubungi server saat mengumpulkan ujian.';
+      openModal(
+        'Pengumpulan Ujian Belum Terkonfirmasi',
+        '<div class="badge badge-bad mb-12" style="padding:10px 14px;border-radius:10px;white-space:normal;display:flex">' +
+          esc(errDetail) +
+        '</div>' +
+        '<div class="card mb-16" style="background:var(--bg-subtle);padding:12px 14px">' +
+          '<p class="text-sm" style="margin:0 0 8px"><b>Jawaban Anda masih tersimpan aman secara lokal</b> di perangkat ini dan belum dihapus.</p>' +
+          (isTimeout
+            ? '<p class="text-sm text-muted" style="margin:0">Permintaan timeout: proses di server mungkin masih berjalan atau sudah selesai. Gunakan <b>Periksa Status di Server</b> atau <b>Kirim Ulang Sekarang</b> saat koneksi stabil.</p>'
+            : '<p class="text-sm text-muted" style="margin:0">Pastikan koneksi internet aktif lalu klik <b>Kirim Ulang Sekarang</b>.</p>') +
+        '</div>' +
+        '<div id="examRecovStatus" class="text-sm mb-12" style="display:none"></div>' +
+        '<div class="row" style="gap:8px;flex-wrap:wrap">' +
+          '<button type="button" class="btn btn-primary" id="btnRetrySubmitExam" style="flex:1;min-width:150px">Kirim Ulang Sekarang</button>' +
+          '<button type="button" class="btn" id="btnCheckExamServer" style="flex:1;min-width:150px">Periksa Status di Server</button>' +
+          (!ex.timeExpired ? '<button type="button" class="btn" id="btnBackToExam" style="width:100%">Kembali ke Soal</button>' : '') +
+        '</div>',
+        null,
+        false
+      );
+
+      var retryBtn = document.getElementById('btnRetrySubmitExam');
+      var chkBtn = document.getElementById('btnCheckExamServer');
+      var backBtn = document.getElementById('btnBackToExam');
+      var stEl = document.getElementById('examRecovStatus');
+
+      if (retryBtn) {
+        retryBtn.onclick = function () {
+          closeModal();
+          confirmSubmitExam(true, true);
+        };
+      }
+      if (chkBtn) {
+        chkBtn.onclick = async function () {
+          if (!state.exam || state.exam.id_sesi !== sesiId) return;
+          var reqEpoch = ApiClient.getSessionEpoch();
+          var reqToken = ApiClient.getToken();
+          chkBtn.disabled = true;
+          if (retryBtn) retryBtn.disabled = true;
+          if (stEl) {
+            stEl.style.display = 'block';
+            stEl.innerHTML = '<span class="badge badge-info">Memeriksa status sesi di server...</span>';
+          }
+          var probeSentRev = state.exam.mutRev;
+          var probeRes = await ApiClient.call('autosaveExam', {
+            id_sesi: sesiId,
+            sisa_waktu_detik: state.exam.sisaDetik,
+            jawaban: cloneAnswerMap(state.exam.jawaban),
+            ragu_ragu: Object.assign({}, state.exam.ragu),
+            jumlah_pelanggaran: state.exam.pelanggaran
+          });
+          if (isStaleCall(probeRes, reqEpoch, reqToken) || !state.exam || state.exam.id_sesi !== sesiId || state.exam.isSubmitting) return;
+          if (probeRes && probeRes.code === 'ALREADY_FINISHED') {
+            await handleExamAlreadyFinishedOnServer(reqEpoch, reqToken, probeRes.message);
+            return;
+          }
+          chkBtn.disabled = false;
+          if (retryBtn) retryBtn.disabled = false;
+          if (probeRes && probeRes.success) {
+            state.exam.syncedRev = Math.max(state.exam.syncedRev || 0, probeSentRev);
+            state.exam.dirty = state.exam.mutRev !== probeSentRev;
+            state.exam.lastSyncAt = Date.now();
+            state.exam.syncStatus = state.exam.dirty ? 'pending' : 'synced';
+            persistLocal();
+            refreshExamSyncPill();
+            if (stEl) {
+              stEl.innerHTML = '<span class="badge badge-ok">Sesi masih aktif di server &amp; jawaban terbaru sudah tersimpan. Klik Kirim Ulang Sekarang untuk menyelesaikan ujian.</span>';
+            }
+          } else {
+            if (stEl) {
+              stEl.innerHTML = '<span class="badge badge-warn">' + esc((probeRes && probeRes.message) || 'Belum dapat terhubung ke server.') + '</span>';
+            }
+          }
+        };
+      }
+      if (backBtn) {
+        backBtn.onclick = function () {
+          closeModal();
+        };
+      }
+    }
+
+    async function confirmSubmitExam(autoByTimer, skipPrompt) {
+      var ex = state.exam;
+      if (!ex || ex.id_sesi !== sesiId) return;
+      if (ex.isSubmitting) return;
+      if (!autoByTimer && !skipPrompt && !confirm('Apakah Anda yakin ingin mengumpulkan seluruh jawaban sekarang?')) return;
+      ex = state.exam;
+      if (!ex || ex.id_sesi !== sesiId || ex.isSubmitting) return;
+
+      ex.isSubmitting = true;
+      if (autoByTimer && ex.sisaDetik <= 0) {
+        ex.timeExpired = true;
+        if (state.examTimer) {
+          clearInterval(state.examTimer);
+          state.examTimer = null;
+        }
+      }
+      persistLocal();
+      refreshExamSyncPill();
+
+      var reqEpoch = ApiClient.getSessionEpoch();
+      var reqToken = ApiClient.getToken();
+      var isSimulasi = !!ex.modeSimulasi;
+      var payload = {
+        id_sesi: sesiId,
+        sisa_waktu_detik: ex.sisaDetik,
+        jawaban: cloneAnswerMap(ex.jawaban),
+        ragu_ragu: Object.assign({}, ex.ragu)
+      };
+
+      var res;
+      try {
+        res = await ApiClient.call('submitExam', payload);
+      } catch (err) {
+        res = { success: false, code: 'NETWORK_ERROR', message: 'Koneksi gagal saat mengirim ujian.' };
+      }
+
+      if (isStaleCall(res, reqEpoch, reqToken) || !state.exam || state.exam.id_sesi !== sesiId) return;
+
+      if (!res || !res.success) {
+        state.exam.isSubmitting = false;
+        state.exam.dirty = true;
+        state.exam.syncStatus = 'error';
+        persistLocal();
+        drawRunner();
+        refreshExamSyncPill();
+        toast((res && res.message) || 'Gagal mengumpulkan ujian. Jawaban tetap tersimpan aman secara lokal.', 'err');
+        openExamSubmitRecoveryModal(res);
+        return;
+      }
+
+      detachExamVisListener();
+      detachOnlineSyncListeners();
       stopBackgroundTimers();
-      var isSimulasi = !!(state.exam && state.exam.modeSimulasi);
-      var res = await ApiClient.call('submitExam', {
-        id_sesi: state.exam.id_sesi,
-        sisa_waktu_detik: state.exam.sisaDetik,
-        jawaban: state.exam.jawaban,
-        ragu_ragu: state.exam.ragu
-      });
-      try { localStorage.removeItem(localKey); } catch (e) {}
+      closeModal();
+      if (localKey) {
+        try { localStorage.removeItem(localKey); } catch (e) {}
+      }
       var resultData = res.data || {};
       state.exam = null;
       await refreshBoot(true);
+      if (isStaleCall(null, reqEpoch, reqToken)) return;
       state.activeRoute = isSimulasi ? 'paket_ujian' : 'dashboard';
       renderAppShell();
 
-      if (resultData.tampilkan_nilai) {
+      if (resultData.alreadyFinished) {
+        openModal(
+          'Ujian Sudah Tercatat Selesai',
+          '<div class="badge badge-info mb-12" style="padding:10px 14px;border-radius:10px;white-space:normal;display:flex">' +
+            esc(res.message || 'Ujian Anda sudah tercatat selesai sebelumnya di server.') +
+          '</div>' +
+          '<button type="button" class="btn btn-primary" onclick="document.getElementById(\'modalCloseBtn\').click()" style="width:100%">Tutup</button>',
+          null,
+          false
+        );
+      } else if (resultData.tampilkan_nilai) {
         var bahasList = resultData.pembahasan_list || [];
         var bahasHtml = bahasList.length
           ? '<h4 class="mb-12" style="text-align:left">Kunci Jawaban &amp; Pembahasan</h4>' +
@@ -4117,17 +4896,27 @@
     }
 
     drawRunner();
+    if (initDirty && navigator.onLine !== false) {
+      syncServer(true);
+    }
 
     state.examTimer = setInterval(function () {
-      if (!state.exam) return;
+      if (!state.exam || state.exam.id_sesi !== sesiId || state.exam.isSubmitting) return;
       state.exam.sisaDetik = Math.max(0, state.exam.sisaDetik - 1);
       var el = document.getElementById('examTimerTxt');
       if (el) el.textContent = fmtTime(state.exam.sisaDetik);
-      if (state.exam.sisaDetik <= 0) confirmSubmitExam(true);
+      if (state.exam.sisaDetik <= 0) {
+        state.exam.timeExpired = true;
+        clearInterval(state.examTimer);
+        state.examTimer = null;
+        confirmSubmitExam(true, true);
+      }
     }, 1000);
 
     state.autosaveTimer = setInterval(function () {
-      if (state.exam && state.exam.dirty) syncServer();
+      if (state.exam && state.exam.id_sesi === sesiId && state.exam.dirty && !state.exam.isSubmitting) {
+        syncServer();
+      }
     }, 25000);
   }
 
@@ -4188,7 +4977,7 @@
     }
     tabs.push({
       id: 'analisis',
-      label: effKind === 'all' ? 'Analisis Karakter & Rapor' : (isKarakter ? 'Analisis Profil Karakter' : 'Analisis Rapor Lingkungan')
+      label: effKind === 'all' ? 'Analisis & Rapor Survei' : (isKarakter ? 'Analisis Profil Karakter' : 'Analisis Rapor Lingkungan')
     });
 
     if (!tabs.some(function (t) { return t.id === state.subTab[routeKey]; })) {
@@ -4196,14 +4985,14 @@
     }
 
     var bannerTitle = effKind === 'all'
-      ? 'Survei Karakter &amp; Lingkungan Belajar (Admin Terpadu)'
+      ? 'Survei Lingkungan &amp; Karakter'
       : (isKarakter ? 'Survei Karakter (Simulasi CBT TKA SD)' : 'Survei Lingkungan Belajar (Simulasi CBT TKA SD)');
     var bannerSub = effKind === 'all'
-      ? 'Kelola paket Survei Karakter (K.1–K.6) &amp; Survei Lingkungan Belajar (D.1–D.10) dalam satu ruang terpadu. Pada akun Guru &amp; Siswa, keduanya tampil sebagai dua menu terpisah.'
+      ? 'Kelola paket <b>Survei Lingkungan Belajar (D.1–D.10)</b> &amp; <b>Survei Karakter (K.1–K.6)</b> dalam satu ruang terpadu. Pada akun Guru &amp; Siswa, keduanya tampil sebagai dua menu terpisah.'
       : (isKarakter
         ? 'Simulasi Survei Karakter berbasis 6 Dimensi Profil Pelajar (K.1–K.6) menyerupai pelaksanaan TKA sesungguhnya, tanpa token, dan terisolasi.'
         : 'Simulasi Survei Lingkungan Belajar berbasis Indikator Rapor Pendidikan (D.1–D.10) menyerupai Sulingjar TKA, tanpa token, dan terisolasi.');
-    var bannerBadge = effKind === 'all' ? 'Karakter &amp; Sulingjar' : (isKarakter ? 'Survei Karakter • K.1–K.6' : 'Sulingjar CBT • D.1–D.10');
+    var bannerBadge = effKind === 'all' ? 'Lingkungan &amp; Karakter' : (isKarakter ? 'Survei Karakter • K.1–K.6' : 'Sulingjar CBT • D.1–D.10');
 
     var adminFilterHtml = isUnifiedAdmin
       ? '<div class="cat-pills" style="margin-bottom:14px">' +
@@ -4334,12 +5123,15 @@
       });
       body.querySelectorAll('[data-sv-trial-pv]').forEach(function (b) {
         b.onclick = async function () {
+          var reqEpoch = ApiClient.getSessionEpoch();
+          var reqToken = ApiClient.getToken();
           var idSv = b.getAttribute('data-sv-trial-pv');
           var svObj = surveis.find(function (x) { return x.id_survei === idSv; });
           var origHtml = b.innerHTML;
           b.disabled = true;
           b.textContent = 'Memuat...';
           var r = await ApiClient.call('getSurveiQuestions', { id_survei: idSv });
+          if (isStaleCall(r, reqEpoch, reqToken)) return;
           b.disabled = false;
           b.innerHTML = origHtml;
           refreshIcons();
@@ -4358,12 +5150,15 @@
       });
       body.querySelectorAll('[data-sv-trial-run]').forEach(function (b) {
         b.onclick = async function () {
+          var reqEpoch = ApiClient.getSessionEpoch();
+          var reqToken = ApiClient.getToken();
           var idSv = b.getAttribute('data-sv-trial-run');
           var svObj = surveis.find(function (x) { return x.id_survei === idSv; });
           var origHtml = b.innerHTML;
           b.disabled = true;
           b.textContent = 'Menyiapkan uji coba...';
           var r = await ApiClient.call('getSurveiQuestions', { id_survei: idSv });
+          if (isStaleCall(r, reqEpoch, reqToken)) return;
           b.disabled = false;
           b.innerHTML = origHtml;
           refreshIcons();
@@ -4423,6 +5218,8 @@
 
     document.getElementById('svConfirmForm').onsubmit = async function (e) {
       e.preventDefault();
+      var reqEpoch = ApiClient.getSessionEpoch();
+      var reqToken = ApiClient.getToken();
       var btn = document.getElementById('svStartConfirmBtn');
       var errEl = document.getElementById('svTokErr');
       var tokEl = document.getElementById('svTokInp');
@@ -4433,10 +5230,11 @@
         id_survei: idSurvei,
         token_survei: tokEl ? tokEl.value.trim().toUpperCase() : ''
       });
+      if (isStaleCall(r, reqEpoch, reqToken)) return;
       if (!r.success) {
         btn.disabled = false;
         btn.textContent = 'Mulai Mengerjakan';
-        errEl.textContent = r.message;
+        if (errEl) errEl.textContent = r.message;
         return;
       }
       closeModal();
@@ -4446,35 +5244,96 @@
 
   function launchSurveyRunner(data, isPreview) {
     stopBackgroundTimers();
+    destroyCharts();
+    detachExamVisListener();
+    detachOnlineSyncListeners();
+
     var previewFlag = !!isPreview;
     var durMenit = Math.max(5, Number((data.survei && data.survei.durasi_menit) || 45) || 45);
     var totalSec = durMenit * 60;
     var elapsedSec = data.waktu_mulai ? Math.max(0, Math.floor((Date.now() - new Date(data.waktu_mulai).getTime()) / 1000)) : 0;
     var initialLeft = previewFlag ? totalSec : Math.max(300, totalSec - elapsedSec);
 
-    var localKey = 'cbt_sv_local_' + ((data.survei && data.survei.id_survei) || 'sv');
+    var svUid = (state.boot && state.boot.user && state.boot.user.id_user)
+      ? String(state.boot.user.id_user).trim()
+      : ApiClient.getTokenUserId();
+    var svId = (data.survei && data.survei.id_survei) ? String(data.survei.id_survei).trim() : '';
+    var svRespId = (!previewFlag && data.id_respon && data.id_respon !== 'PREVIEW') ? String(data.id_respon).trim() : '';
+    var localKey = (!previewFlag && svUid && svId && svRespId)
+      ? ('cbt_sv_local_' + svUid + '_' + svId + '_' + svRespId)
+      : '';
     var savedLocal = null;
-    if (!previewFlag) {
-      try { savedLocal = JSON.parse(localStorage.getItem(localKey) || 'null'); } catch (e) {}
+    if (!previewFlag && localKey) {
+      try {
+        var parsedSv = JSON.parse(localStorage.getItem(localKey) || 'null');
+        if (
+          parsedSv && typeof parsedSv === 'object' &&
+          (!parsedSv.uid || String(parsedSv.uid) === svUid) &&
+          (!parsedSv.id_respon || String(parsedSv.id_respon) === svRespId)
+        ) {
+          savedLocal = parsedSv;
+        }
+      } catch (e) {}
     }
 
+    var srvSvJawaban = cloneAnswerMap((data && data.jawaban) || {});
+    var srvSvStartTs = (data && data.waktu_mulai) ? new Date(data.waktu_mulai).getTime() : 0;
+    if (isNaN(srvSvStartTs)) srvSvStartTs = 0;
+
+    var useSvLocalJawaban = false;
+    var initSvMutRev = 0;
+    var initSvSyncedRev = 0;
+    if (!previewFlag && savedLocal) {
+      var localSvTs = Number(savedLocal.updatedAt || 0);
+      if (isNaN(localSvTs)) localSvTs = 0;
+      if (typeof savedLocal.mutRev === 'number') {
+        var hasUnsyncedSv = (Number(savedLocal.mutRev || 0) > Number(savedLocal.syncedRev || 0)) || !!savedLocal.unsynced;
+        initSvMutRev = Math.max(0, Number(savedLocal.mutRev || 0));
+        initSvSyncedRev = Math.max(0, Number(savedLocal.syncedRev || 0));
+        if (hasUnsyncedSv && (!srvSvStartTs || !localSvTs || localSvTs >= srvSvStartTs)) {
+          useSvLocalJawaban = true;
+        }
+      } else if (hasAnswerMapChanges(srvSvJawaban, savedLocal.jawaban)) {
+        if (!srvSvStartTs || !localSvTs || localSvTs >= srvSvStartTs) {
+          useSvLocalJawaban = true;
+          initSvMutRev = 1;
+          initSvSyncedRev = 0;
+        }
+      }
+    }
+
+    var mergedSvJawaban = useSvLocalJawaban
+      ? Object.assign({}, srvSvJawaban, cloneAnswerMap((savedLocal && savedLocal.jawaban) || {}))
+      : srvSvJawaban;
+    var initSvDirty = !previewFlag && useSvLocalJawaban && (initSvMutRev > initSvSyncedRev);
+    var totalQCount = (data.pertanyaan || []).length;
+
     state.surveyRun = {
-      id_respon: data.id_respon || 'PREVIEW',
+      uid: svUid,
+      id_respon: svRespId || (previewFlag ? 'PREVIEW' : ''),
       survei: data.survei,
       pertanyaan: data.pertanyaan || [],
-      jawaban: Object.assign({}, data.jawaban || {}, (savedLocal && savedLocal.jawaban) || {}),
-      ragu: Object.assign({}, (savedLocal && savedLocal.ragu) || {}),
-      idx: (savedLocal && Number(savedLocal.idx)) ? Math.min(Number(savedLocal.idx), Math.max(0, (data.pertanyaan || []).length - 1)) : 0,
+      jawaban: mergedSvJawaban,
+      ragu: Object.assign({}, (!previewFlag && savedLocal && savedLocal.ragu) || {}),
+      idx: (!previewFlag && savedLocal && Number(savedLocal.idx)) ? Math.min(Number(savedLocal.idx), Math.max(0, totalQCount - 1)) : 0,
       fontSize: 15,
       sisaDetik: initialLeft,
       progres: data.progres_persen || 0,
-      dirty: false,
-      dirtyChanges: 0,
+      mutRev: initSvMutRev,
+      syncedRev: initSvSyncedRev,
+      dirty: initSvDirty,
+      dirtyChanges: initSvDirty ? 1 : 0,
+      isSyncing: false,
+      syncQueued: false,
+      isSubmitting: false,
+      timeExpired: !previewFlag && initialLeft <= 0,
+      lastSyncAt: (savedLocal && Number(savedLocal.syncedAt)) || 0,
+      syncStatus: previewFlag ? 'preview' : (initSvDirty ? (navigator.onLine === false ? 'offline' : 'pending') : 'synced'),
       isPreview: previewFlag
     };
 
     function isAnswered(val) {
-      return Array.isArray(val) ? val.length > 0 : String(val !== undefined && val !== null ? val : '').trim() !== '';
+      return hasNonEmptyAnswer(val);
     }
 
     function calcProg() {
@@ -4486,34 +5345,181 @@
       return Math.round((ans / tot) * 100);
     }
 
+    function getSvSyncBadgeInfo() {
+      var sr = state.surveyRun;
+      var isGuruRoleRun = (state.boot && state.boot.user && state.boot.user.role === 'Guru');
+      if (!sr) return { cls: 'badge-ok', text: 'Tersimpan' };
+      if (sr.isPreview) return { cls: 'badge-warn', text: isGuruRoleRun ? 'Uji Coba (Tanpa DB)' : 'Mode Pratinjau' };
+      if (sr.isSubmitting) return { cls: 'badge-info', text: 'Mengirim survei...' };
+      if (sr.isSyncing) return { cls: 'badge-info', text: 'Menyimpan ke server...' };
+      if (sr.syncStatus === 'error') return { cls: 'badge-bad', text: 'Gagal kirim • Tersimpan lokal' };
+      if (sr.syncStatus === 'offline' || (sr.dirty && navigator.onLine === false)) return { cls: 'badge-warn', text: 'Offline • Disimpan lokal' };
+      if (sr.dirty) return { cls: 'badge-warn', text: 'Belum sinkron • Disimpan lokal' };
+      return { cls: 'badge-ok', text: 'Tersimpan otomatis (' + sr.progres + '%)' };
+    }
+
+    function refreshSvSavePill() {
+      var sr = state.surveyRun;
+      var pill = document.getElementById('svSaveStatus');
+      if (pill && document.body.contains(pill)) {
+        var info = getSvSyncBadgeInfo();
+        pill.className = 'badge ' + info.cls;
+        pill.textContent = info.text;
+      }
+      if (!sr || sr.isPreview) return;
+      var lockBtns = !!sr.isSubmitting;
+      var bf = document.getElementById('btnSvFinish');
+      var bfs = document.getElementById('btnSvFinishSide');
+      var bex = document.getElementById('svExitBtn');
+      if (bf) {
+        bf.disabled = lockBtns;
+        bf.textContent = lockBtns ? 'Mengumpulkan...' : 'Selesai & Kumpulkan';
+      }
+      if (bfs) {
+        bfs.disabled = lockBtns;
+        bfs.textContent = lockBtns ? 'Mengumpulkan...' : 'Kumpulkan Survei';
+      }
+      if (bex) {
+        bex.disabled = lockBtns;
+      }
+    }
+
     function persistSvLocal() {
-      if (previewFlag || !state.surveyRun) return;
+      var sr = state.surveyRun;
+      if (previewFlag || !sr || !localKey || sr.id_respon !== svRespId) return;
       try {
         localStorage.setItem(localKey, JSON.stringify({
-          idx: state.surveyRun.idx,
-          jawaban: state.surveyRun.jawaban,
-          ragu: state.surveyRun.ragu
+          uid: svUid,
+          id_respon: svRespId,
+          mutRev: sr.mutRev,
+          syncedRev: sr.syncedRev,
+          unsynced: !!sr.dirty,
+          updatedAt: Date.now(),
+          syncedAt: sr.lastSyncAt || 0,
+          idx: sr.idx,
+          jawaban: cloneAnswerMap(sr.jawaban),
+          ragu: Object.assign({}, sr.ragu)
         }));
       } catch (e) {}
     }
 
-    async function saveSurveyAuto(force) {
-      if (previewFlag || !state.surveyRun) return;
-      if (!force && !state.surveyRun.dirty) return;
-      var pill = document.getElementById('svSaveStatus');
-      var res = await ApiClient.call('autosaveSurvei', {
-        id_respon: state.surveyRun.id_respon,
-        jawaban: state.surveyRun.jawaban
-      });
-      if (res.success && pill) {
-        state.surveyRun.dirty = false;
-        state.surveyRun.dirtyChanges = 0;
-        pill.className = 'badge badge-ok';
-        pill.textContent = 'Tersimpan otomatis (' + res.data.progres_persen + '%)';
-      } else if (!res.success && pill) {
-        pill.className = 'badge badge-warn';
-        pill.textContent = 'Disimpan lokal';
+    function markSvMutated(countForThreshold) {
+      var sr = state.surveyRun;
+      if (!sr) return;
+      if (previewFlag) return;
+      if (sr.id_respon !== svRespId) return;
+      sr.mutRev = (sr.mutRev || 0) + 1;
+      sr.dirty = true;
+      if (countForThreshold !== false) {
+        sr.dirtyChanges = (sr.dirtyChanges || 0) + 1;
       }
+      sr.syncStatus = (navigator.onLine === false) ? 'offline' : 'pending';
+      sr.progres = calcProg();
+      persistSvLocal();
+      refreshSvSavePill();
+    }
+
+    async function handleSurveyAlreadySentOnServer(reqEpoch, reqToken, msg) {
+      if (isStaleCall(null, reqEpoch, reqToken) || !state.surveyRun || state.surveyRun.id_respon !== svRespId) return;
+      detachOnlineSyncListeners();
+      stopBackgroundTimers();
+      closeModal();
+      if (localKey) {
+        try { localStorage.removeItem(localKey); } catch (e) {}
+      }
+      state.surveyRun = null;
+      await refreshBoot(true);
+      if (isStaleCall(null, reqEpoch, reqToken)) return;
+      renderAppShell();
+      openModal(
+        'Survei Sudah Tercatat Terkumpul',
+        '<div class="badge badge-info mb-12" style="padding:10px 14px;border-radius:10px;white-space:normal;display:flex">' +
+          esc(msg || 'Pengisian survei Anda sudah tercatat selesai dan tersimpan di server.') +
+        '</div>' +
+        '<button type="button" class="btn btn-primary" onclick="document.getElementById(\'modalCloseBtn\').click()" style="width:100%">Mengerti</button>',
+        null,
+        false
+      );
+    }
+
+    async function saveSurveyAuto(force) {
+      var sr = state.surveyRun;
+      if (previewFlag || !sr || !sr.id_respon || sr.id_respon !== svRespId || sr.isSubmitting) return false;
+      if (!force && !sr.dirty && sr.mutRev <= sr.syncedRev) return true;
+      if (sr.isSyncing) {
+        sr.syncQueued = true;
+        return false;
+      }
+
+      sr.isSyncing = true;
+      sr.syncQueued = false;
+      sr.syncStatus = 'syncing';
+      refreshSvSavePill();
+
+      var sentRev = sr.mutRev;
+      var snapshotJawaban = cloneAnswerMap(sr.jawaban);
+      var reqEpoch = ApiClient.getSessionEpoch();
+      var reqToken = ApiClient.getToken();
+
+      var res;
+      try {
+        res = await ApiClient.call('autosaveSurvei', {
+          id_respon: svRespId,
+          jawaban: snapshotJawaban
+        });
+      } catch (err) {
+        res = { success: false, code: 'NETWORK_ERROR', message: 'Koneksi ke server gagal.' };
+      }
+
+      if (isStaleCall(res, reqEpoch, reqToken) || !state.surveyRun || state.surveyRun.id_respon !== svRespId) {
+        return false;
+      }
+
+      sr = state.surveyRun;
+      sr.isSyncing = false;
+      if (sr.isSubmitting) {
+        return false;
+      }
+
+      if (res && res.success) {
+        sr.syncedRev = Math.max(sr.syncedRev || 0, sentRev);
+        sr.lastSyncAt = Date.now();
+        if (res.data && typeof res.data.progres_persen !== 'undefined') {
+          sr.progres = res.data.progres_persen;
+        }
+        if (sr.mutRev === sentRev) {
+          sr.dirty = false;
+          sr.dirtyChanges = 0;
+          sr.syncStatus = 'synced';
+        } else {
+          sr.dirty = true;
+          sr.syncQueued = true;
+          sr.syncStatus = 'pending';
+        }
+        persistSvLocal();
+        refreshSvSavePill();
+        if (sr.syncQueued && !sr.isSubmitting) {
+          sr.syncQueued = false;
+          return await saveSurveyAuto(true);
+        }
+        return true;
+      }
+
+      var errLow = String((res && res.message) || '').toLowerCase();
+      if ((res && res.code === 'ALREADY_FINISHED') || errLow.indexOf('sudah dikirim') > -1) {
+        sr.syncQueued = false;
+        sr.syncStatus = 'error';
+        refreshSvSavePill();
+        await handleSurveyAlreadySentOnServer(reqEpoch, reqToken, res && res.message);
+        return false;
+      }
+
+      sr.dirty = true;
+      sr.syncStatus = 'offline';
+      sr.syncQueued = false;
+      persistSvLocal();
+      refreshSvSavePill();
+      return false;
     }
 
     function fmtSvTime(sec) {
@@ -4522,9 +5528,98 @@
       return String(m).padStart(2, '0') + ':' + String(s).padStart(2, '0');
     }
 
+    function openSurveySubmitRecoveryModal(errRes) {
+      var sr = state.surveyRun;
+      if (!sr || sr.id_respon !== svRespId) return;
+      var isTimeout = !!(errRes && (errRes.code === 'TIMEOUT' || errRes.code === 'RETRY_BLOCKED_UNCERTAIN' || errRes.maybeProcessed));
+      var errDetail = (errRes && errRes.message) ? errRes.message : 'Gagal menghubungi server saat mengirim survei.';
+      openModal(
+        'Pengumpulan Survei Belum Terkonfirmasi',
+        '<div class="badge badge-bad mb-12" style="padding:10px 14px;border-radius:10px;white-space:normal;display:flex">' +
+          esc(errDetail) +
+        '</div>' +
+        '<div class="card mb-16" style="background:var(--bg-subtle);padding:12px 14px">' +
+          '<p class="text-sm" style="margin:0 0 8px"><b>Seluruh jawaban survei Anda masih tersimpan aman secara lokal</b> di perangkat ini dan tidak dihapus.</p>' +
+          (isTimeout
+            ? '<p class="text-sm text-muted" style="margin:0">Permintaan timeout: penghentian tunggu di browser tidak membatalkan proses di server. Klik <b>Periksa Status di Server</b> terlebih dahulu untuk memastikan survei belum tercatat terkumpul sebelum menekan <b>Kirim Ulang Survei</b>.</p>'
+            : '<p class="text-sm text-muted" style="margin:0">Periksa koneksi internet Anda lalu klik <b>Kirim Ulang Survei</b>.</p>') +
+        '</div>' +
+        '<div id="svRecovStatus" class="text-sm mb-12" style="display:none"></div>' +
+        '<div class="row" style="gap:8px;flex-wrap:wrap">' +
+          '<button type="button" class="btn btn-primary" id="btnRetrySubmitSv" style="flex:1;min-width:150px">Kirim Ulang Survei</button>' +
+          '<button type="button" class="btn" id="btnCheckSvServer" style="flex:1;min-width:150px">Periksa Status di Server</button>' +
+          (!sr.timeExpired ? '<button type="button" class="btn" id="btnBackToSv" style="width:100%">Kembali ke Survei</button>' : '') +
+        '</div>',
+        null,
+        false
+      );
+
+      var retryBtn = document.getElementById('btnRetrySubmitSv');
+      var chkBtn = document.getElementById('btnCheckSvServer');
+      var backBtn = document.getElementById('btnBackToSv');
+      var stEl = document.getElementById('svRecovStatus');
+
+      if (retryBtn) {
+        retryBtn.onclick = function () {
+          closeModal();
+          executeSubmitSurvey(true);
+        };
+      }
+      if (chkBtn) {
+        chkBtn.onclick = async function () {
+          if (!state.surveyRun || state.surveyRun.id_respon !== svRespId) return;
+          var reqEpoch = ApiClient.getSessionEpoch();
+          var reqToken = ApiClient.getToken();
+          chkBtn.disabled = true;
+          if (retryBtn) retryBtn.disabled = true;
+          if (stEl) {
+            stEl.style.display = 'block';
+            stEl.innerHTML = '<span class="badge badge-info">Memeriksa status survei di server...</span>';
+          }
+          var probeSvSentRev = state.surveyRun.mutRev;
+          var probeRes = await ApiClient.call('autosaveSurvei', {
+            id_respon: svRespId,
+            jawaban: cloneAnswerMap(state.surveyRun.jawaban)
+          });
+          if (isStaleCall(probeRes, reqEpoch, reqToken) || !state.surveyRun || state.surveyRun.id_respon !== svRespId || state.surveyRun.isSubmitting) return;
+          var errLow = String((probeRes && probeRes.message) || '').toLowerCase();
+          if ((probeRes && probeRes.code === 'ALREADY_FINISHED') || errLow.indexOf('sudah dikirim') > -1) {
+            await handleSurveyAlreadySentOnServer(reqEpoch, reqToken, probeRes && probeRes.message);
+            return;
+          }
+          chkBtn.disabled = false;
+          if (retryBtn) retryBtn.disabled = false;
+          if (probeRes && probeRes.success) {
+            state.surveyRun.syncedRev = Math.max(state.surveyRun.syncedRev || 0, probeSvSentRev);
+            state.surveyRun.dirty = state.surveyRun.mutRev !== probeSvSentRev;
+            if (!state.surveyRun.dirty) state.surveyRun.dirtyChanges = 0;
+            state.surveyRun.lastSyncAt = Date.now();
+            if (probeRes.data && typeof probeRes.data.progres_persen !== 'undefined') {
+              state.surveyRun.progres = probeRes.data.progres_persen;
+            }
+            state.surveyRun.syncStatus = state.surveyRun.dirty ? 'pending' : 'synced';
+            persistSvLocal();
+            refreshSvSavePill();
+            if (stEl) {
+              stEl.innerHTML = '<span class="badge badge-ok">Survei masih berstatus aktif &amp; seluruh jawaban terbaru sudah tersimpan. Klik Kirim Ulang Survei untuk menyelesaikan.</span>';
+            }
+          } else {
+            if (stEl) {
+              stEl.innerHTML = '<span class="badge badge-warn">' + esc((probeRes && probeRes.message) || 'Belum dapat terhubung ke server.') + '</span>';
+            }
+          }
+        };
+      }
+      if (backBtn) {
+        backBtn.onclick = function () {
+          closeModal();
+        };
+      }
+    }
+
     function openFinalSubmitDialog(autoExpired) {
       var sr = state.surveyRun;
-      if (!sr) return;
+      if (!sr || sr.isSubmitting) return;
       if (sr.isPreview) {
         var prevAnsCount = sr.pertanyaan.filter(function (q) { return isAnswered(sr.jawaban[q.id_tanya]); }).length;
         var isGuruPrev = (state.boot && state.boot.user && state.boot.user.role === 'Guru');
@@ -4544,6 +5639,7 @@
         document.getElementById('btnExitSvPrevModal').onclick = function () {
           closeModal();
           toast(isGuruPrev ? 'Uji coba survei selesai (tidak masuk ke database).' : 'Mode pratinjau CBT selesai.', 'info');
+          detachOnlineSyncListeners();
           stopBackgroundTimers();
           state.surveyRun = null;
           renderAppShell();
@@ -4606,22 +5702,60 @@
 
       document.getElementById('svFinalChkForm').onsubmit = function (ev) {
         ev.preventDefault();
+        if (!state.surveyRun || state.surveyRun.isSubmitting) return;
         closeModal();
         executeSubmitSurvey();
       };
     }
 
-    async function executeSubmitSurvey() {
+    async function executeSubmitSurvey(forceRetry) {
       var sr = state.surveyRun;
-      if (!sr) return;
-      var res = await ApiClient.call('submitSurvei', { id_respon: sr.id_respon, jawaban: sr.jawaban });
-      if (!res.success) { toast(res.message, 'err'); return; }
-      try { localStorage.removeItem(localKey); } catch (e) {}
+      if (!sr || sr.isPreview || sr.isSubmitting || sr.id_respon !== svRespId) return;
+      sr.isSubmitting = true;
+      persistSvLocal();
+      refreshSvSavePill();
+
+      var reqEpoch = ApiClient.getSessionEpoch();
+      var reqToken = ApiClient.getToken();
+      var res;
+      try {
+        res = await ApiClient.call('submitSurvei', {
+          id_respon: svRespId,
+          jawaban: cloneAnswerMap(sr.jawaban)
+        }, { forceRetry: !!forceRetry });
+      } catch (err) {
+        res = { success: false, code: 'NETWORK_ERROR', message: 'Koneksi gagal saat mengirim survei.' };
+      }
+
+      if (isStaleCall(res, reqEpoch, reqToken) || !state.surveyRun || state.surveyRun.id_respon !== svRespId) return;
+
+      if (!res || !res.success) {
+        var errLow = String((res && res.message) || '').toLowerCase();
+        if ((res && res.code === 'ALREADY_FINISHED') || errLow.indexOf('sudah dikirim') > -1) {
+          await handleSurveyAlreadySentOnServer(reqEpoch, reqToken, res && res.message);
+          return;
+        }
+        state.surveyRun.isSubmitting = false;
+        state.surveyRun.dirty = true;
+        state.surveyRun.syncStatus = 'error';
+        persistSvLocal();
+        drawRunner();
+        refreshSvSavePill();
+        toast((res && res.message) || 'Gagal mengumpulkan survei. Jawaban tetap tersimpan aman secara lokal.', 'err');
+        openSurveySubmitRecoveryModal(res);
+        return;
+      }
+
+      detachOnlineSyncListeners();
       stopBackgroundTimers();
+      closeModal();
+      if (localKey) {
+        try { localStorage.removeItem(localKey); } catch (e) {}
+      }
       state.surveyRun = null;
-      toast(res.message);
+      toast(res.message || 'Survei berhasil dikirim!');
       await refreshBoot(true);
-      renderAppShell();
+      if (!isStaleCall(null, reqEpoch, reqToken)) renderAppShell();
     }
 
     function drawRunner() {
@@ -4632,6 +5766,7 @@
       var cur = sr.jawaban[q.id_tanya];
       var isDoubt = !!sr.ragu[q.id_tanya];
       var answeredCount = sr.pertanyaan.filter(function (it) { return isAnswered(sr.jawaban[it.id_tanya]); }).length;
+      var pillInfo = getSvSyncBadgeInfo();
 
       var bodyOptsHtml = '';
       if (q.tipe_pertanyaan === 'Skala_Penilaian') {
@@ -4659,7 +5794,7 @@
           }).join('');
       } else {
         var ph = (q.opsi_atau_skala && q.opsi_atau_skala.placeholder) || 'Tuliskan jawaban Anda di sini...';
-        bodyOptsHtml = '<div class="field"><label>Jawaban Uraian Anda:</label><textarea class="textarea" id="svTextArea" rows="5" placeholder="' + esc(ph) + '" style="font-size:' + sr.fontSize + 'px">' + esc(cur || '') + '</textarea></div>';
+        bodyOptsHtml = '<div class="field"><label>Jawaban Uraian Anda:</label><textarea class="textarea" id="svTextArea" rows="5" placeholder="' + esc(ph) + '" style="font-size:' + sr.fontSize + 'px" ' + (sr.timeExpired ? 'disabled' : '') + '>' + esc(cur || '') + '</textarea></div>';
       }
 
       var isGuruRoleRun = (state.boot && state.boot.user && state.boot.user.role === 'Guru');
@@ -4674,7 +5809,7 @@
             '</div>' +
           '</div>' +
           '<div class="row">' +
-            '<span class="badge ' + (sr.isPreview ? 'badge-warn' : 'badge-ok') + '" id="svSaveStatus">' + (sr.isPreview ? (isGuruRoleRun ? 'Uji Coba (Tanpa DB)' : 'Mode Pratinjau') : ('Tersimpan (' + sr.progres + '%)')) + '</span>' +
+            '<span class="badge ' + pillInfo.cls + '" id="svSaveStatus">' + esc(pillInfo.text) + '</span>' +
             '<button class="btn btn-sm" id="btnSvFontMinus">A-</button><button class="btn btn-sm" id="btnSvFontPlus">A+</button>' +
             '<div class="exam-timer" id="svTimerTxt">' + fmtSvTime(sr.sisaDetik) + '</div>' +
           '</div>' +
@@ -4692,10 +5827,10 @@
             '<div>' + bodyOptsHtml + '</div>' +
             '<div class="row between mt-12" style="padding-top:16px;border-top:1px solid var(--border-color);gap:8px;flex-wrap:wrap">' +
               '<button class="btn" id="btnSvPrev" ' + (sr.idx === 0 ? 'disabled' : '') + '>← Sebelumnya</button>' +
-              '<button class="btn btn-amber" id="btnSvDoubt">' + (isDoubt ? 'Batal Ragu-Ragu' : 'Tandai Ragu-Ragu') + '</button>' +
+              '<button class="btn btn-amber" id="btnSvDoubt" ' + (sr.timeExpired ? 'disabled' : '') + '>' + (isDoubt ? 'Batal Ragu-Ragu' : 'Tandai Ragu-Ragu') + '</button>' +
               (sr.idx < sr.pertanyaan.length - 1
                 ? '<button class="btn btn-primary" id="btnSvNext">Selanjutnya →</button>'
-                : '<button class="btn btn-success" id="btnSvFinish">' + (sr.isPreview ? (isGuruRoleRun ? 'Selesai Uji Coba' : 'Tutup Pratinjau') : 'Selesai &amp; Kumpulkan') + '</button>') +
+                : '<button class="btn btn-success" id="btnSvFinish" ' + (sr.isSubmitting ? 'disabled' : '') + '>' + (sr.isSubmitting ? 'Mengumpulkan...' : (sr.isPreview ? (isGuruRoleRun ? 'Selesai Uji Coba' : 'Tutup Pratinjau') : 'Selesai &amp; Kumpulkan')) + '</button>') +
             '</div>' +
           '</div>' +
           '<div class="card" style="height:fit-content">' +
@@ -4712,13 +5847,14 @@
             '<div class="text-sm text-muted mb-16" style="font-size:11.5px;display:flex;gap:10px;flex-wrap:wrap">' +
               '<span>🟩 Terjawab</span><span>🟨 Ragu</span><span>⬜ Kosong</span>' +
             '</div>' +
-            '<button type="button" class="btn btn-success mb-12" id="btnSvFinishSide" style="width:100%">' + (sr.isPreview ? (isGuruRoleRun ? 'Selesai Uji Coba' : 'Selesai Pratinjau') : 'Kumpulkan Survei') + '</button>' +
-            '<button type="button" class="btn btn-sm" id="svExitBtn" style="width:100%">' + (sr.isPreview ? 'Kembali ke Menu Survei' : 'Simpan &amp; Lanjutkan Nanti') + '</button>' +
+            '<button type="button" class="btn btn-success mb-12" id="btnSvFinishSide" style="width:100%" ' + (sr.isSubmitting ? 'disabled' : '') + '>' + (sr.isSubmitting ? 'Mengumpulkan...' : (sr.isPreview ? (isGuruRoleRun ? 'Selesai Uji Coba' : 'Selesai Pratinjau') : 'Kumpulkan Survei')) + '</button>' +
+            '<button type="button" class="btn btn-sm" id="svExitBtn" style="width:100%" ' + (sr.isSubmitting ? 'disabled' : '') + '>' + (sr.isPreview ? 'Kembali ke Menu Survei' : 'Simpan &amp; Lanjutkan Nanti') + '</button>' +
           '</div>' +
         '</div>';
 
       root.querySelectorAll('[data-sv-q]').forEach(function (btn) {
         btn.onclick = function () {
+          if (!state.surveyRun || state.surveyRun.isSubmitting || state.surveyRun.timeExpired) return;
           var qid = btn.getAttribute('data-sv-q');
           var val = btn.getAttribute('data-sv-val');
           var multi = btn.getAttribute('data-sv-multi') === '1';
@@ -4730,78 +5866,111 @@
           } else {
             sr.jawaban[qid] = val;
           }
-          sr.dirty = true;
-          sr.dirtyChanges = (sr.dirtyChanges || 0) + 1;
-          persistSvLocal();
+          markSvMutated(true);
           drawRunner();
-          if (sr.dirtyChanges >= 5) saveSurveyAuto(true);
+          if (!sr.isPreview && sr.dirtyChanges >= 5) saveSurveyAuto(true);
         };
       });
 
       var ta = document.getElementById('svTextArea');
       if (ta) {
         ta.oninput = function () {
+          if (!state.surveyRun || state.surveyRun.isSubmitting || state.surveyRun.timeExpired) return;
           sr.jawaban[q.id_tanya] = ta.value;
-          sr.dirty = true;
-          persistSvLocal();
+          markSvMutated(true);
         };
       }
 
       document.getElementById('btnSvFontMinus').onclick = function () { sr.fontSize = Math.max(13, sr.fontSize - 1); drawRunner(); };
       document.getElementById('btnSvFontPlus').onclick = function () { sr.fontSize = Math.min(22, sr.fontSize + 1); drawRunner(); };
       document.getElementById('btnSvDoubt').onclick = function () {
+        if (!state.surveyRun || state.surveyRun.isSubmitting || state.surveyRun.timeExpired) return;
         sr.ragu[q.id_tanya] = !sr.ragu[q.id_tanya];
-        persistSvLocal();
+        markSvMutated(false);
         drawRunner();
       };
       var pBtn = document.getElementById('btnSvPrev');
       if (pBtn) pBtn.onclick = function () {
+        if (sr.idx <= 0) return;
         sr.idx--;
         persistSvLocal();
         drawRunner();
-        if (sr.dirtyChanges >= 4) saveSurveyAuto(true);
+        if (!sr.isPreview && sr.dirty) saveSurveyAuto(true);
       };
       var nBtn = document.getElementById('btnSvNext');
       if (nBtn) nBtn.onclick = function () {
+        if (sr.idx >= sr.pertanyaan.length - 1) return;
         sr.idx++;
         persistSvLocal();
         drawRunner();
-        if (sr.dirtyChanges >= 4) saveSurveyAuto(true);
+        if (!sr.isPreview && sr.dirty) saveSurveyAuto(true);
       };
       root.querySelectorAll('[data-sv-jump]').forEach(function (b) {
         b.onclick = function () {
           sr.idx = Number(b.getAttribute('data-sv-jump'));
           persistSvLocal();
           drawRunner();
+          if (!sr.isPreview && sr.dirty) saveSurveyAuto(true);
         };
       });
       var fin1 = document.getElementById('btnSvFinish');
       if (fin1) fin1.onclick = function () { openFinalSubmitDialog(false); };
       document.getElementById('btnSvFinishSide').onclick = function () { openFinalSubmitDialog(false); };
       document.getElementById('svExitBtn').onclick = async function () {
-        if (!sr.isPreview) await saveSurveyAuto(true);
+        if (!state.surveyRun || state.surveyRun.isSubmitting) return;
+        var reqEpoch = ApiClient.getSessionEpoch();
+        var reqToken = ApiClient.getToken();
+        if (!sr.isPreview && sr.dirty) {
+          var savedOk = await saveSurveyAuto(true);
+          if (isStaleCall(null, reqEpoch, reqToken)) return;
+          if (!savedOk) {
+            toast('Koneksi belum tersambung: progres terakhir tetap tersimpan aman secara lokal.', 'warn');
+          }
+        }
+        detachOnlineSyncListeners();
         stopBackgroundTimers();
         state.surveyRun = null;
         if (!sr.isPreview) await refreshBoot(true);
-        renderAppShell();
+        if (!isStaleCall(null, reqEpoch, reqToken)) renderAppShell();
+      };
+    }
+
+    if (!previewFlag) {
+      var onSvOnline = function () {
+        if (state.surveyRun && !state.surveyRun.isPreview && state.surveyRun.id_respon === svRespId && state.surveyRun.dirty && !state.surveyRun.isSubmitting) {
+          saveSurveyAuto(true);
+        }
+      };
+      window.addEventListener('online', onSvOnline);
+      activeOnlineCleanup = function () {
+        window.removeEventListener('online', onSvOnline);
       };
     }
 
     drawRunner();
+    if (!previewFlag && initSvDirty && navigator.onLine !== false) {
+      saveSurveyAuto(true);
+    }
 
     state.surveyTimer = setInterval(function () {
-      if (!state.surveyRun) return;
+      var expectedSvId = svRespId || (previewFlag ? 'PREVIEW' : '');
+      if (!state.surveyRun || state.surveyRun.id_respon !== expectedSvId || state.surveyRun.isSubmitting) return;
       state.surveyRun.sisaDetik = Math.max(0, state.surveyRun.sisaDetik - 1);
       var el = document.getElementById('svTimerTxt');
       if (el) el.textContent = fmtSvTime(state.surveyRun.sisaDetik);
       if (state.surveyRun.sisaDetik <= 0 && !state.surveyRun.isPreview) {
+        state.surveyRun.timeExpired = true;
+        clearInterval(state.surveyTimer);
+        state.surveyTimer = null;
         openFinalSubmitDialog(true);
       }
     }, 1000);
 
     if (!previewFlag) {
       state.autosaveTimer = setInterval(function () {
-        if (state.surveyRun && state.surveyRun.dirty) saveSurveyAuto(true);
+        if (state.surveyRun && state.surveyRun.id_respon === svRespId && state.surveyRun.dirty && !state.surveyRun.isSubmitting) {
+          saveSurveyAuto(true);
+        }
       }, 20000);
     }
   }
@@ -4945,10 +6114,10 @@
     var tplKarakterBtn = '<button class="btn ' + (isKarakter ? 'btn-primary' : '') + ' btn-sm" id="btnSurveiTopTplKarakter" type="button"><i data-lucide="download"></i> Template Survei Karakter</button>';
     var tplLingBtn = '<button class="btn ' + (!isAll && !isKarakter ? 'btn-primary' : '') + ' btn-sm" id="btnSurveiTopTpl" type="button"><i data-lucide="download"></i> Template Survei Lingkungan</button>';
     var manageTitle = isAll
-      ? 'Kelola Paket Survei Karakter &amp; Lingkungan Belajar'
+      ? 'Kelola Paket Survei Lingkungan &amp; Karakter'
       : (isKarakter ? 'Kelola Paket Survei Karakter' : 'Kelola Paket Survei Lingkungan Belajar');
     var manageSub = isAll
-      ? 'Susun dan impor butir <b>Survei Karakter (K.1–K.6)</b> maupun <b>Survei Lingkungan Belajar (D.1–D.10)</b> dalam satu tabel—tanpa token.'
+      ? 'Susun dan impor butir <b>Survei Lingkungan Belajar (D.1–D.10)</b> maupun <b>Survei Karakter (K.1–K.6)</b> dalam satu tabel—tanpa token.'
       : (isKarakter
         ? 'Susun dan impor butir <b>Survei Karakter (K.1–K.6)</b> sesuai jumlah yang dibutuhkan—tanpa token.'
         : 'Susun dan impor butir <b>Survei Lingkungan Belajar (D.1–D.10)</b> sesuai jumlah yang dibutuhkan—tanpa token.');
@@ -5034,12 +6203,15 @@
     });
     body.querySelectorAll('[data-sv-pv]').forEach(function (b) {
       b.onclick = async function () {
+        var reqEpoch = ApiClient.getSessionEpoch();
+        var reqToken = ApiClient.getToken();
         var idSv = b.getAttribute('data-sv-pv');
         var svObj = surveis.find(function (x) { return x.id_survei === idSv; });
         var origTxt = b.textContent;
         b.disabled = true;
         b.textContent = 'Memuat...';
         var r = await ApiClient.call('getSurveiQuestions', { id_survei: idSv });
+        if (isStaleCall(r, reqEpoch, reqToken)) return;
         b.disabled = false;
         b.textContent = origTxt;
         if (!r.success || !r.data || !r.data.length) {
@@ -5056,13 +6228,22 @@
       };
     });
     body.querySelectorAll('[data-sv-del]').forEach(function (b) {
-      b.onclick = async function () {
+      b.onclick = function () {
         var idSv = b.getAttribute('data-sv-del');
         var svObj = surveis.find(function (x) { return x.id_survei === idSv; });
         if (!confirm('Hapus survei "' + ((svObj && svObj.judul_survei) || idSv) + '" beserta seluruh pertanyaannya?')) return;
-        var res = await ApiClient.call('deleteSurvei', { id_survei: idSv });
-        if (res.success) { toast(res.message); await refreshBoot(true); renderRoutePage(); }
-        else toast(res.message, 'err');
+        runWithBtnLock(b, 'Menghapus...', async function () {
+          var reqEpoch = ApiClient.getSessionEpoch();
+          var reqToken = ApiClient.getToken();
+          var res = await ApiClient.call('deleteSurvei', { id_survei: idSv });
+          if (isStaleCall(res, reqEpoch, reqToken)) return;
+          if (res && res.success) {
+            toast(res.message);
+            await refreshBoot(true);
+            if (!isStaleCall(null, reqEpoch, reqToken)) renderRoutePage();
+          }
+          else toast((res && res.message) || 'Gagal menghapus survei.', 'err');
+        });
       };
     });
     refreshIcons();
@@ -5109,31 +6290,39 @@
     );
     document.getElementById('svKel').value = s.kelompok_responden || 'Siswa_Kelas_6';
     var catModeEl = document.getElementById('svCatModeSel');
-    document.getElementById('svCfgForm').onsubmit = async function (e) {
+    var svCfgFormEl = document.getElementById('svCfgForm');
+    if (svCfgFormEl) svCfgFormEl.onsubmit = function (e) {
       e.preventDefault();
-      var judulVal = document.getElementById('svJudul').value.trim();
-      var chosenKarakter = (kind === 'karakter') || (catModeEl && catModeEl.value === 'karakter');
-      if (chosenKarakter && judulVal && !/karakter/i.test(judulVal)) {
-        judulVal = 'Survei Karakter — ' + judulVal;
-      }
-      var roles = ['Super Admin'].concat(Array.from(document.querySelectorAll('.sv-role-chk:checked')).map(function (x) { return x.value; }));
-      var res = await ApiClient.call('saveSurvei', {
-        id_survei: s.id_survei,
-        judul_survei: judulVal,
-        deskripsi: document.getElementById('svDesc').value,
-        kelompok_responden: document.getElementById('svKel').value,
-        status_survei: document.getElementById('svStatus').value,
-        durasi_menit: Number(document.getElementById('svDur').value || 45),
-        periode_mulai: document.getElementById('svMulai').value,
-        periode_selesai: document.getElementById('svSelesai').value,
-        mode_rahasia: document.getElementById('svRahasia').value,
-        token_survei: '',
-        wajib_token: false,
-        acak_pertanyaan: document.getElementById('svAcakQ').checked,
-        akses_hasil_roles: roles
+      var subBtn = svCfgFormEl.querySelector('button[type="submit"]');
+      runWithBtnLock(subBtn, 'Menyimpan...', async function () {
+        var reqEpoch = ApiClient.getSessionEpoch();
+        var reqToken = ApiClient.getToken();
+        var judulVal = document.getElementById('svJudul').value.trim();
+        var chosenKarakter = (kind === 'karakter') || (catModeEl && catModeEl.value === 'karakter');
+        if (chosenKarakter && judulVal && !/karakter/i.test(judulVal)) {
+          judulVal = 'Survei Karakter — ' + judulVal;
+        }
+        var roles = ['Super Admin'].concat(Array.from(document.querySelectorAll('.sv-role-chk:checked')).map(function (x) { return x.value; }));
+        var res = await ApiClient.call('saveSurvei', {
+          id_survei: s.id_survei,
+          judul_survei: judulVal,
+          deskripsi: document.getElementById('svDesc').value,
+          kelompok_responden: document.getElementById('svKel').value,
+          status_survei: document.getElementById('svStatus').value,
+          durasi_menit: Number(document.getElementById('svDur').value || 45),
+          periode_mulai: document.getElementById('svMulai').value,
+          periode_selesai: document.getElementById('svSelesai').value,
+          mode_rahasia: document.getElementById('svRahasia').value,
+          token_survei: '',
+          wajib_token: false,
+          acak_pertanyaan: document.getElementById('svAcakQ').checked,
+          akses_hasil_roles: roles
+        });
+        if (isStaleCall(res, reqEpoch, reqToken)) return;
+        if (!res || !res.success) { toast((res && res.message) || 'Gagal menyimpan survei.', 'err'); return; }
+        closeModal(); toast(res.message); await refreshBoot(true);
+        if (!isStaleCall(null, reqEpoch, reqToken)) renderRoutePage();
       });
-      if (!res.success) { toast(res.message, 'err'); return; }
-      closeModal(); toast(res.message); await refreshBoot(true); renderRoutePage();
     };
   }
 
@@ -5148,10 +6337,13 @@
   }
 
   async function openSurveiQuestionsModal(idSurvei, preloadedImport, kind) {
+    var reqEpoch = ApiClient.getSessionEpoch();
+    var reqToken = ApiClient.getToken();
     var svObj = (state.boot && state.boot.surveis || []).find(function (x) { return x.id_survei === idSurvei; }) || { id_survei: idSurvei, judul_survei: 'Paket Survei' };
     var isKarakter = (kind === 'karakter') || isKarakterSurvei(svObj);
     openModal('Kelola & Impor Butir — ' + (svObj.judul_survei || 'Survei'), '<div class="skeleton" style="height:180px"></div>', null, true);
     var res = await ApiClient.call('getSurveiQuestions', { id_survei: idSurvei });
+    if (isStaleCall(res, reqEpoch, reqToken) || !document.getElementById('modalBody')) return;
     var qs = res.success ? res.data : [];
     var modalMode = 'edit';
     var pvStartIdx = 0;
@@ -5341,12 +6533,21 @@
       refreshIcons();
     }
 
-    async function saveAllSurveyQuestions() {
+    function saveAllSurveyQuestions() {
       var cleanQs = qs.filter(function (q) { return String(q.teks_pertanyaan || '').trim() !== ''; });
       if (!cleanQs.length) { toast('Minimal 1 pertanyaan terisi sebelum menyimpan.', 'err'); return; }
-      var r = await ApiClient.call('saveSurveiQuestionsBatch', { id_survei: idSurvei, questions: cleanQs, replaceAll: true });
-      if (r.success) { closeModal(); toast(r.message); await refreshBoot(true); renderRoutePage(); }
-      else toast(r.message, 'err');
+      var svSaveBtn = document.getElementById('btnSaveAllSvQ');
+      runWithBtnLock(svSaveBtn, 'Menyimpan pertanyaan...', async function () {
+        var saveEpoch = ApiClient.getSessionEpoch();
+        var saveToken = ApiClient.getToken();
+        var r = await ApiClient.call('saveSurveiQuestionsBatch', { id_survei: idSurvei, questions: cleanQs, replaceAll: true });
+        if (isStaleCall(r, saveEpoch, saveToken)) return;
+        if (r && r.success) {
+          closeModal(); toast(r.message); await refreshBoot(true);
+          if (!isStaleCall(null, saveEpoch, saveToken)) renderRoutePage();
+        }
+        else toast((r && r.message) || 'Gagal menyimpan pertanyaan survei.', 'err');
+      });
     }
 
     renderQBody();
@@ -5399,10 +6600,14 @@
     }
 
     async function load() {
+      var reqEpoch = ApiClient.getSessionEpoch();
+      var reqToken = ApiClient.getToken();
+      var reqSeq = ++svMonReqSeq;
       var idSek = document.getElementById('svMonSekSel') ? document.getElementById('svMonSekSel').value : '';
       var res = await ApiClient.call('getSurveiMonitoring', { id_survei: document.getElementById('svMonSel').value, id_sekolah: idSek });
       var out = document.getElementById('svMonData');
-      if (!res.success || !out) return;
+      if (isStaleCall(res, reqEpoch, reqToken) || reqSeq !== svMonReqSeq || !out || !document.body.contains(out)) return;
+      if (!res.success) return;
       lastMonData = res.data;
 
       var kelasSet = {};
@@ -5423,6 +6628,8 @@
     if (document.getElementById('svMonSekSel')) document.getElementById('svMonSekSel').onchange = load;
     document.getElementById('svMonKelasSel').onchange = drawMonTable;
     document.getElementById('btnSvRemind1Click').onclick = async function () {
+      var reqEpoch = ApiClient.getSessionEpoch();
+      var reqToken = ApiClient.getToken();
       var svSelEl = document.getElementById('svMonSel');
       var svTitle = svSelEl.options[svSelEl.selectedIndex] ? svSelEl.options[svSelEl.selectedIndex].text : (kind === 'karakter' ? 'Survei Karakter' : 'Survei Lingkungan Belajar');
       var menuText = kind === 'all' ? 'Survei Karakter atau Survei Lingkungan Belajar' : (kind === 'karakter' ? 'Survei Karakter' : 'Survei Lingkungan Belajar');
@@ -5433,6 +6640,7 @@
         target_peran: 'Siswa',
         status_aktif: true
       });
+      if (isStaleCall(res, reqEpoch, reqToken)) return;
       if (res.success) {
         toast('Pengingat survei berhasil dikirim ke papan pengumuman!');
         await refreshBoot(true);
@@ -5449,7 +6657,7 @@
       return;
     }
     if (!viewable.length) {
-      body.innerHTML = '<div class="card empty-state"><p>Hasil ' + (kind === 'all' ? 'Survei Karakter &amp; Lingkungan Belajar' : (kind === 'karakter' ? 'Survei Karakter' : 'Survei Lingkungan Belajar')) + ' bersifat rahasia dan tidak dibuka untuk peran Anda.</p></div>';
+      body.innerHTML = '<div class="card empty-state"><p>Hasil ' + (kind === 'all' ? 'Survei Lingkungan &amp; Karakter' : (kind === 'karakter' ? 'Survei Karakter' : 'Survei Lingkungan Belajar')) + ' bersifat rahasia dan tidak dibuka untuk peran Anda.</p></div>';
       return;
     }
     var user = state.boot.user;
@@ -5494,16 +6702,20 @@
     }
 
     async function load() {
+      var reqEpoch = ApiClient.getSessionEpoch();
+      var reqToken = ApiClient.getToken();
+      var reqSeq = ++svAnaReqSeq;
       var idSek = document.getElementById('svAnaSekSel') ? document.getElementById('svAnaSekSel').value : '';
       var res = await ApiClient.call('getSurveiAnalytics', { id_survei: document.getElementById('svAnaSel').value, id_sekolah: idSek });
       var out = document.getElementById('svAnaData');
+      if (isStaleCall(res, reqEpoch, reqToken) || reqSeq !== svAnaReqSeq || !out || !document.body.contains(out)) return;
       if (!res.success) { out.innerHTML = '<div class="card badge-bad">' + esc(res.message) + '</div>'; return; }
       currentAnalytics = res.data;
       var dims = currentAnalytics.dimensiSummary || [];
 
       var raporCardsHtml = dims.length
         ? '<div class="card mb-16">' +
-            '<div class="card-head"><h3>Ringkasan Capaian ' + (kind === 'all' ? 'Survei Karakter &amp; Rapor Pendidikan Sekolah' : (kind === 'karakter' ? 'Survei Karakter (K.1–K.6)' : 'Rapor Lingkungan Belajar (D.1–D.10)')) + '</h3><span class="badge badge-info">Responden Selesai: ' + currentAnalytics.survei.total_responden_selesai + '</span></div>' +
+            '<div class="card-head"><h3>Ringkasan Capaian ' + (kind === 'all' ? 'Survei Lingkungan &amp; Karakter Sekolah' : (kind === 'karakter' ? 'Survei Karakter (K.1–K.6)' : 'Rapor Lingkungan Belajar (D.1–D.10)')) + '</h3><span class="badge badge-info">Responden Selesai: ' + currentAnalytics.survei.total_responden_selesai + '</span></div>' +
             '<div class="rapor-grid">' +
               dims.map(function (d) {
                 var idxVal = d.indeks !== undefined ? Number(d.indeks) : Math.round((Number(d.rata_rata || 0) / 4) * 100);
@@ -5555,13 +6767,14 @@
       if (document.getElementById('svAnaDimFilter')) document.getElementById('svAnaDimFilter').onchange = drawQuestionsList;
       drawQuestionsList();
 
-      if (window.Chart && dims.length) {
+      var svChartCanvas = document.getElementById('svChart');
+      if (window.Chart && dims.length && svChartCanvas) {
         if (state.chartInstances.sv) state.chartInstances.sv.destroy();
         var barColors = dims.map(function (d) {
           var idxVal = d.indeks !== undefined ? Number(d.indeks) : Math.round((Number(d.rata_rata || 0) / 4) * 100);
           return idxVal >= 70 ? '#16A34A' : (idxVal >= 50 ? '#D97706' : '#DC2626');
         });
-        state.chartInstances.sv = new window.Chart(document.getElementById('svChart'), {
+        state.chartInstances.sv = new window.Chart(svChartCanvas, {
           type: 'bar',
           data: {
             labels: dims.map(function (d) { return d.dimensi; }),
@@ -6382,6 +7595,8 @@
         return;
       }
 
+      var reqEpoch = ApiClient.getSessionEpoch();
+      var reqToken = ApiClient.getToken();
       d.isSaving = true;
       d.failedItems = [];
       d.saveSteps = tasks.map(function (t) {
@@ -6393,6 +7608,10 @@
 
       var failures = [];
       for (var ti = 0; ti < tasks.length; ti++) {
+        if (isStaleCall(null, reqEpoch, reqToken)) {
+          d.isSaving = false;
+          return;
+        }
         var task = tasks[ti];
         d.saveSteps[ti].status = 'running';
         renderSaveProgressDom();
@@ -6401,6 +7620,7 @@
         if (task.type === 'settings') {
           var payload = Object.assign({}, d.form);
           res = await ApiClient.call('saveBrandingSettings', { settings: payload });
+          if (isStaleCall(res, reqEpoch, reqToken)) { d.isSaving = false; return; }
           if (res && res.success) {
             d.saveSteps[ti].status = 'success';
             d.baseline.form = Object.assign({}, payload);
@@ -6423,6 +7643,7 @@
             mimeType: aUp.mimeType,
             base64: aUp.base64
           });
+          if (isStaleCall(res, reqEpoch, reqToken)) { d.isSaving = false; return; }
           if (res && res.success) {
             var newUrl = (res.data && res.data.url) || '';
             d.saveSteps[ti].status = 'success';
@@ -6447,6 +7668,7 @@
         } else if (task.type === 'delete') {
           var aDel = d.assets[task.key];
           res = await ApiClient.call('deleteBrandingAsset', { key: task.key });
+          if (isStaleCall(res, reqEpoch, reqToken)) { d.isSaving = false; return; }
           if (res && res.success) {
             d.saveSteps[ti].status = 'success';
             d.baseline.assets[task.key] = '';
@@ -6471,6 +7693,7 @@
         renderSaveProgressDom();
       }
 
+      if (isStaleCall(null, reqEpoch, reqToken)) { d.isSaving = false; return; }
       d.isSaving = false;
       d.failedItems = failures;
       computeBrandDraftDirty(d);
@@ -7000,28 +8223,41 @@
           '<div class="usr-conf-row"><span>Peran &amp; Kelas</span><strong>' + esc(u.peran) + (u.kelas_rombel ? (' • ' + esc(u.kelas_rombel)) : '') + '</strong></div>' +
           (!isGuruMode ? '<div class="usr-conf-row"><span>Sekolah</span><strong>' + esc(sekName) + '</strong></div>' : '') +
         '</div>' +
+        (cfg.requireCheckLabel
+          ? '<label class="usr-conf-check"><input type="checkbox" id="usrActAckChk"><span>' + esc(cfg.requireCheckLabel) + '</span></label>'
+          : '') +
         '<div id="usrActConfErr" class="field-err mb-12"></div>' +
         '<div class="row" style="justify-content:flex-end;gap:8px;flex-wrap:wrap">' +
           '<button type="button" class="btn" id="usrActCancelBtn">Batal</button>' +
-          '<button type="button" class="btn ' + (cfg.danger ? 'btn-danger' : 'btn-primary') + '" id="usrActConfirmBtn">' + esc(cfg.confirmLabel) + '</button>' +
+          '<button type="button" class="btn ' + (cfg.danger ? 'btn-danger' : 'btn-primary') + '" id="usrActConfirmBtn"' + (cfg.requireCheckLabel ? ' disabled' : '') + '>' + esc(cfg.confirmLabel) + '</button>' +
         '</div>',
         null,
         false
       );
       document.getElementById('usrActCancelBtn').onclick = closeModal;
       var confBtn = document.getElementById('usrActConfirmBtn');
+      var ackEl = document.getElementById('usrActAckChk');
+      if (ackEl && confBtn) {
+        ackEl.onchange = function () {
+          confBtn.disabled = !ackEl.checked;
+        };
+      }
       var errEl = document.getElementById('usrActConfErr');
       confBtn.onclick = async function () {
+        if (cfg.requireCheckLabel && ackEl && !ackEl.checked) return;
+        var reqEpoch = ApiClient.getSessionEpoch();
+        var reqToken = ApiClient.getToken();
         confBtn.disabled = true;
         var origText = confBtn.textContent;
         confBtn.textContent = 'Memproses...';
         errEl.textContent = '';
         var r = await cfg.onConfirm();
-        confBtn.disabled = false;
+        if (isStaleCall(r, reqEpoch, reqToken)) return;
+        confBtn.disabled = cfg.requireCheckLabel ? !(ackEl && ackEl.checked) : false;
         confBtn.textContent = origText;
         if (!r || !r.success) {
           var msg = (r && r.message) ? r.message : 'Gagal memproses permintaan.';
-          errEl.textContent = msg;
+          if (document.body.contains(errEl)) errEl.textContent = msg;
           toast(msg, 'err');
           return;
         }
@@ -7087,11 +8323,45 @@
       });
     }
 
+    function executeDeleteUser(u) {
+      if (!u || isGuruMode) return;
+      if (String(u.id_user) === String(curUser.id_user) || String(u.id_user) === 'DARURAT') {
+        toast('Akun yang sedang aktif digunakan atau akses darurat tidak dapat dihapus.', 'warn');
+        return;
+      }
+      var superAllCount = users.filter(function (x) { return String(x.peran || '') === 'Super Admin'; }).length;
+      var superActiveCount = users.filter(function (x) { return String(x.peran || '') === 'Super Admin' && !!x.status_aktif; }).length;
+      if (String(u.peran || '') === 'Super Admin' && (superAllCount <= 1 || (!!u.status_aktif && superActiveCount <= 1))) {
+        toast('Tidak dapat menghapus satu-satunya Super Admin aktif agar pengelolaan pusat tidak terkunci.', 'warn');
+        return;
+      }
+      openAccountActionConfirmModal({
+        title: 'Konfirmasi Hapus Pengguna Permanen',
+        user: u,
+        danger: true,
+        confirmLabel: 'Ya, Hapus Akun',
+        requireCheckLabel: 'Saya memahami akun ini dihapus permanen dan tidak bisa login lagi (riwayat nilai yang ada tetap disimpan).',
+        warningHtml: 'Akun akan <b>dihapus permanen dari daftar pengguna</b> dan seluruh sesi loginnya langsung dicabut. Jika hanya ingin memblokir login sementara tanpa menghapus akun, pilih <b>Nonaktifkan Akun</b>.',
+        onConfirm: function () {
+          return ApiClient.call('deleteUser', { id_user: u.id_user });
+        },
+        onSuccess: async function (r) {
+          toast(r.message || 'Akun pengguna berhasil dihapus.');
+          await refreshBoot(true);
+          renderRoutePage();
+        }
+      });
+    }
+
     function openUserFloatingMenu(triggerBtn, targetUser) {
       var existingForUser = document.getElementById('usrFloatingMenu');
       var wasSameTrigger = !!(existingForUser && existingForUser.getAttribute('data-owner-btn') === targetUser.id_user);
       closeActiveUsrMenu();
       if (wasSameTrigger) return;
+
+      var canDeleteTarget = !isGuruMode &&
+        String(targetUser.id_user) !== String(curUser.id_user) &&
+        String(targetUser.id_user) !== 'DARURAT';
 
       triggerBtn.setAttribute('aria-expanded', 'true');
       var menu = document.createElement('div');
@@ -7114,7 +8384,12 @@
         '<div class="usr-menu-sep" role="separator"></div>' +
         '<button type="button" class="usr-menu-item is-danger" role="menuitem" data-u-kick="' + esc(targetUser.id_user) + '">' +
           '<i data-lucide="log-out"></i><span>Akhiri Sesi Login</span>' +
-        '</button>';
+        '</button>' +
+        (canDeleteTarget
+          ? '<button type="button" class="usr-menu-item is-danger" role="menuitem" data-u-del="' + esc(targetUser.id_user) + '">' +
+              '<i data-lucide="trash-2"></i><span>Hapus Akun</span>' +
+            '</button>'
+          : '');
 
       document.body.appendChild(menu);
       refreshIcons();
@@ -7180,6 +8455,13 @@
         closeActiveUsrMenu();
         executeTerminateSession(targetUser);
       };
+      var delMenuItem = menu.querySelector('[data-u-del]');
+      if (delMenuItem) {
+        delMenuItem.onclick = function () {
+          closeActiveUsrMenu();
+          executeDeleteUser(targetUser);
+        };
+      }
     }
 
     function drawUserTable() {
@@ -7249,7 +8531,7 @@
                 ? '<span class="text-sm text-muted">Akun Guru</span>'
                 : '<div class="usr-act-cell">' +
                     '<button type="button" class="btn btn-sm" data-u-edit="' + esc(u.id_user) + '">Edit</button>' +
-                    '<button type="button" class="btn btn-sm usr-kebab-btn" data-u-menu="' + esc(u.id_user) + '" aria-haspopup="menu" aria-expanded="false" aria-label="Tindakan lainnya untuk ' + esc(u.nama_lengkap) + '" title="Tindakan keamanan lainnya"><i data-lucide="more-vertical"></i></button>' +
+                    '<button type="button" class="btn btn-sm usr-kebab-btn" data-u-menu="' + esc(u.id_user) + '" aria-haspopup="menu" aria-expanded="false" aria-label="Tindakan lainnya untuk ' + esc(u.nama_lengkap) + '" title="Tindakan keamanan &amp; hapus akun"><i data-lucide="more-vertical"></i></button>' +
                   '</div>') +
               '</td>' +
             '</tr>';
@@ -7286,7 +8568,7 @@
       area.innerHTML = '<div class="tbl-wrap"><table class="tbl"><thead><tr><th>Waktu</th><th>Aktor</th><th>Aksi</th><th>Target</th><th>Keterangan</th></tr></thead><tbody>' +
         state.userLogsCache.map(function (l) {
           var aksiStr = String(l.aksi || '');
-          var badgeCls = /RESET|AKHIRI|NONAKTIF|LOCKOUT/i.test(aksiStr)
+          var badgeCls = /RESET|AKHIRI|NONAKTIF|LOCKOUT|HAPUS/i.test(aksiStr)
             ? 'badge-warn'
             : (/LOGIN/i.test(aksiStr) ? 'badge-info' : 'badge-draft');
           return '<tr><td>' + esc(fmtShortTime(l.timestamp)) + '</td><td><code>' + esc(l.aktor_id) + '</code></td><td><span class="badge ' + badgeCls + '">' + esc(aksiStr) + '</span></td><td><code>' + esc(l.target_id) + '</code></td><td>' + esc(l.keterangan) + '</td></tr>';
@@ -7518,12 +8800,15 @@
           return;
         }
 
+        var reqEpoch = ApiClient.getSessionEpoch();
+        var reqToken = ApiClient.getToken();
         subBtn.disabled = true;
         subBtn.textContent = 'Mereset Sandi Massal...';
         var r = await ApiClient.call('resetPasswordByClass', { kelas_rombel: st.kelasVal });
+        if (isStaleCall(r, reqEpoch, reqToken)) return;
         if (!r || !r.success) {
           var errMsg = (r && r.message) ? r.message : 'Gagal menjalankan reset sandi massal.';
-          errBox.textContent = errMsg;
+          if (document.body.contains(errBox)) errBox.textContent = errMsg;
           toast(errMsg, 'err');
           updateRmkButtons();
           subBtn.textContent = 'Reset Sandi Massal Siswa';
@@ -7532,7 +8817,7 @@
         closeModal();
         showOneTimeSlipsModal(r.data.slips, 'Slip Reset Sandi Massal Kelas ' + r.data.kelas_rombel);
         await refreshBoot(true);
-        renderRoutePage();
+        if (!isStaleCall(null, reqEpoch, reqToken)) renderRoutePage();
       };
     };
 
@@ -7560,26 +8845,50 @@
         window.XLSX.utils.book_append_sheet(wb, ws, 'Template_Pengguna');
         window.XLSX.writeFile(wb, isGuruMode ? 'Template_Import_Siswa_CBT.xlsx' : 'Template_Import_Pengguna_CBT.xlsx');
       };
-      document.getElementById('impUserFile').onchange = async function (ev) {
-        var f = ev.target.files[0]; if (!f) return;
-        var list = await FileImporter.parseUsersExcel(f);
-        var r = await ApiClient.call('importUsersBatch', { users: list });
-        if (r.success) {
-          closeModal();
-          toast(r.message);
-          if (r.data.oneTimeCredentials && r.data.oneTimeCredentials.length) showOneTimeSlipsModal(r.data.oneTimeCredentials, 'Slip Sandi Pengguna Baru');
-          await refreshBoot(true); renderRoutePage();
-        } else toast(r.message, 'err');
+      var impUsrBusy = false;
+      var impUserEl = document.getElementById('impUserFile');
+      if (impUserEl) impUserEl.onchange = async function (ev) {
+        if (impUsrBusy) return;
+        var reqEpoch = ApiClient.getSessionEpoch();
+        var reqToken = ApiClient.getToken();
+        var f = ev.target.files && ev.target.files[0]; if (!f) return;
+        impUsrBusy = true;
+        impUserEl.disabled = true;
+        try {
+          var list = await FileImporter.parseUsersExcel(f);
+          if (isStaleCall(null, reqEpoch, reqToken)) return;
+          toast('Mengimpor ' + list.length + ' pengguna ke server...', 'info');
+          var r = await ApiClient.call('importUsersBatch', { users: list });
+          if (isStaleCall(r, reqEpoch, reqToken)) return;
+          if (r && r.success) {
+            closeModal();
+            toast(r.message);
+            if (r.data && r.data.oneTimeCredentials && r.data.oneTimeCredentials.length) showOneTimeSlipsModal(r.data.oneTimeCredentials, 'Slip Sandi Pengguna Baru');
+            await refreshBoot(true);
+            if (!isStaleCall(null, reqEpoch, reqToken)) renderRoutePage();
+          } else toast((r && r.message) || 'Gagal mengimpor pengguna.', 'err');
+        } catch (err) {
+          if (!isStaleCall(null, reqEpoch, reqToken)) toast((err && err.message) || 'Gagal memproses file Excel.', 'err');
+        } finally {
+          impUsrBusy = false;
+          if (document.body.contains(impUserEl)) {
+            impUserEl.disabled = false;
+            impUserEl.value = '';
+          }
+        }
       };
     };
 
     var logsBtn = document.getElementById('btnLoadLogs');
     if (logsBtn) {
       logsBtn.onclick = async function () {
+        var reqEpoch = ApiClient.getSessionEpoch();
+        var reqToken = ApiClient.getToken();
         logsBtn.disabled = true;
         var prevHtml = logsBtn.innerHTML;
         logsBtn.textContent = 'Memuat...';
         var r = await ApiClient.call('listAccountLogs', { limit: 150 });
+        if (isStaleCall(r, reqEpoch, reqToken)) return;
         logsBtn.disabled = false;
         logsBtn.innerHTML = prevHtml;
         if (!r || !r.success) {
@@ -7588,8 +8897,10 @@
           return;
         }
         state.userLogsCache = Array.isArray(r.data) ? r.data : [];
-        renderAccountLogsTable();
-        drawUserTable();
+        if (document.getElementById('logsArea')) {
+          renderAccountLogsTable();
+          drawUserTable();
+        }
         logsBtn.innerHTML = '<i data-lucide="history"></i> Muat Ulang Riwayat';
         refreshIcons();
       };
@@ -7658,37 +8969,45 @@
       };
     }
 
-    document.getElementById('userForm').onsubmit = async function (e) {
+    var userFormEl = document.getElementById('userForm');
+    if (userFormEl) userFormEl.onsubmit = function (e) {
       e.preventDefault();
-      var payload = {
-        id_user: d.id_user,
-        username_nisn: document.getElementById('ufUname').value.trim(),
-        nama_lengkap: document.getElementById('ufNama').value.trim(),
-        peran: document.getElementById('ufPeran').value,
-        kelas_rombel: document.getElementById('ufKelas').value.trim(),
-        status_aktif: d.status_aktif
-      };
-      if (!isGuruMode) {
-        var mode = document.getElementById('ufSekMode').value;
-        if (mode === 'PUSAT') {
-          payload.id_sekolah = 'PUSAT';
-          payload.nama_sekolah = 'Admin Pusat';
-        } else if (mode === '__NEW__') {
-          payload.id_sekolah = (d.id_user && !isExistSek && d.id_sekolah && d.id_sekolah !== 'PUSAT') ? d.id_sekolah : '';
-          payload.nama_sekolah = document.getElementById('ufSekNama').value.trim();
-        } else {
-          var foundSek = schools.find(function (sk) { return sk.id_sekolah === mode; });
-          payload.id_sekolah = mode;
-          payload.nama_sekolah = foundSek ? foundSek.nama_sekolah : mode;
+      var subBtn = userFormEl.querySelector('button[type="submit"]');
+      runWithBtnLock(subBtn, 'Menyimpan...', async function () {
+        var payload = {
+          id_user: d.id_user,
+          username_nisn: document.getElementById('ufUname').value.trim(),
+          nama_lengkap: document.getElementById('ufNama').value.trim(),
+          peran: document.getElementById('ufPeran').value,
+          kelas_rombel: document.getElementById('ufKelas').value.trim(),
+          status_aktif: d.status_aktif
+        };
+        if (!isGuruMode) {
+          var mode = document.getElementById('ufSekMode').value;
+          if (mode === 'PUSAT') {
+            payload.id_sekolah = 'PUSAT';
+            payload.nama_sekolah = 'Admin Pusat';
+          } else if (mode === '__NEW__') {
+            payload.id_sekolah = (d.id_user && !isExistSek && d.id_sekolah && d.id_sekolah !== 'PUSAT') ? d.id_sekolah : '';
+            payload.nama_sekolah = document.getElementById('ufSekNama').value.trim();
+          } else {
+            var foundSek = schools.find(function (sk) { return sk.id_sekolah === mode; });
+            payload.id_sekolah = mode;
+            payload.nama_sekolah = foundSek ? foundSek.nama_sekolah : mode;
+          }
         }
-      }
-      var r = await ApiClient.call('saveUser', payload);
-      if (!r.success) { toast(r.message, 'err'); return; }
-      closeModal(); toast(r.message);
-      if (r.data.oneTimeTempPassword) {
-        showOneTimeSlipsModal([{ username_nisn: r.data.user.username_nisn, nama_lengkap: r.data.user.nama_lengkap, kelas_rombel: r.data.user.kelas_rombel, oneTimeTempPassword: r.data.oneTimeTempPassword }], 'Sandi Sementara Akun Baru');
-      }
-      await refreshBoot(true); renderRoutePage();
+        var reqEpoch = ApiClient.getSessionEpoch();
+        var reqToken = ApiClient.getToken();
+        var r = await ApiClient.call('saveUser', payload);
+        if (isStaleCall(r, reqEpoch, reqToken)) return;
+        if (!r || !r.success) { toast((r && r.message) || 'Gagal menyimpan akun.', 'err'); return; }
+        closeModal(); toast(r.message);
+        if (r.data && r.data.oneTimeTempPassword) {
+          showOneTimeSlipsModal([{ username_nisn: r.data.user.username_nisn, nama_lengkap: r.data.user.nama_lengkap, kelas_rombel: r.data.user.kelas_rombel, oneTimeTempPassword: r.data.oneTimeTempPassword }], 'Sandi Sementara Akun Baru');
+        }
+        await refreshBoot(true);
+        if (!isStaleCall(null, reqEpoch, reqToken)) renderRoutePage();
+      });
     };
   }
 
@@ -7712,23 +9031,55 @@
         '</tbody></table></div>' +
       '</div>';
 
-    document.getElementById('akPeriodForm').onsubmit = async function (e) {
+    var akForm = document.getElementById('akPeriodForm');
+    if (akForm) akForm.onsubmit = function (e) {
       e.preventDefault();
-      var r = await ApiClient.call('saveBrandingSettings', { settings: { tahun_ajaran_aktif: document.getElementById('akTa').value, semester_aktif: document.getElementById('akSem').value } });
-      if (r.success) { toast('Periode akademik diperbarui.'); await refreshBoot(true); renderRoutePage(); }
+      var subBtn = akForm.querySelector('button[type="submit"]');
+      runWithBtnLock(subBtn, 'Menyimpan...', async function () {
+        var reqEpoch = ApiClient.getSessionEpoch();
+        var reqToken = ApiClient.getToken();
+        var r = await ApiClient.call('saveBrandingSettings', { settings: { tahun_ajaran_aktif: document.getElementById('akTa').value, semester_aktif: document.getElementById('akSem').value } });
+        if (isStaleCall(r, reqEpoch, reqToken)) return;
+        if (r && r.success) {
+          toast('Periode akademik diperbarui.');
+          await refreshBoot(true);
+          if (!isStaleCall(null, reqEpoch, reqToken)) renderRoutePage();
+        } else toast((r && r.message) || 'Gagal memperbarui periode akademik.', 'err');
+      });
     };
-    document.getElementById('btnAddRombel').onclick = function () {
+    var addRmbBtn = document.getElementById('btnAddRombel');
+    if (addRmbBtn) addRmbBtn.onclick = function () {
       openModal('Tambah Kelas / Rombel', '<form id="rmbForm"><div class="field"><label>Nama Rombel (mis. 6C)</label><input class="input" id="rmbNama" required></div><button class="btn btn-primary" type="submit" style="width:100%">Simpan</button></form>', null, false);
-      document.getElementById('rmbForm').onsubmit = async function (e) {
+      var rmbFormEl = document.getElementById('rmbForm');
+      if (rmbFormEl) rmbFormEl.onsubmit = function (e) {
         e.preventDefault();
-        var r = await ApiClient.call('saveAkademikRombel', { nama_rombel: document.getElementById('rmbNama').value, tahun_ajaran: s.tahun_ajaran_aktif, semester: s.semester_aktif, tingkat_kelas: '6' });
-        if (r.success) { closeModal(); toast(r.message); await refreshBoot(true); renderRoutePage(); }
+        var subBtn = rmbFormEl.querySelector('button[type="submit"]');
+        runWithBtnLock(subBtn, 'Menyimpan...', async function () {
+          var reqEpoch = ApiClient.getSessionEpoch();
+          var reqToken = ApiClient.getToken();
+          var r = await ApiClient.call('saveAkademikRombel', { nama_rombel: document.getElementById('rmbNama').value, tahun_ajaran: s.tahun_ajaran_aktif, semester: s.semester_aktif, tingkat_kelas: '6' });
+          if (isStaleCall(r, reqEpoch, reqToken)) return;
+          if (r && r.success) {
+            closeModal(); toast(r.message);
+            await refreshBoot(true);
+            if (!isStaleCall(null, reqEpoch, reqToken)) renderRoutePage();
+          } else toast((r && r.message) || 'Gagal menambah rombel.', 'err');
+        });
       };
     };
     body.querySelectorAll('[data-del-rmb]').forEach(function (b) {
-      b.onclick = async function () {
-        var r = await ApiClient.call('deleteAkademikRombel', { id_rombel: b.getAttribute('data-del-rmb') });
-        if (r.success) { toast('Rombel dihapus.'); await refreshBoot(true); renderRoutePage(); }
+      b.onclick = function () {
+        runWithBtnLock(b, 'Menghapus...', async function () {
+          var reqEpoch = ApiClient.getSessionEpoch();
+          var reqToken = ApiClient.getToken();
+          var r = await ApiClient.call('deleteAkademikRombel', { id_rombel: b.getAttribute('data-del-rmb') });
+          if (isStaleCall(r, reqEpoch, reqToken)) return;
+          if (r && r.success) {
+            toast('Rombel dihapus.');
+            await refreshBoot(true);
+            if (!isStaleCall(null, reqEpoch, reqToken)) renderRoutePage();
+          } else toast((r && r.message) || 'Gagal menghapus rombel.', 'err');
+        });
       };
     });
   }
@@ -7747,17 +9098,25 @@
         '<button class="btn btn-primary" type="submit">Simpan Pengaturan Default</button>' +
       '</form></div>';
 
-    document.getElementById('defForm').onsubmit = async function (e) {
+    var defFormEl = document.getElementById('defForm');
+    if (defFormEl) defFormEl.onsubmit = function (e) {
       e.preventDefault();
-      var r = await ApiClient.call('saveBrandingSettings', {
-        settings: {
-          durasi_default_menit: document.getElementById('dfDur').value,
-          acak_soal_default: document.getElementById('dfAcak').value,
-          tampilkan_nilai_default: document.getElementById('dfNilai').value,
-          mode_rahasia_default: document.getElementById('dfSvMode').value
-        }
+      var subBtn = defFormEl.querySelector('button[type="submit"]');
+      runWithBtnLock(subBtn, 'Menyimpan...', async function () {
+        var reqEpoch = ApiClient.getSessionEpoch();
+        var reqToken = ApiClient.getToken();
+        var r = await ApiClient.call('saveBrandingSettings', {
+          settings: {
+            durasi_default_menit: document.getElementById('dfDur').value,
+            acak_soal_default: document.getElementById('dfAcak').value,
+            tampilkan_nilai_default: document.getElementById('dfNilai').value,
+            mode_rahasia_default: document.getElementById('dfSvMode').value
+          }
+        });
+        if (isStaleCall(r, reqEpoch, reqToken)) return;
+        if (r && r.success) { toast('Pengaturan default disimpan.'); await refreshBoot(true); }
+        else toast((r && r.message) || 'Gagal menyimpan pengaturan default.', 'err');
       });
-      if (r.success) { toast('Pengaturan default disimpan.'); await refreshBoot(true); }
     };
   }
 
@@ -7836,22 +9195,40 @@
       '</div>';
 
     body.querySelectorAll('[data-bkp]').forEach(function (b) {
-      b.onclick = async function () {
-        toast('Membuat backup ke Google Drive...', 'info');
-        var r = await ApiClient.call('createBackup', { cakupan: b.getAttribute('data-bkp') });
-        if (r.success) { toast(r.message); await refreshBoot(true); renderRoutePage(); } else toast(r.message, 'err');
+      b.onclick = function () {
+        runWithBtnLock(b, 'Membackup...', async function () {
+          var reqEpoch = ApiClient.getSessionEpoch();
+          var reqToken = ApiClient.getToken();
+          toast('Membuat backup ke Google Drive...', 'info');
+          var r = await ApiClient.call('createBackup', { cakupan: b.getAttribute('data-bkp') });
+          if (isStaleCall(r, reqEpoch, reqToken)) return;
+          if (r && r.success) {
+            toast(r.message);
+            await refreshBoot(true);
+            if (!isStaleCall(null, reqEpoch, reqToken)) renderRoutePage();
+          } else toast((r && r.message) || 'Gagal membuat backup.', 'err');
+        });
       };
     });
     body.querySelectorAll('[data-dl-bkp]').forEach(function (b) {
-      b.onclick = async function () {
-        var r = await ApiClient.call('downloadBackupData', { drive_file_id: b.getAttribute('data-dl-bkp') });
-        if (r.success) ReportExporter.downloadJson(b.getAttribute('data-bkp-fn'), r.data);
+      b.onclick = function () {
+        runWithBtnLock(b, 'Mengunduh...', async function () {
+          var reqEpoch = ApiClient.getSessionEpoch();
+          var reqToken = ApiClient.getToken();
+          var r = await ApiClient.call('downloadBackupData', { drive_file_id: b.getAttribute('data-dl-bkp') });
+          if (isStaleCall(r, reqEpoch, reqToken)) return;
+          if (r && r.success) ReportExporter.downloadJson(b.getAttribute('data-bkp-fn'), r.data);
+          else toast((r && r.message) || 'Gagal mengunduh file backup.', 'err');
+        });
       };
     });
     body.querySelectorAll('[data-rst-bkp]').forEach(function (b) {
       b.onclick = function () {
         openSecurityConfirmModal('Konfirmasi Pemulihan Data', 'PULIHKAN DATA', async function (pass, phrase) {
+          var reqEpoch = ApiClient.getSessionEpoch();
+          var reqToken = ApiClient.getToken();
           var r = await ApiClient.call('restoreBackup', { drive_file_id: b.getAttribute('data-rst-bkp'), adminPassword: pass, confirmPhrase: phrase });
+          if (isStaleCall(r, reqEpoch, reqToken)) return;
           if (r.success) { closeModal(); toast(r.message); await refreshBoot(false); } else toast(r.message, 'err');
         });
       };
@@ -7859,7 +9236,10 @@
     body.querySelectorAll('[data-reset-mod]').forEach(function (b) {
       b.onclick = function () {
         openSecurityConfirmModal('Konfirmasi Reset Data ' + b.getAttribute('data-reset-mod'), 'HAPUS DATA', async function (pass, phrase) {
+          var reqEpoch = ApiClient.getSessionEpoch();
+          var reqToken = ApiClient.getToken();
           var r = await ApiClient.call('resetModuleData', { target: b.getAttribute('data-reset-mod'), adminPassword: pass, confirmPhrase: phrase });
+          if (isStaleCall(r, reqEpoch, reqToken)) return;
           if (r.success) { closeModal(); toast(r.message); await refreshBoot(false); } else toast(r.message, 'err');
         });
       };
@@ -7877,9 +9257,13 @@
       '</form>',
       null, false
     );
-    document.getElementById('secConfForm').onsubmit = function (e) {
+    var secFormEl = document.getElementById('secConfForm');
+    if (secFormEl) secFormEl.onsubmit = function (e) {
       e.preventDefault();
-      onConfirm(document.getElementById('scPass').value, document.getElementById('scPhrase').value);
+      var subBtn = secFormEl.querySelector('button[type="submit"]');
+      runWithBtnLock(subBtn, 'Memproses...', function () {
+        return Promise.resolve(onConfirm(document.getElementById('scPass').value, document.getElementById('scPhrase').value));
+      });
     };
   }
 
@@ -7898,10 +9282,13 @@
         '<div id="migResult"></div>' +
       '</div>';
 
+    var reqEpochSys = ApiClient.getSessionEpoch();
+    var reqTokenSys = ApiClient.getToken();
     var hRes = await ApiClient.call('getSystemHealth', {});
-    if (hRes.success) {
+    var healthArea = document.getElementById('sysHealthArea');
+    if (!isStaleCall(hRes, reqEpochSys, reqTokenSys) && hRes.success && healthArea && document.body.contains(healthArea)) {
       var h = hRes.data;
-      document.getElementById('sysHealthArea').innerHTML =
+      healthArea.innerHTML =
         '<div class="grid-3 mb-16">' +
           '<div class="card"><b>Versi Aplikasi</b><div>v' + esc(h.version) + '</div></div>' +
           '<div class="card"><b>Database Sheets</b><div><span class="badge badge-ok">' + esc(h.services.sheets) + '</span></div></div>' +
@@ -7910,22 +9297,29 @@
         '<p class="text-sm text-muted">Pembaruan: ' + esc(s.catatan_pembaruan || '') + '</p>';
     }
 
-    async function runMig(dry) {
-      var src = document.getElementById('migUrl').value.trim();
+    function runMig(dry, btnEl) {
+      var src = (document.getElementById('migUrl') || {}).value ? document.getElementById('migUrl').value.trim() : '';
       if (!src) { toast('Masukkan URL/ID Spreadsheet sumber.', 'warn'); return; }
-      var r = await ApiClient.call('runMigration', { sourceIdOrUrl: src, dryRun: dry });
-      var out = document.getElementById('migResult');
-      if (!r.success) { out.innerHTML = '<div class="badge badge-bad">' + esc(r.message) + '</div>'; return; }
-      out.innerHTML = '<div class="tbl-wrap"><table class="tbl"><thead><tr><th>Sheet Target</th><th>Ditambah</th><th>Diperbarui</th><th>Dilewati</th></tr></thead><tbody>' +
-        r.data.report.map(function (x) {
-          return '<tr><td><b>' + esc(x.target) + '</b></td><td>' + x.inserted + '</td><td>' + x.updated + '</td><td>' + x.skipped + '</td></tr>';
-        }).join('') + '</tbody></table></div>';
-      toast(r.message);
-      if (!dry) await refreshBoot(true);
+      runWithBtnLock(btnEl, dry ? 'Memindai...' : 'Menjalankan...', async function () {
+        var reqEpoch = ApiClient.getSessionEpoch();
+        var reqToken = ApiClient.getToken();
+        var r = await ApiClient.call('runMigration', { sourceIdOrUrl: src, dryRun: dry });
+        var out = document.getElementById('migResult');
+        if (isStaleCall(r, reqEpoch, reqToken) || !out || !document.body.contains(out)) return;
+        if (!r || !r.success) { out.innerHTML = '<div class="badge badge-bad">' + esc((r && r.message) || 'Gagal menjalankan migrasi.') + '</div>'; return; }
+        out.innerHTML = '<div class="tbl-wrap"><table class="tbl"><thead><tr><th>Sheet Target</th><th>Ditambah</th><th>Diperbarui</th><th>Dilewati</th></tr></thead><tbody>' +
+          r.data.report.map(function (x) {
+            return '<tr><td><b>' + esc(x.target) + '</b></td><td>' + x.inserted + '</td><td>' + x.updated + '</td><td>' + x.skipped + '</td></tr>';
+          }).join('') + '</tbody></table></div>';
+        toast(r.message);
+        if (!dry) await refreshBoot(true);
+      });
     }
 
-    document.getElementById('btnMigDry').onclick = function () { runMig(true); };
-    document.getElementById('btnMigExec').onclick = function () { if (confirm('Jalankan migrasi data ke database aktif?')) runMig(false); };
+    var migDryBtn = document.getElementById('btnMigDry');
+    if (migDryBtn) migDryBtn.onclick = function () { runMig(true, migDryBtn); };
+    var migExecBtn = document.getElementById('btnMigExec');
+    if (migExecBtn) migExecBtn.onclick = function () { if (confirm('Jalankan migrasi data ke database aktif?')) runMig(false, migExecBtn); };
   }
 
   // ============================================
@@ -7984,51 +9378,83 @@
     bindPasswordToggles(c);
     refreshIcons();
 
-    async function applyAvatarChange(payload) {
-      toast('Menyimpan foto profil...', 'info');
-      var res = await ApiClient.call('updateOwnProfileAvatar', payload);
-      if (!res.success) { toast(res.message || 'Gagal memperbarui foto profil.', 'err'); return; }
-      state.boot.user.foto_profil_url = (res.data && res.data.foto_profil_url) || '';
-      ApiClient.setBootCache(state.boot);
-      toast('Foto profil diperbarui!');
-      renderAppShell();
+    var isAvatarSaving = false;
+    async function applyAvatarChange(payload, triggerBtn) {
+      if (isAvatarSaving) return;
+      isAvatarSaving = true;
+      if (triggerBtn) triggerBtn.disabled = true;
+      try {
+        var reqEpoch = ApiClient.getSessionEpoch();
+        var reqToken = ApiClient.getToken();
+        toast('Menyimpan foto profil...', 'info');
+        var res = await ApiClient.call('updateOwnProfileAvatar', payload);
+        if (isStaleCall(res, reqEpoch, reqToken) || !state.boot || !state.boot.user) return;
+        if (!res || !res.success) { toast((res && res.message) || 'Gagal memperbarui foto profil.', 'err'); return; }
+        state.boot.user.foto_profil_url = (res.data && res.data.foto_profil_url) || '';
+        ApiClient.setBootCache(state.boot);
+        toast('Foto profil diperbarui!');
+        renderAppShell();
+      } finally {
+        isAvatarSaving = false;
+        if (triggerBtn && document.body.contains(triggerBtn)) triggerBtn.disabled = false;
+      }
     }
 
     c.querySelectorAll('[data-pick-av]').forEach(function (btn) {
       btn.onclick = function () {
-        applyAvatarChange({ mode: 'avatar', avatar_id: btn.getAttribute('data-pick-av') });
+        applyAvatarChange({ mode: 'avatar', avatar_id: btn.getAttribute('data-pick-av') }, btn);
       };
     });
 
     var resetBtn = document.getElementById('btnResetAvatar');
     if (resetBtn) {
       resetBtn.onclick = function () {
-        applyAvatarChange({ mode: 'reset' });
+        applyAvatarChange({ mode: 'reset' }, resetBtn);
       };
     }
 
-    document.getElementById('profFotoInp').onchange = async function (ev) {
-      var file = ev.target.files[0];
-      if (!file) return;
-      try {
-        var cropped = await resizePhotoForUpload(file, 256, true);
-        await applyAvatarChange({ mode: 'upload', mimeType: cropped.mimeType, base64: cropped.base64 });
-      } catch (err) {
-        toast(err.message, 'err');
-      }
-    };
+    var profFotoInp = document.getElementById('profFotoInp');
+    if (profFotoInp) {
+      profFotoInp.onchange = async function (ev) {
+        var file = ev.target.files && ev.target.files[0];
+        if (!file) return;
+        var reqEpoch = ApiClient.getSessionEpoch();
+        var reqToken = ApiClient.getToken();
+        profFotoInp.disabled = true;
+        try {
+          var cropped = await resizePhotoForUpload(file, 256, true);
+          if (isStaleCall(null, reqEpoch, reqToken)) return;
+          await applyAvatarChange({ mode: 'upload', mimeType: cropped.mimeType, base64: cropped.base64 });
+        } catch (err) {
+          if (!isStaleCall(null, reqEpoch, reqToken)) toast((err && err.message) || 'Gagal mengunggah foto.', 'err');
+        } finally {
+          if (document.body.contains(profFotoInp)) {
+            profFotoInp.disabled = false;
+            profFotoInp.value = '';
+          }
+        }
+      };
+    }
 
-    document.getElementById('ownPassForm').onsubmit = async function (e) {
+    var ownPassFormEl = document.getElementById('ownPassForm');
+    if (ownPassFormEl) ownPassFormEl.onsubmit = function (e) {
       e.preventDefault();
       var p1 = document.getElementById('opNew1').value;
       var p2 = document.getElementById('opNew2').value;
       if (p1 !== p2) { toast('Konfirmasi sandi tidak cocok.', 'err'); return; }
-      var r = await ApiClient.call('changeOwnPassword', { oldPassword: document.getElementById('opOld').value, newPassword: p1 });
-      if (r.success) {
-        if (r.data && r.data.token) ApiClient.setToken(r.data.token);
-        toast(r.message);
-        document.getElementById('ownPassForm').reset();
-      } else toast(r.message, 'err');
+      var subBtn = ownPassFormEl.querySelector('button[type="submit"]');
+      runWithBtnLock(subBtn, 'Menyimpan...', async function () {
+        var reqEpoch = ApiClient.getSessionEpoch();
+        var reqToken = ApiClient.getToken();
+        var r = await ApiClient.call('changeOwnPassword', { oldPassword: document.getElementById('opOld').value, newPassword: p1 });
+        if (isStaleCall(r, reqEpoch, reqToken)) return;
+        if (r && r.success) {
+          if (r.data && r.data.token) ApiClient.setToken(r.data.token);
+          toast(r.message);
+          var ownFormEl = document.getElementById('ownPassForm');
+          if (ownFormEl) ownFormEl.reset();
+        } else toast((r && r.message) || 'Gagal memperbarui kata sandi.', 'err');
+      });
     };
   }
 
@@ -8075,7 +9501,7 @@
             category: 'Monitoring, Survei & Backup',
             icon: 'activity',
             title: 'Pantau Sekolah Nasional, Survei & Backup',
-            desc: 'Gunakan <b>Monitoring Ujian</b> untuk memantau sesi per sekolah atau nasional, kelola <b>Survei Karakter &amp; Lingkungan Belajar</b>, dan lakukan pencadangan berkala di tab <b>F. Backup &amp; Pemulihan</b>.',
+            desc: 'Gunakan <b>Monitoring Ujian</b> untuk memantau sesi per sekolah atau nasional, kelola <b>Survei Lingkungan &amp; Karakter</b>, dan lakukan pencadangan berkala di tab <b>F. Backup &amp; Pemulihan</b>.',
             route: 'proktor',
             btnText: 'Monitoring Nasional'
           }
@@ -8175,7 +9601,7 @@
           category: 'Hasil & Survei',
           icon: 'award',
           title: 'Kerjakan Ulang & Lihat Hasil Nilai',
-          desc: 'Setelah klik <b>Selesai &amp; Kumpulkan</b>, jika Guru mengizinkan latihan ulang maka tombol <b>Kerjakan Ulang</b> akan tersedia. Cek riwayat nilai di menu <b>Hasil Nilai</b> dan isi <b>Survei Karakter &amp; Lingkungan</b>.',
+          desc: 'Setelah klik <b>Selesai &amp; Kumpulkan</b>, jika Guru mengizinkan latihan ulang maka tombol <b>Kerjakan Ulang</b> akan tersedia. Cek riwayat nilai di menu <b>Hasil Nilai</b> dan isi <b>Survei Lingkungan &amp; Karakter</b>.',
           route: 'laporan',
           btnText: 'Lihat Hasil Nilai'
         }
