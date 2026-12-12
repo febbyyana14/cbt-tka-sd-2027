@@ -58,8 +58,38 @@
         '</div>' +
       '</div>';
     refreshIcons();
+    bindPasswordToggles(modalRoot);
     var closeBtn = document.getElementById('modalCloseBtn');
     if (closeBtn) closeBtn.onclick = closeModal;
+  }
+
+  function renderPasswordField(id, label, placeholder, extraAttrs) {
+    return '<div class="field">' +
+      '<label for="' + esc(id) + '">' + esc(label) + '</label>' +
+      '<div class="pw-wrap">' +
+        '<input class="input" id="' + esc(id) + '" type="password" placeholder="' + esc(placeholder || '') + '" ' + (extraAttrs || '') + '>' +
+        '<button type="button" class="pw-toggle" data-pw-for="' + esc(id) + '" aria-label="Tampilkan kata sandi" title="Tampilkan / sembunyikan kata sandi">' +
+          '<i data-lucide="eye"></i>' +
+        '</button>' +
+      '</div>' +
+    '</div>';
+  }
+
+  function bindPasswordToggles(container) {
+    (container || document).querySelectorAll('.pw-toggle[data-pw-for]').forEach(function (btn) {
+      if (btn.getAttribute('data-pw-bound') === '1') return;
+      btn.setAttribute('data-pw-bound', '1');
+      btn.onclick = function () {
+        var inp = document.getElementById(btn.getAttribute('data-pw-for'));
+        if (!inp) return;
+        var show = inp.type === 'password';
+        inp.type = show ? 'text' : 'password';
+        btn.setAttribute('aria-label', show ? 'Sembunyikan kata sandi' : 'Tampilkan kata sandi');
+        btn.innerHTML = '<i data-lucide="' + (show ? 'eye-off' : 'eye') + '"></i>';
+        refreshIcons();
+      };
+    });
+    refreshIcons();
   }
 
   function closeModal() {
@@ -217,7 +247,7 @@
             (bannerErr ? '<div class="badge badge-bad mb-16" style="padding:10px 14px;border-radius:10px;white-space:normal">' + esc(bannerErr) + '</div>' : '') +
             '<form id="loginForm">' +
               '<div class="field"><label for="loginUser">Username / NISN</label><input class="input" id="loginUser" placeholder="Masukkan NISN atau username" required autocomplete="username"></div>' +
-              '<div class="field"><label for="loginPass">Kata Sandi</label><input class="input" id="loginPass" type="password" placeholder="Masukkan kata sandi" required autocomplete="current-password"></div>' +
+              renderPasswordField('loginPass', 'Kata Sandi', 'Masukkan kata sandi', 'required autocomplete="current-password"') +
               '<div id="loginErr" class="field-err mb-12"></div>' +
               '<button class="btn btn-primary btn-lg" id="loginBtn" type="submit" style="width:100%">Masuk Sekarang</button>' +
             '</form>' +
@@ -225,6 +255,8 @@
         '</div>' +
         '<div class="login-footer">' + esc(s.teks_footer || '') + '</div>' +
       '</div>';
+
+    bindPasswordToggles(root);
 
     document.getElementById('loginForm').onsubmit = async function (e) {
       e.preventDefault();
@@ -259,8 +291,8 @@
         'Demi keamanan akun Anda, kata sandi sementara harus segera diganti sebelum mengakses menu aplikasi.' +
       '</div>' +
       '<form id="forcePassForm">' +
-        '<div class="field"><label>Kata Sandi Baru (min. 6 karakter)</label><input class="input" id="fpNew1" type="password" minlength="6" required></div>' +
-        '<div class="field"><label>Ulangi Kata Sandi Baru</label><input class="input" id="fpNew2" type="password" minlength="6" required></div>' +
+        renderPasswordField('fpNew1', 'Kata Sandi Baru (min. 6 karakter)', 'Minimal 6 karakter', 'minlength="6" required') +
+        renderPasswordField('fpNew2', 'Ulangi Kata Sandi Baru', 'Ketik ulang kata sandi baru', 'minlength="6" required') +
         '<div id="fpErr" class="field-err mb-12"></div>' +
         '<button class="btn btn-primary" type="submit" style="width:100%">Simpan Sandi Baru &amp; Lanjutkan</button>' +
       '</form>',
@@ -621,52 +653,140 @@
   }
 
   // ============================================
-  // HALAMAN 3: BANK SOAL & IMPOR MASSAL (EXCEL/WORD/PDF)
+  // HALAMAN 3: BANK SOAL & IMPOR MASSAL (EXCEL/WORD/PDF/GAMBAR)
   // ============================================
+  function getKategoriPresets(mapelFilter) {
+    var mapels = mapelFilter ? [mapelFilter] : ['Bahasa Indonesia', 'Matematika'];
+    var list = [];
+    mapels.forEach(function (m) {
+      for (var t = 1; t <= 3; t++) list.push('Try Out ' + m + ' ' + t);
+      for (var p = 1; p <= 5; p++) list.push('Prediksi TKA ' + m + ' ' + p);
+    });
+    list.push('Latihan Soal', 'Umum');
+    (state.boot.soalList || []).forEach(function (s) {
+      var k = String(s.kategori_paket || '').trim();
+      if (k && list.indexOf(k) === -1) list.push(k);
+    });
+    return list;
+  }
+
+  function openImageLightbox(src, title) {
+    if (!src) return;
+    openModal(
+      title || 'Pratinjau Gambar Soal',
+      '<div style="text-align:center"><img src="' + esc(src) + '" alt="Gambar Soal" style="max-width:100%;max-height:70vh;border-radius:12px;border:1px solid var(--border-color)"></div>',
+      null,
+      true
+    );
+  }
+
   function renderBankSoal(c) {
-    var list = state.boot.soalList || [];
+    var selectedIds = {};
+    var activeKatChip = '';
+
     c.innerHTML =
       '<div class="card mb-20">' +
         '<div class="row between">' +
-          '<div><h3 style="font-size:18px">Bank Soal TKA SD (Bahasa Indonesia &amp; Matematika)</h3><p class="text-sm text-muted" style="margin:2px 0 0">Kelola soal manual atau impor massal dari Excel, Word, dan PDF dengan pratinjau validasi.</p></div>' +
+          '<div><h3 style="font-size:18px">Bank Soal TKA SD (Bahasa Indonesia &amp; Matematika)</h3><p class="text-sm text-muted" style="margin:2px 0 0">Kelola per Try Out (1–3) &amp; Prediksi TKA (1–5). Mendukung impor Excel, Word (beserta gambar), PDF, dan file gambar soal.</p></div>' +
           '<div class="row">' +
-            '<button class="btn btn-navy" id="btnImportSoal"><i data-lucide="upload"></i> Impor Massal (Excel/Word/PDF)</button>' +
+            '<button class="btn btn-navy" id="btnImportSoal"><i data-lucide="upload"></i> Impor Massal (Excel / Word / PDF / Gambar)</button>' +
             '<button class="btn btn-primary" id="btnAddSoal"><i data-lucide="plus"></i> Tambah Soal Manual</button>' +
           '</div>' +
         '</div>' +
       '</div>' +
       '<div class="card">' +
-        '<div class="row mb-16">' +
-          '<select class="select" id="filterMapel" style="max-width:210px"><option value="">Semua Mata Pelajaran</option><option value="Bahasa Indonesia">Bahasa Indonesia</option><option value="Matematika">Matematika</option></select>' +
-          '<input class="input" id="searchSoal" placeholder="Cari pertanyaan atau topik..." style="max-width:300px">' +
+        '<div class="cat-pills" id="bankKatChips"></div>' +
+        '<div class="row between mb-16">' +
+          '<div class="row">' +
+            '<select class="select" id="filterMapel" style="max-width:190px"><option value="">Semua Mapel</option><option value="Bahasa Indonesia">Bahasa Indonesia</option><option value="Matematika">Matematika</option></select>' +
+            '<select class="select" id="filterKat" style="max-width:250px"><option value="">Semua Try Out / Prediksi</option></select>' +
+            '<input class="input" id="searchSoal" placeholder="Cari pertanyaan atau topik..." style="max-width:240px">' +
+          '</div>' +
+          '<div class="row hidden" id="bulkActionBar">' +
+            '<span class="badge badge-info" id="bulkSelCount">0 dipilih</span>' +
+            '<button class="btn btn-primary btn-sm" id="btnMakePaketFromSel">Jadikan Paket Ujian</button>' +
+            '<button class="btn btn-danger btn-sm" id="btnDelSelectedSoal">Hapus Terpilih</button>' +
+          '</div>' +
         '</div>' +
         '<div id="bankSoalTableWrap"></div>' +
       '</div>';
 
+    function syncKatDropdownAndChips() {
+      var all = state.boot.soalList || [];
+      var counts = {};
+      all.forEach(function (s) {
+        var k = String(s.kategori_paket || 'Umum').trim() || 'Umum';
+        counts[k] = (counts[k] || 0) + 1;
+      });
+      var katKeys = Object.keys(counts).sort();
+
+      var sel = document.getElementById('filterKat');
+      var curVal = sel.value || activeKatChip;
+      sel.innerHTML = '<option value="">Semua Try Out / Prediksi</option>' +
+        katKeys.map(function (k) { return '<option value="' + esc(k) + '">' + esc(k) + ' (' + counts[k] + ')</option>'; }).join('');
+      if (curVal && katKeys.indexOf(curVal) > -1) sel.value = curVal;
+
+      var chips = document.getElementById('bankKatChips');
+      chips.innerHTML =
+        '<button type="button" class="cat-chip ' + (!activeKatChip ? 'active' : '') + '" data-chip="">Semua <span class="cnt">' + all.length + '</span></button>' +
+        katKeys.map(function (k) {
+          return '<button type="button" class="cat-chip ' + (activeKatChip === k ? 'active' : '') + '" data-chip="' + esc(k) + '">' +
+            esc(k) + ' <span class="cnt">' + counts[k] + '</span></button>';
+        }).join('');
+
+      chips.querySelectorAll('[data-chip]').forEach(function (ch) {
+        ch.onclick = function () {
+          activeKatChip = ch.getAttribute('data-chip');
+          document.getElementById('filterKat').value = activeKatChip;
+          syncKatDropdownAndChips();
+          drawTable();
+        };
+      });
+    }
+
+    function updateBulkBar() {
+      var keys = Object.keys(selectedIds).filter(function (k) { return selectedIds[k]; });
+      var bar = document.getElementById('bulkActionBar');
+      if (keys.length) {
+        bar.classList.remove('hidden');
+        document.getElementById('bulkSelCount').textContent = keys.length + ' dipilih';
+      } else {
+        bar.classList.add('hidden');
+      }
+    }
+
     function drawTable() {
       var mapelF = document.getElementById('filterMapel').value;
+      var katF = document.getElementById('filterKat').value;
       var qF = document.getElementById('searchSoal').value.toLowerCase();
       var filtered = (state.boot.soalList || []).filter(function (s) {
         if (mapelF && s.mapel !== mapelF) return false;
-        if (qF && (String(s.pertanyaan_html) + ' ' + String(s.topik_kd)).toLowerCase().indexOf(qF) === -1) return false;
+        if (katF && (String(s.kategori_paket || 'Umum').trim() || 'Umum') !== katF) return false;
+        if (qF && (String(s.pertanyaan_html) + ' ' + String(s.topik_kd) + ' ' + String(s.kategori_paket || '')).toLowerCase().indexOf(qF) === -1) return false;
         return true;
       });
 
       var wrap = document.getElementById('bankSoalTableWrap');
       if (!filtered.length) {
-        wrap.innerHTML = '<div class="empty-state"><div class="empty-icon"><i data-lucide="book-open"></i></div><p>Belum ada soal yang cocok. Tambah manual atau impor dari file Excel/Word/PDF.</p></div>';
+        wrap.innerHTML = '<div class="empty-state"><div class="empty-icon"><i data-lucide="book-open"></i></div><p>Belum ada soal yang cocok. Tambah manual atau impor dari file Excel/Word/PDF/Gambar.</p></div>';
         refreshIcons();
         return;
       }
       wrap.innerHTML =
-        '<div class="tbl-wrap"><table class="tbl"><thead><tr><th>Mapel</th><th>Topik / KD</th><th>Tipe</th><th>Pertanyaan</th><th>Kunci</th><th>Aksi</th></tr></thead><tbody>' +
+        '<div class="tbl-wrap"><table class="tbl"><thead><tr>' +
+          '<th style="width:36px"><input type="checkbox" id="chkAllSoal"></th>' +
+          '<th>Mapel &amp; Grup</th><th>Gambar</th><th>Pertanyaan</th><th>Tipe</th><th>Kunci</th><th>Aksi</th>' +
+        '</tr></thead><tbody>' +
         filtered.map(function (s) {
           var badge = s.mapel === 'Matematika' ? 'badge-ok' : 'badge-info';
+          var kat = String(s.kategori_paket || 'Umum').trim() || 'Umum';
+          var checked = selectedIds[s.id_soal] ? 'checked' : '';
           return '<tr>' +
-            '<td><span class="badge ' + badge + '">' + esc(s.mapel) + '</span></td>' +
-            '<td>' + esc(s.topik_kd) + '</td>' +
+            '<td><input type="checkbox" class="soal-row-chk" value="' + esc(s.id_soal) + '" ' + checked + '></td>' +
+            '<td><span class="badge ' + badge + '">' + esc(s.mapel) + '</span><div class="text-sm text-muted" style="margin-top:4px">' + esc(kat) + ' • ' + esc(s.topik_kd) + '</div></td>' +
+            '<td>' + (s.url_gambar_drive ? '<img src="' + esc(s.url_gambar_drive) + '" class="img-thumb-preview" data-zoom-img="' + esc(s.url_gambar_drive) + '" alt="Stimulus">' : '<span class="text-muted text-sm">-</span>') + '</td>' +
+            '<td style="max-width:340px">' + esc(String(s.pertanyaan_html).replace(/<[^>]+>/g, '').slice(0, 110)) + '</td>' +
             '<td><span class="badge badge-draft">' + esc(s.tipe_soal) + '</span></td>' +
-            '<td style="max-width:360px">' + esc(String(s.pertanyaan_html).replace(/<[^>]+>/g, '').slice(0, 110)) + '...</td>' +
             '<td><b>' + esc(s.kunci_jawaban) + '</b></td>' +
             '<td><div class="row">' +
               '<button class="btn btn-sm" data-edit-soal="' + esc(s.id_soal) + '">Edit</button>' +
@@ -676,6 +796,20 @@
         }).join('') +
         '</tbody></table></div>';
 
+      var chkAll = document.getElementById('chkAllSoal');
+      if (chkAll) {
+        chkAll.onchange = function () {
+          filtered.forEach(function (s) { selectedIds[s.id_soal] = chkAll.checked; });
+          wrap.querySelectorAll('.soal-row-chk').forEach(function (cb) { cb.checked = chkAll.checked; });
+          updateBulkBar();
+        };
+      }
+      wrap.querySelectorAll('.soal-row-chk').forEach(function (cb) {
+        cb.onchange = function () { selectedIds[cb.value] = cb.checked; updateBulkBar(); };
+      });
+      wrap.querySelectorAll('[data-zoom-img]').forEach(function (img) {
+        img.onclick = function () { openImageLightbox(img.getAttribute('data-zoom-img'), 'Gambar Stimulus Soal'); };
+      });
       wrap.querySelectorAll('[data-edit-soal]').forEach(function (b) {
         b.onclick = function () {
           var found = (state.boot.soalList || []).find(function (x) { return x.id_soal === b.getAttribute('data-edit-soal'); });
@@ -689,7 +823,10 @@
           if (res.success) {
             state.boot.soalList = (state.boot.soalList || []).filter(function (x) { return x.id_soal !== b.getAttribute('data-del-soal'); });
             state.boot.soalCount = state.boot.soalList.length;
+            delete selectedIds[b.getAttribute('data-del-soal')];
             toast('Soal dihapus.');
+            syncKatDropdownAndChips();
+            updateBulkBar();
             drawTable();
           } else toast(res.message, 'err');
         };
@@ -697,34 +834,67 @@
       refreshIcons();
     }
 
+    document.getElementById('btnDelSelectedSoal').onclick = async function () {
+      var ids = Object.keys(selectedIds).filter(function (k) { return selectedIds[k]; });
+      if (!ids.length || !confirm('Hapus ' + ids.length + ' soal terpilih?')) return;
+      var res = await ApiClient.call('deleteSoal', { ids: ids });
+      if (res.success) {
+        state.boot.soalList = (state.boot.soalList || []).filter(function (x) { return ids.indexOf(x.id_soal) === -1; });
+        state.boot.soalCount = state.boot.soalList.length;
+        selectedIds = {};
+        toast(ids.length + ' soal dihapus.');
+        syncKatDropdownAndChips();
+        updateBulkBar();
+        drawTable();
+      } else toast(res.message, 'err');
+    };
+
+    document.getElementById('btnMakePaketFromSel').onclick = function () {
+      var ids = Object.keys(selectedIds).filter(function (k) { return selectedIds[k]; });
+      if (!ids.length) return;
+      openPaketEditorModal(null, ids);
+    };
+
     document.getElementById('filterMapel').onchange = drawTable;
+    document.getElementById('filterKat').onchange = function () {
+      activeKatChip = document.getElementById('filterKat').value;
+      syncKatDropdownAndChips();
+      drawTable();
+    };
     document.getElementById('searchSoal').oninput = drawTable;
     document.getElementById('btnAddSoal').onclick = function () { openSoalEditorModal(null); };
     document.getElementById('btnImportSoal').onclick = openBulkImportSoalModal;
+    syncKatDropdownAndChips();
     drawTable();
   }
 
   function openSoalEditorModal(soal) {
     var s = soal || {
-      id_soal: '', mapel: 'Bahasa Indonesia', topik_kd: '', tingkat_kesulitan: 'Sedang',
+      id_soal: '', mapel: 'Bahasa Indonesia', kategori_paket: 'Try Out Bahasa Indonesia 1',
+      topik_kd: '', tingkat_kesulitan: 'Sedang',
       tipe_soal: 'PG', pertanyaan_html: '', url_gambar_drive: '',
       opsi_a: '', opsi_b: '', opsi_c: '', opsi_d: '', kunci_jawaban: 'A', bobot_skor: 1, pembahasan: ''
     };
+    var presets = getKategoriPresets();
     openModal(
       soal ? 'Edit Soal TKA' : 'Tambah Soal TKA Manual',
       '<form id="soalForm">' +
         '<div class="grid-2">' +
           '<div class="field"><label>Mata Pelajaran</label><select class="select" id="sfMapel"><option ' + (s.mapel === 'Bahasa Indonesia' ? 'selected' : '') + '>Bahasa Indonesia</option><option ' + (s.mapel === 'Matematika' ? 'selected' : '') + '>Matematika</option></select></div>' +
-          '<div class="field"><label>Tipe Soal</label><select class="select" id="sfTipe"><option value="PG" ' + (s.tipe_soal === 'PG' ? 'selected' : '') + '>PG (Pilihan Ganda)</option><option value="PG_Kompleks" ' + (s.tipe_soal === 'PG_Kompleks' ? 'selected' : '') + '>PG Kompleks (Multi Jawaban)</option><option value="Benar_Salah" ' + (s.tipe_soal === 'Benar_Salah' ? 'selected' : '') + '>Benar / Salah</option><option value="Isian_Singkat" ' + (s.tipe_soal === 'Isian_Singkat' ? 'selected' : '') + '>Isian Singkat</option></select></div>' +
+          '<div class="field"><label>Kategori / Grup Try Out &amp; Prediksi</label><input class="input" id="sfKat" list="katPresetList" value="' + esc(s.kategori_paket || 'Umum') + '" placeholder="Mis. Try Out Bahasa Indonesia 1">' +
+            '<datalist id="katPresetList">' + presets.map(function (p) { return '<option value="' + esc(p) + '">'; }).join('') + '</datalist>' +
+          '</div>' +
         '</div>' +
-        '<div class="grid-2">' +
+        '<div class="grid-3">' +
+          '<div class="field"><label>Tipe Soal</label><select class="select" id="sfTipe"><option value="PG" ' + (s.tipe_soal === 'PG' ? 'selected' : '') + '>PG (Pilihan Ganda)</option><option value="PG_Kompleks" ' + (s.tipe_soal === 'PG_Kompleks' ? 'selected' : '') + '>PG Kompleks (Multi)</option><option value="Benar_Salah" ' + (s.tipe_soal === 'Benar_Salah' ? 'selected' : '') + '>Benar / Salah</option><option value="Isian_Singkat" ' + (s.tipe_soal === 'Isian_Singkat' ? 'selected' : '') + '>Isian Singkat</option></select></div>' +
           '<div class="field"><label>Topik / KD</label><input class="input" id="sfTopik" value="' + esc(s.topik_kd) + '" placeholder="Mis. Ide Pokok / Pecahan"></div>' +
           '<div class="field"><label>Bobot Skor</label><input class="input" id="sfBobot" type="number" min="1" value="' + esc(s.bobot_skor || 1) + '"></div>' +
         '</div>' +
-        '<div class="field"><label>Pertanyaan</label><textarea class="textarea" id="sfTanya" required>' + esc(s.pertanyaan_html) + '</textarea></div>' +
-        '<div class="field"><label>Gambar Stimulus (Opsional — Unggah ke Google Drive)</label>' +
-          '<div class="row"><input class="input" id="sfGambarUrl" value="' + esc(s.url_gambar_drive) + '" placeholder="URL thumbnail Drive otomatis terisi saat unggah" style="flex:1">' +
+        '<div class="field"><label>Pertanyaan (Opsional jika sudah unggah gambar soal)</label><textarea class="textarea" id="sfTanya">' + esc(s.pertanyaan_html) + '</textarea></div>' +
+        '<div class="field"><label>Gambar Soal / Stimulus (Unggah ke Google Drive atau tempel link Drive)</label>' +
+          '<div class="row"><input class="input" id="sfGambarUrl" value="' + esc(s.url_gambar_drive) + '" placeholder="URL thumbnail / link Google Drive" style="flex:1">' +
           '<input type="file" id="sfGambarFile" accept="image/*" style="max-width:210px"></div>' +
+          '<div id="sfGambarPrev" class="mt-12">' + (s.url_gambar_drive ? '<img src="' + esc(s.url_gambar_drive) + '" style="max-height:110px;border-radius:10px;border:1px solid var(--border-color)">' : '') + '</div>' +
         '</div>' +
         '<div class="grid-2">' +
           '<div class="field"><label>Opsi A</label><input class="input" id="sfA" value="' + esc(s.opsi_a) + '"></div>' +
@@ -751,6 +921,7 @@
         var res = await ApiClient.call('uploadMediaSoal', { filename: file.name, mimeType: file.type, base64: reader.result });
         if (res.success) {
           document.getElementById('sfGambarUrl').value = res.data.url;
+          document.getElementById('sfGambarPrev').innerHTML = '<img src="' + esc(res.data.url) + '" style="max-height:110px;border-radius:10px;border:1px solid var(--border-color)">';
           toast('Gambar berhasil diunggah!');
         } else toast(res.message, 'err');
       };
@@ -762,6 +933,7 @@
       var payload = {
         id_soal: s.id_soal,
         mapel: document.getElementById('sfMapel').value,
+        kategori_paket: document.getElementById('sfKat').value.trim() || 'Umum',
         tipe_soal: document.getElementById('sfTipe').value,
         topik_kd: document.getElementById('sfTopik').value,
         bobot_skor: Number(document.getElementById('sfBobot').value || 1),
@@ -786,15 +958,39 @@
   function openBulkImportSoalModal() {
     var parsedRows = [];
     openModal(
-      'Impor Soal Massal (Excel, Word, PDF) + Pratinjau Validasi',
-      '<div class="row between mb-12">' +
-        '<select class="select" id="impDefMapel" style="max-width:220px"><option>Bahasa Indonesia</option><option>Matematika</option></select>' +
-        '<button class="btn btn-sm" id="btnDlTplSoal" type="button"><i data-lucide="download"></i> Unduh Template Excel</button>' +
+      'Impor Soal Massal (Try Out / Prediksi TKA & Soal Gambar)',
+      '<div class="grid-3 mb-12">' +
+        '<div class="field" style="margin-bottom:0"><label>Mata Pelajaran</label><select class="select" id="impDefMapel"><option>Bahasa Indonesia</option><option>Matematika</option></select></div>' +
+        '<div class="field" style="margin-bottom:0"><label>Pilih Seri Try Out / Prediksi</label><select class="select" id="impPresetJenis">' +
+          '<option value="Try Out 1">Try Out 1</option>' +
+          '<option value="Try Out 2">Try Out 2</option>' +
+          '<option value="Try Out 3">Try Out 3</option>' +
+          '<option value="Prediksi TKA 1">Prediksi TKA 1</option>' +
+          '<option value="Prediksi TKA 2">Prediksi TKA 2</option>' +
+          '<option value="Prediksi TKA 3">Prediksi TKA 3</option>' +
+          '<option value="Prediksi TKA 4">Prediksi TKA 4</option>' +
+          '<option value="Prediksi TKA 5">Prediksi TKA 5</option>' +
+          '<option value="Latihan">Latihan Soal</option>' +
+          '<option value="KUSTOM">Nama Kustom...</option>' +
+        '</select></div>' +
+        '<div class="field" style="margin-bottom:0"><label>Nama Grup / Paket Tujuan</label><input class="input" id="impNamaPaket" value="Try Out Bahasa Indonesia 1"></div>' +
       '</div>' +
-      '<div class="dropzone mb-16" id="impDropzone">' +
-        '<p style="margin:0 0 8px"><b>Pilih file .xlsx, .docx, atau .pdf</b></p>' +
-        '<p class="text-sm text-muted" style="margin:0 0 10px">Untuk Word/PDF gunakan format bernomor (1. Pertanyaan ... A. ... B. ... C. ... D. ... Kunci: B)</p>' +
-        '<input type="file" id="impSoalFile" accept=".xlsx,.xls,.csv,.docx,.pdf">' +
+      '<div class="row between mb-12">' +
+        '<label style="display:flex;align-items:center;gap:8px;font-weight:600;font-size:13px"><input type="checkbox" id="impAutoPaket" checked> Sekaligus buat / masukkan ke Paket Ujian dengan nama ini ' +
+          '<input class="input" id="impDurasi" type="number" min="10" value="60" style="width:72px;height:30px;display:inline-block"> mnt</label>' +
+        '<button class="btn btn-sm" id="btnDlTplSoal" type="button"><i data-lucide="download"></i> Template Excel</button>' +
+      '</div>' +
+      '<div class="grid-2 mb-16">' +
+        '<div class="dropzone" style="padding:14px">' +
+          '<p style="margin:0 0 6px"><b>1. File Dokumen Soal</b></p>' +
+          '<p class="text-sm text-muted" style="margin:0 0 8px">Excel (<code>.xlsx/.csv</code>), Word (<code>.docx</code> beserta gambar!), atau PDF</p>' +
+          '<input type="file" id="impSoalFile" accept=".xlsx,.xls,.csv,.docx,.pdf" style="max-width:100%">' +
+        '</div>' +
+        '<div class="dropzone" style="padding:14px">' +
+          '<p style="margin:0 0 6px"><b>2. Banyak Gambar Soal Sekaligus</b></p>' +
+          '<p class="text-sm text-muted" style="margin:0 0 8px">Pilih banyak foto/screenshot soal (<code>.jpg/.png/.webp</code>)</p>' +
+          '<input type="file" id="impImgFiles" accept="image/*" multiple style="max-width:100%">' +
+        '</div>' +
       '</div>' +
       '<div id="impPreviewArea"></div>',
       '<button class="btn" onclick="document.getElementById(\'modalCloseBtn\').click()">Tutup</button>' +
@@ -802,14 +998,55 @@
       true
     );
 
+    function syncAutoName() {
+      var preset = document.getElementById('impPresetJenis').value;
+      var mapel = document.getElementById('impDefMapel').value;
+      if (preset === 'KUSTOM') return;
+      var nama = preset.replace(/^(Try Out|Prediksi TKA|Latihan)\s*(\d*)$/, function (_, j, n) {
+        return j + ' ' + mapel + (n ? ' ' + n : '');
+      });
+      document.getElementById('impNamaPaket').value = nama;
+      if (parsedRows.length) {
+        parsedRows.forEach(function (r) {
+          r.data.mapel = mapel;
+          r.data.kategori_paket = nama;
+        });
+        drawPreview();
+      }
+    }
+
+    document.getElementById('impDefMapel').onchange = syncAutoName;
+    document.getElementById('impPresetJenis').onchange = syncAutoName;
+    document.getElementById('impNamaPaket').oninput = function () {
+      var val = this.value.trim() || 'Umum';
+      parsedRows.forEach(function (r) { r.data.kategori_paket = val; });
+    };
     document.getElementById('btnDlTplSoal').onclick = FileImporter.downloadTemplateSoal;
+
     document.getElementById('impSoalFile').onchange = async function (ev) {
       var file = ev.target.files[0];
       if (!file) return;
       var area = document.getElementById('impPreviewArea');
       area.innerHTML = '<div class="skeleton" style="height:120px"></div>';
       try {
-        parsedRows = await FileImporter.parseSoalFile(file, document.getElementById('impDefMapel').value);
+        var defMapel = document.getElementById('impDefMapel').value;
+        var defKat = document.getElementById('impNamaPaket').value.trim() || 'Umum';
+        parsedRows = await FileImporter.parseSoalFile(file, defMapel, defKat);
+        drawPreview();
+      } catch (err) {
+        area.innerHTML = '<div class="badge badge-bad">' + esc(err.message) + '</div>';
+      }
+    };
+
+    document.getElementById('impImgFiles').onchange = async function (ev) {
+      var files = ev.target.files;
+      if (!files || !files.length) return;
+      var area = document.getElementById('impPreviewArea');
+      area.innerHTML = '<div class="skeleton" style="height:120px"></div>';
+      try {
+        var defMapel = document.getElementById('impDefMapel').value;
+        var defKat = document.getElementById('impNamaPaket').value.trim() || 'Umum';
+        parsedRows = await FileImporter.parseImageFiles(files, defMapel, defKat);
         drawPreview();
       } catch (err) {
         area.innerHTML = '<div class="badge badge-bad">' + esc(err.message) + '</div>';
@@ -818,27 +1055,69 @@
 
     function drawPreview() {
       var area = document.getElementById('impPreviewArea');
+      if (!parsedRows.length) { area.innerHTML = ''; return; }
       var validCount = parsedRows.filter(function (r) { return r.valid; }).length;
       document.getElementById('btnSaveBatchSoal').disabled = validCount === 0;
 
       area.innerHTML =
-        '<div class="row between mb-12"><span class="badge badge-ok">Valid: ' + validCount + '</span><span class="badge badge-bad">Error: ' + (parsedRows.length - validCount) + '</span></div>' +
-        '<div class="tbl-wrap" style="max-height:320px"><table class="tbl"><thead><tr><th>#</th><th>Status</th><th>Mapel</th><th>Pertanyaan (bisa disunting)</th><th>Kunci</th></tr></thead><tbody>' +
+        '<div class="row between mb-12"><span class="badge badge-ok">Siap Disimpan: ' + validCount + '</span><span class="badge badge-bad">Perlu Kunci / Perbaikan: ' + (parsedRows.length - validCount) + '</span></div>' +
+        '<div class="tbl-wrap" style="max-height:330px"><table class="tbl"><thead><tr><th>#</th><th>Status</th><th>Gambar</th><th>Pertanyaan</th><th>Tipe</th><th>Kunci Jawaban</th></tr></thead><tbody>' +
         parsedRows.map(function (r, idx) {
+          var imgSrc = r.data._imageBase64 || r.data.url_gambar_drive;
+          var keyBtns = (r.data.tipe_soal === 'PG' || r.data.tipe_soal === 'Benar_Salah')
+            ? '<div class="key-pill-group">' +
+                (r.data.tipe_soal === 'Benar_Salah' ? ['A', 'B'] : ['A', 'B', 'C', 'D']).map(function (k) {
+                  return '<button type="button" class="key-pill ' + (r.data.kunci_jawaban === k ? 'selected' : '') + '" data-imp-kpill="' + idx + '" data-kval="' + k + '">' + k + '</button>';
+                }).join('') +
+              '</div>'
+            : '<input class="input" style="height:30px;width:82px" data-imp-k="' + idx + '" value="' + esc(r.data.kunci_jawaban) + '" placeholder="A,C / teks">';
+
           return '<tr style="background:' + (r.valid ? '' : 'var(--bad-bg)') + '">' +
             '<td>' + r.rowNum + '</td>' +
             '<td>' + (r.valid ? '<span class="badge badge-ok">Valid</span>' : '<span class="badge badge-bad">' + esc(r.errors.join(', ')) + '</span>') + '</td>' +
-            '<td>' + esc(r.data.mapel) + '</td>' +
-            '<td><input class="input" style="height:32px" data-imp-q="' + idx + '" value="' + esc(r.data.pertanyaan_html) + '"></td>' +
-            '<td><input class="input" style="height:32px;width:72px" data-imp-k="' + idx + '" value="' + esc(r.data.kunci_jawaban) + '"></td>' +
+            '<td>' +
+              (imgSrc ? '<img src="' + esc(imgSrc) + '" class="img-thumb-preview" style="margin-bottom:4px" data-zoom-imp="' + idx + '">' : '') +
+              '<label class="btn btn-sm" style="height:26px;font-size:11px;padding:0 8px">' + (imgSrc ? 'Ganti' : '+ Gambar') + '<input type="file" accept="image/*" hidden data-imp-img="' + idx + '"></label>' +
+            '</td>' +
+            '<td><input class="input" style="height:32px;min-width:190px" data-imp-q="' + idx + '" value="' + esc(r.data.pertanyaan_html) + '"></td>' +
+            '<td><select class="select" style="height:32px;width:120px" data-imp-t="' + idx + '">' +
+              ['PG', 'PG_Kompleks', 'Benar_Salah', 'Isian_Singkat'].map(function (tp) {
+                return '<option value="' + tp + '" ' + (r.data.tipe_soal === tp ? 'selected' : '') + '>' + tp + '</option>';
+              }).join('') +
+            '</select></td>' +
+            '<td>' + keyBtns + '</td>' +
           '</tr>';
         }).join('') +
         '</tbody></table></div>';
 
+      area.querySelectorAll('[data-zoom-imp]').forEach(function (img) {
+        img.onclick = function () {
+          var row = parsedRows[Number(img.getAttribute('data-zoom-imp'))].data;
+          openImageLightbox(row._imageBase64 || row.url_gambar_drive, 'Pratinjau Gambar Soal #' + (Number(img.getAttribute('data-zoom-imp')) + 1));
+        };
+      });
+      area.querySelectorAll('[data-imp-img]').forEach(function (inp) {
+        inp.onchange = async function (ev) {
+          var f = ev.target.files[0]; if (!f) return;
+          var i = Number(inp.getAttribute('data-imp-img'));
+          parsedRows[i].data._imageBase64 = await FileImporter.readFileAsDataUrl(f);
+          parsedRows[i].data._imageMime = f.type || 'image/png';
+          parsedRows[i].data._imageName = f.name;
+          if (!parsedRows[i].data.pertanyaan_html) parsedRows[i].data.pertanyaan_html = 'Perhatikan gambar soal berikut!';
+          revalidate(i);
+        };
+      });
       area.querySelectorAll('[data-imp-q]').forEach(function (inp) {
         inp.onchange = function () {
           var i = Number(inp.getAttribute('data-imp-q'));
           parsedRows[i].data.pertanyaan_html = inp.value;
+          revalidate(i);
+        };
+      });
+      area.querySelectorAll('[data-imp-t]').forEach(function (sel) {
+        sel.onchange = function () {
+          var i = Number(sel.getAttribute('data-imp-t'));
+          parsedRows[i].data.tipe_soal = sel.value;
           revalidate(i);
         };
       });
@@ -849,26 +1128,66 @@
           revalidate(i);
         };
       });
+      area.querySelectorAll('[data-imp-kpill]').forEach(function (btn) {
+        btn.onclick = function () {
+          var i = Number(btn.getAttribute('data-imp-kpill'));
+          parsedRows[i].data.kunci_jawaban = btn.getAttribute('data-kval');
+          revalidate(i);
+        };
+      });
     }
 
     function revalidate(i) {
-      var d = parsedRows[i].data;
-      var errs = [];
-      if (!String(d.pertanyaan_html || '').trim()) errs.push('Pertanyaan kosong');
-      if (!String(d.kunci_jawaban || '').trim()) errs.push('Kunci kosong');
-      parsedRows[i].errors = errs;
-      parsedRows[i].valid = errs.length === 0;
+      parsedRows[i] = FileImporter.validateSoalRow(parsedRows[i].data, i);
       drawPreview();
     }
 
     document.getElementById('btnSaveBatchSoal').onclick = async function () {
-      var validItems = parsedRows.filter(function (r) { return r.valid; }).map(function (r) { return r.data; });
+      var validItems = parsedRows.filter(function (r) { return r.valid; }).map(function (r) { return Object.assign({}, r.data); });
       if (!validItems.length) return;
       var btn = document.getElementById('btnSaveBatchSoal');
       btn.disabled = true;
-      btn.textContent = 'Menyimpan...';
-      var res = await ApiClient.call('importSoalBatch', { soalList: validItems });
-      if (!res.success) { toast(res.message, 'err'); btn.disabled = false; return; }
+
+      // Upload gambar yang masih berbentuk base64 (dari Word .docx / unggah gambar massal) ke Drive
+      var needUpload = validItems.filter(function (it) { return it._imageBase64 && !it.url_gambar_drive; });
+      if (needUpload.length) {
+        var doneUp = 0;
+        for (var i = 0; i < needUpload.length; i += 3) {
+          var batch = needUpload.slice(i, i + 3);
+          btn.textContent = 'Mengunggah gambar ' + Math.min(doneUp + batch.length, needUpload.length) + '/' + needUpload.length + '...';
+          await Promise.all(batch.map(async function (item) {
+            var up = await ApiClient.call('uploadMediaSoal', {
+              filename: item._imageName || ('soal_' + Date.now() + '.png'),
+              mimeType: item._imageMime || 'image/png',
+              base64: item._imageBase64
+            });
+            if (up.success && up.data && up.data.url) {
+              item.url_gambar_drive = up.data.url;
+            }
+          }));
+          doneUp += batch.length;
+        }
+      }
+
+      // Bersihkan field sementara base64 sebelum kirim ke importSoalBatch
+      var cleanList = validItems.map(function (it) {
+        delete it._imageBase64;
+        delete it._imageMime;
+        delete it._imageName;
+        return it;
+      });
+
+      btn.textContent = 'Menyimpan soal...';
+      var namaKat = document.getElementById('impNamaPaket').value.trim() || 'Umum';
+      var res = await ApiClient.call('importSoalBatch', {
+        soalList: cleanList,
+        defaultMapel: document.getElementById('impDefMapel').value,
+        kategori_paket: namaKat,
+        autoCreatePaket: document.getElementById('impAutoPaket').checked,
+        namaPaket: namaKat,
+        durasiMenit: Number(document.getElementById('impDurasi').value || 60)
+      });
+      if (!res.success) { toast(res.message, 'err'); btn.disabled = false; btn.textContent = 'Simpan Soal Valid ke Bank Soal'; return; }
       closeModal();
       toast(res.message);
       await refreshBoot(true);
@@ -883,7 +1202,7 @@
     var pakets = state.boot.pakets || [];
     c.innerHTML =
       '<div class="card mb-20"><div class="row between">' +
-        '<div><h3 style="font-size:18px">Paket &amp; Jadwal Ujian TKA</h3><p class="text-sm text-muted" style="margin:2px 0 0">Susun paket tryout/evaluasi, durasi, acak soal, dan kebijakan publikasi nilai.</p></div>' +
+        '<div><h3 style="font-size:18px">Paket &amp; Jadwal Ujian TKA</h3><p class="text-sm text-muted" style="margin:2px 0 0">Susun paket tryout/prediksi, durasi, acak soal, dan kebijakan publikasi nilai.</p></div>' +
         '<button class="btn btn-primary" id="btnAddPaket"><i data-lucide="plus"></i> Buat Paket Ujian</button>' +
       '</div></div>' +
       '<div class="card">' +
@@ -922,22 +1241,30 @@
     });
   }
 
-  function openPaketEditorModal(paket) {
+  function openPaketEditorModal(paket, preselectedIds) {
     var defDur = (getSettings().durasi_default_menit) || 60;
     var p = paket || {
       id_paket: '', nama_paket: '', mapel: 'Bahasa Indonesia', daftar_id_soal_json: '[]',
       durasi_menit: defDur, jadwal_mulai: '', jadwal_selesai: '', token_ujian: '',
       acak_soal: true, acak_opsi: false, tampilkan_nilai: true, tampilkan_pembahasan: false, status_paket: 'Aktif'
     };
-    var selectedIds = [];
-    try { selectedIds = Array.isArray(p.daftar_id_soal_json) ? p.daftar_id_soal_json : JSON.parse(p.daftar_id_soal_json || '[]'); } catch (e) {}
+    var selectedMap = {};
+    var initialArr = Array.isArray(preselectedIds) ? preselectedIds : [];
+    try {
+      if (!initialArr.length) initialArr = Array.isArray(p.daftar_id_soal_json) ? p.daftar_id_soal_json : JSON.parse(p.daftar_id_soal_json || '[]');
+    } catch (e) {}
+    initialArr.forEach(function (id) { selectedMap[id] = true; });
+
     var allSoal = state.boot.soalList || [];
+    var katSet = {};
+    allSoal.forEach(function (s) { katSet[String(s.kategori_paket || 'Umum').trim() || 'Umum'] = true; });
+    var katOpts = Object.keys(katSet).sort();
 
     openModal(
       paket ? 'Edit Paket Ujian' : 'Buat Paket Ujian Baru',
       '<form id="pktForm">' +
         '<div class="grid-2">' +
-          '<div class="field"><label>Nama Paket Ujian</label><input class="input" id="pkNama" value="' + esc(p.nama_paket) + '" required></div>' +
+          '<div class="field"><label>Nama Paket Ujian</label><input class="input" id="pkNama" value="' + esc(p.nama_paket) + '" placeholder="Mis. Try Out Bahasa Indonesia 1" required></div>' +
           '<div class="field"><label>Mata Pelajaran</label><select class="select" id="pkMapel"><option ' + (p.mapel === 'Bahasa Indonesia' ? 'selected' : '') + '>Bahasa Indonesia</option><option ' + (p.mapel === 'Matematika' ? 'selected' : '') + '>Matematika</option></select></div>' +
           '<div class="field"><label>Durasi (Menit)</label><input class="input" id="pkDur" type="number" min="5" value="' + esc(p.durasi_menit) + '"></div>' +
           '<div class="field"><label>Status Paket</label><select class="select" id="pkStatus"><option ' + (p.status_paket === 'Aktif' ? 'selected' : '') + '>Aktif</option><option ' + (p.status_paket === 'Terjadwal' ? 'selected' : '') + '>Terjadwal</option><option ' + (p.status_paket === 'Draft' ? 'selected' : '') + '>Draft</option><option ' + (p.status_paket === 'Selesai' ? 'selected' : '') + '>Selesai</option></select></div>' +
@@ -949,16 +1276,18 @@
           '<label><input type="checkbox" id="pkAcakOpsi" ' + (p.acak_opsi ? 'checked' : '') + '> Acak Opsi Jawaban</label>' +
           '<label><input type="checkbox" id="pkTampilNilai" ' + (p.tampilkan_nilai ? 'checked' : '') + '> Tampilkan Nilai ke Siswa</label>' +
         '</div>' +
-        '<div class="field"><label>Pilih Soal dari Bank Soal</label>' +
-          '<div style="max-height:220px;overflow:auto;border:1px solid var(--border-color);border-radius:10px;padding:10px" id="pkSoalChecklist">' +
-            allSoal.map(function (s) {
-              var chk = selectedIds.indexOf(s.id_soal) > -1 ? 'checked' : '';
-              return '<label style="display:flex;gap:8px;padding:6px 4px;border-bottom:1px solid var(--border-color);cursor:pointer">' +
-                '<input type="checkbox" class="pk-soal-chk" value="' + esc(s.id_soal) + '" ' + chk + '>' +
-                '<span><span class="badge ' + (s.mapel === 'Matematika' ? 'badge-ok' : 'badge-info') + '">' + esc(s.mapel) + '</span> ' + esc(String(s.pertanyaan_html).replace(/<[^>]+>/g, '').slice(0, 90)) + '</span>' +
-              '</label>';
-            }).join('') +
+        '<div class="field">' +
+          '<div class="row between mb-12">' +
+            '<label style="margin:0">Pilih Soal dari Bank Soal (<span id="pkSelCnt">0</span> dipilih)</label>' +
+            '<div class="row">' +
+              '<select class="select" id="pkFilterKat" style="height:32px;max-width:220px"><option value="">Semua Grup / Try Out</option>' +
+                katOpts.map(function (k) { return '<option value="' + esc(k) + '">' + esc(k) + '</option>'; }).join('') +
+              '</select>' +
+              '<button type="button" class="btn btn-sm" id="pkSelectAllVis">Pilih Semua Tampil</button>' +
+              '<button type="button" class="btn btn-sm" id="pkClearSel">Bersihkan</button>' +
+            '</div>' +
           '</div>' +
+          '<div style="max-height:220px;overflow:auto;border:1px solid var(--border-color);border-radius:10px;padding:10px" id="pkSoalChecklist"></div>' +
         '</div>' +
         '<button class="btn btn-primary" type="submit" style="width:100%">Simpan Paket Ujian</button>' +
       '</form>',
@@ -966,9 +1295,49 @@
       true
     );
 
+    function drawChecklist() {
+      var katF = document.getElementById('pkFilterKat').value;
+      var vis = allSoal.filter(function (s) {
+        return !katF || (String(s.kategori_paket || 'Umum').trim() || 'Umum') === katF;
+      });
+      var box = document.getElementById('pkSoalChecklist');
+      box.innerHTML = vis.map(function (s) {
+        var chk = selectedMap[s.id_soal] ? 'checked' : '';
+        var kat = String(s.kategori_paket || 'Umum').trim() || 'Umum';
+        return '<label style="display:flex;gap:8px;padding:6px 4px;border-bottom:1px solid var(--border-color);cursor:pointer">' +
+          '<input type="checkbox" class="pk-soal-chk" value="' + esc(s.id_soal) + '" ' + chk + '>' +
+          '<span><span class="badge ' + (s.mapel === 'Matematika' ? 'badge-ok' : 'badge-info') + '">' + esc(s.mapel) + '</span> <span class="badge badge-draft">' + esc(kat) + '</span> ' +
+          (s.url_gambar_drive ? '🖼️ ' : '') + esc(String(s.pertanyaan_html).replace(/<[^>]+>/g, '').slice(0, 80)) + '</span>' +
+        '</label>';
+      }).join('');
+      box.querySelectorAll('.pk-soal-chk').forEach(function (cb) {
+        cb.onchange = function () { selectedMap[cb.value] = cb.checked; updateCnt(); };
+      });
+      updateCnt();
+    }
+
+    function updateCnt() {
+      var n = Object.keys(selectedMap).filter(function (k) { return selectedMap[k]; }).length;
+      document.getElementById('pkSelCnt').textContent = n;
+    }
+
+    document.getElementById('pkFilterKat').onchange = drawChecklist;
+    document.getElementById('pkSelectAllVis').onclick = function () {
+      document.querySelectorAll('#pkSoalChecklist .pk-soal-chk').forEach(function (cb) {
+        cb.checked = true;
+        selectedMap[cb.value] = true;
+      });
+      updateCnt();
+    };
+    document.getElementById('pkClearSel').onclick = function () {
+      selectedMap = {};
+      drawChecklist();
+    };
+    drawChecklist();
+
     document.getElementById('pktForm').onsubmit = async function (e) {
       e.preventDefault();
-      var chosen = Array.from(document.querySelectorAll('.pk-soal-chk:checked')).map(function (x) { return x.value; });
+      var chosen = Object.keys(selectedMap).filter(function (k) { return selectedMap[k]; });
       if (!chosen.length) { toast('Pilih minimal 1 soal.', 'warn'); return; }
       var res = await ApiClient.call('savePaketUjian', {
         id_paket: p.id_paket,
@@ -2277,7 +2646,7 @@
       title,
       '<form id="secConfForm">' +
         '<div class="badge badge-bad mb-16" style="padding:10px 14px;border-radius:10px;white-space:normal;display:flex">Tindakan ini akan menimpa atau menghapus data. Masukkan sandi admin dan ketikkan frasa konfirmasi.</div>' +
-        '<div class="field"><label>Kata Sandi Admin Anda</label><input class="input" id="scPass" type="password" required></div>' +
+        renderPasswordField('scPass', 'Kata Sandi Admin Anda', 'Masukkan sandi admin', 'required') +
         '<div class="field"><label>Ketik: <code>' + esc(requiredPhrase) + '</code></label><input class="input" id="scPhrase" required></div>' +
         '<button class="btn btn-danger" type="submit" style="width:100%">Konfirmasi &amp; Jalankan</button>' +
       '</form>',
@@ -2349,13 +2718,15 @@
         '</div>' +
         '<div class="card"><h3 class="mb-12">Ubah Kata Sandi Mandiri</h3>' +
           '<form id="ownPassForm">' +
-            '<div class="field"><label>Kata Sandi Saat Ini</label><input class="input" id="opOld" type="password" required></div>' +
-            '<div class="field"><label>Kata Sandi Baru (min. 6 karakter)</label><input class="input" id="opNew1" type="password" minlength="6" required></div>' +
-            '<div class="field"><label>Ulangi Kata Sandi Baru</label><input class="input" id="opNew2" type="password" minlength="6" required></div>' +
+            renderPasswordField('opOld', 'Kata Sandi Saat Ini', 'Masukkan sandi saat ini', 'required') +
+            renderPasswordField('opNew1', 'Kata Sandi Baru (min. 6 karakter)', 'Minimal 6 karakter', 'minlength="6" required') +
+            renderPasswordField('opNew2', 'Ulangi Kata Sandi Baru', 'Ketik ulang kata sandi baru', 'minlength="6" required') +
             '<button class="btn btn-primary" type="submit">Perbarui Kata Sandi</button>' +
           '</form>' +
         '</div>' +
       '</div>';
+
+    bindPasswordToggles(c);
 
     document.getElementById('ownPassForm').onsubmit = async function (e) {
       e.preventDefault();
