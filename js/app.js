@@ -1203,7 +1203,7 @@
             '<div class="empty-state" style="padding:32px 16px">' +
               '<div class="empty-icon"><i data-lucide="book-open"></i></div>' +
               '<h3>Paket Ini Belum Memiliki Soal</h3>' +
-              '<p>Klik <b>+ Tambah Soal</b> untuk menulis soal satu per satu, atau klik <b>Import Soal</b> untuk mengunggah template Excel soal (langsung mendukung unggah/tempel gambar).</p>' +
+              '<p>Klik <b>+ Tambah Soal</b> untuk menulis soal satu per satu, atau klik <b>Import Soal</b> untuk mengunggah file Word (<code>.docx</code>) atau Excel (<code>.xlsx</code>) soal lengkap dengan gambar pertanyaan &amp; opsi A–D.</p>' +
             '</div>';
           refreshIcons();
           return;
@@ -1295,7 +1295,37 @@
       var impSoalBtn = document.getElementById('btnImportSoalPaket');
       if (impSoalBtn) impSoalBtn.onclick = function () { openBulkImportSoalModal(curP); };
       var dlTplPktBtn = document.getElementById('btnDlTplPaket');
-      if (dlTplPktBtn) dlTplPktBtn.onclick = function () { FileImporter.downloadTemplateSoal(curP.mapel, curP.nama_paket); };
+      if (dlTplPktBtn) dlTplPktBtn.onclick = function () {
+        openModal(
+          'Unduh Template Soal — ' + curP.nama_paket,
+          '<div class="text-sm text-muted mb-16">Pilih format template yang paling nyaman untuk menyusun soal paket <b>' + esc(curP.nama_paket) + '</b> (' + esc(curP.mapel) + '):</div>' +
+          '<div class="stack" style="gap:10px">' +
+            '<button class="btn btn-primary" id="btnChooseTplDocx" type="button" style="justify-content:flex-start;padding:14px 16px;height:auto;text-align:left">' +
+              '<i data-lucide="file-text"></i>' +
+              '<div><div><b>Template Word (.docx) — Disarankan untuk Soal Bergambar</b></div><div class="text-xs" style="opacity:0.9;font-weight:400">Copy-paste gambar langsung ke sel Pertanyaan maupun Opsi A–D, dijamin terbaca 100%.</div></div>' +
+            '</button>' +
+            '<button class="btn" id="btnChooseTplXlsx" type="button" style="justify-content:flex-start;padding:14px 16px;height:auto;text-align:left">' +
+              '<i data-lucide="file-spreadsheet"></i>' +
+              '<div><div><b>Template Excel (.xlsx)</b></div><div class="text-xs text-muted" style="font-weight:400">Cocok untuk soal teks atau gambar lewat Insert &rarr; Pictures / Place in Cell / WPS DISPIMG.</div></div>' +
+            '</button>' +
+          '</div>',
+          '<button class="btn" onclick="document.getElementById(\'modalCloseBtn\').click()">Tutup</button>',
+          false
+        );
+        refreshIcons();
+        var btnD = document.getElementById('btnChooseTplDocx');
+        var btnX = document.getElementById('btnChooseTplXlsx');
+        if (btnD) btnD.onclick = function () {
+          document.getElementById('modalCloseBtn').click();
+          Promise.resolve(FileImporter.downloadTemplateSoalDocx(curP.mapel, curP.nama_paket)).catch(function (err) {
+            toast((err && err.message) || 'Gagal membuat template Word (.docx).', 'err');
+          });
+        };
+        if (btnX) btnX.onclick = function () {
+          document.getElementById('modalCloseBtn').click();
+          FileImporter.downloadTemplateSoal(curP.mapel, curP.nama_paket);
+        };
+      };
       drawSoalCards();
     } else if (isGuruRole) {
       // Tab 2 khusus Guru: Jadwal, Token & Aturan Sekolah
@@ -1709,17 +1739,22 @@
     var defKat = targetPaket ? targetPaket.nama_paket : 'Umum';
 
     openModal(
-      'Import Soal Excel → ' + defKat,
+      'Import Soal (Word .docx / Excel) → ' + defKat,
       '<div class="row between mb-12" style="gap:8px;flex-wrap:wrap">' +
         '<span class="badge badge-info" style="padding:8px 12px;border-radius:10px">Paket Tujuan: <b>' + esc(defKat) + '</b> (' + esc(defMapel) + ')</span>' +
-        '<button class="btn btn-primary btn-sm" id="btnDlTplSoal" type="button"><i data-lucide="download"></i> Unduh Template Excel (.xlsx)</button>' +
+        '<div class="row" style="gap:6px;flex-wrap:wrap">' +
+          '<button class="btn btn-primary btn-sm" id="btnDlTplDocx" type="button"><i data-lucide="download"></i> Template Word (.docx)</button>' +
+          '<button class="btn btn-sm" id="btnDlTplSoal" type="button"><i data-lucide="download"></i> Template Excel (.xlsx)</button>' +
+        '</div>' +
       '</div>' +
-      '<div class="text-sm text-muted mb-12" style="padding:10px 12px;border-radius:10px;background:var(--bg-subtle)">' +
-        '<b>Langsung Insert Gambar di Excel!</b> Sisipkan gambar (<code>Insert &rarr; Pictures</code>) tepat di kolom <code>Gambar_Soal</code> atau <code>Gambar_Opsi_A..D</code> (atau langsung di kolom <code>Opsi_A..D</code>) pada baris soalnya. Saat file <code>.xlsx</code> diunggah, gambar otomatis terekstrak ke pratinjau tanpa perlu link.' +
+      '<div class="text-sm text-muted mb-12" style="padding:10px 12px;border-radius:10px;background:var(--bg-subtle);line-height:1.55">' +
+        '<b>Mendukung Word (.docx) &amp; Excel (.xlsx) Bergambar!</b><br>' +
+        '&bull; <b>Word (.docx):</b> Gunakan <i>Template Word (.docx)</i> berbentuk tabel <b>atau</b> format naskah bernomor (<code>1. ... A. ... B. ... Kunci: ...</code>). Gambar yang ditempel di pertanyaan maupun opsi A–D otomatis masuk ke pratinjau! (File <code>.doc</code> lama simpan dulu sebagai <code>.docx</code>).<br>' +
+        '&bull; <b>Excel (.xlsx):</b> Sisipkan gambar (<code>Insert &rarr; Pictures</code> / <i>Place in Cell</i> / WPS <code>DISPIMG</code>) tepat di kolom <code>Gambar_Soal</code> atau <code>Gambar_Opsi_A..D</code> pada baris soalnya.' +
       '</div>' +
       '<div class="dropzone mb-16" style="padding:16px">' +
-        '<p style="margin:0 0 6px"><b>Pilih File Excel Soal (<code>.xlsx</code>, <code>.xls</code>, atau <code>.csv</code>)</b></p>' +
-        '<input type="file" id="impSoalFile" accept=".xlsx,.xls,.csv" style="max-width:100%">' +
+        '<p style="margin:0 0 6px"><b>Pilih File Word (<code>.docx</code>) atau Excel (<code>.xlsx</code>, <code>.xls</code>, <code>.csv</code>)</b></p>' +
+        '<input type="file" id="impSoalFile" accept=".docx,.xlsx,.xls,.csv" style="max-width:100%">' +
       '</div>' +
       '<div id="impPreviewArea"></div>',
       '<button class="btn" onclick="document.getElementById(\'modalCloseBtn\').click()">Tutup</button>' +
@@ -1727,6 +1762,11 @@
       true
     );
 
+    document.getElementById('btnDlTplDocx').onclick = function () {
+      Promise.resolve(FileImporter.downloadTemplateSoalDocx(defMapel, defKat)).catch(function (err) {
+        toast((err && err.message) || 'Gagal membuat template Word (.docx).', 'err');
+      });
+    };
     document.getElementById('btnDlTplSoal').onclick = function () {
       FileImporter.downloadTemplateSoal(defMapel, defKat);
     };
@@ -4125,7 +4165,7 @@
         stepCard(4, 'Kerjakan Ulang &amp; Lihat Hasil Nilai', 'Setelah klik <b>Selesai &amp; Kumpulkan</b>, jika Guru mengizinkan latihan ulang maka tombol <b>Kerjakan Ulang</b> akan tersedia. Cek riwayat nilai di menu <b>Hasil Nilai</b> dan isi <b>Survei Lingkungan</b>.', 'laporan', 'Lihat Hasil Nilai');
     } else {
       bodyHtml =
-        stepCard(1, 'Susun Paket Try Out &amp; Prediksi TKA Pusat', 'Buka menu <b>Paket &amp; Soal Ujian</b>, klik <b>+ Buat Paket Baru</b> (Try Out 1–3 / Prediksi TKA 1–5), lalu input manual atau impor massal soal menggunakan <b>Template Excel (.xlsx)</b> lengkap dengan unggah atau tempel gambar (<code>Ctrl + V</code>).', 'paket_ujian', 'Kelola Paket Pusat') +
+        stepCard(1, 'Susun Paket Try Out &amp; Prediksi TKA Pusat', 'Buka menu <b>Paket &amp; Soal Ujian</b>, klik <b>+ Buat Paket Baru</b> (Try Out 1–3 / Prediksi TKA 1–5), lalu input manual atau impor massal soal menggunakan <b>Template Word (.docx)</b> (paling mudah untuk soal &amp; opsi A–D bergambar) atau <b>Template Excel (.xlsx)</b> serta tempel gambar langsung (<code>Ctrl + V</code>).', 'paket_ujian', 'Kelola Paket Pusat') +
         stepCard(2, 'Daftarkan Sekolah Pembeli &amp; Akun Guru', 'Buka <b>Pengaturan &amp; Branding &rarr; B. Akun &amp; Keamanan</b> lalu tambah akun <b>Guru</b> dengan nama sekolahnya. Setiap sekolah otomatis terisolasi (siswa dan jadwal hanya terlihat di sekolah tersebut).', 'pengaturan', 'Kelola Akun') +
         stepCard(3, 'Pantau Sekolah Nasional, Survei &amp; Backup', 'Gunakan <b>Monitoring Ujian</b> untuk memantau sesi per sekolah atau nasional, kelola <b>Survei Lingkungan Belajar</b>, dan lakukan pencadangan berkala di tab <b>F. Backup &amp; Pemulihan</b>.', 'proktor', 'Monitoring Nasional');
     }
