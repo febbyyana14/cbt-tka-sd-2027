@@ -37,6 +37,7 @@
       justSavedBanner: '',
       previewDevice: 'desktop'
     },
+    brandDraft: null,
     exam: null,          // State ujian aktif siswa
     surveyRun: null,     // State pengisian survei aktif
     chartInstances: {},
@@ -297,12 +298,34 @@
     if (state.autosaveTimer) { clearInterval(state.autosaveTimer); state.autosaveTimer = null; }
   }
 
+  function hasUnsavedBrandChanges() {
+    return !!(state.activeRoute === 'pengaturan' &&
+      state.subTab.pengaturan === 'branding' &&
+      state.brandDraft &&
+      (state.brandDraft.dirty || state.brandDraft.isSaving || (state.brandDraft.failedItems && state.brandDraft.failedItems.length > 0)));
+  }
+
+  function confirmLeaveUnsaved() {
+    if (!hasUnsavedBrandChanges()) return true;
+    var ok = confirm('Anda memiliki perubahan Identitas & Branding yang belum tersimpan atau masih tertunda.\nTinggalkan halaman tanpa menyimpannya?');
+    if (ok) {
+      state.brandDraft = null;
+    }
+    return ok;
+  }
+
   // ============================================
   // INITIALISASI APLIKASI (INSTANT BOOT + SWR)
   // ============================================
   async function initApp() {
     window.addEventListener('mousemove', function () { state.lastActivityTs = Date.now(); }, { passive: true });
     window.addEventListener('keydown', function () { state.lastActivityTs = Date.now(); }, { passive: true });
+    window.addEventListener('beforeunload', function (e) {
+      if (hasUnsavedBrandChanges()) {
+        e.preventDefault();
+        e.returnValue = '';
+      }
+    });
 
     var token = ApiClient.getToken();
     if (!token) {
@@ -343,7 +366,7 @@
     state.boot = res.data;
     ApiClient.setBootCache(res.data);
     applyBranding();
-    if (!state.exam && !state.surveyRun) {
+    if (!state.exam && !state.surveyRun && !(silent && hasUnsavedBrandChanges())) {
       renderAppShell();
     }
     return true;
@@ -713,11 +736,17 @@
       if (bd) bd.classList.remove('open');
     }
 
-    // Binding Navigasi Instan (0 ms)
+    // Binding Navigasi Instan (0 ms) + Guard Perubahan Belum Disimpan
     root.querySelectorAll('[data-route]').forEach(function (btn) {
       var triggerNav = function () {
+        var nextRoute = btn.getAttribute('data-route');
+        if (nextRoute === state.activeRoute && hasUnsavedBrandChanges()) {
+          closeMobileDrawer();
+          return;
+        }
+        if (nextRoute !== state.activeRoute && !confirmLeaveUnsaved()) return;
         hideSbTooltip();
-        state.activeRoute = btn.getAttribute('data-route');
+        state.activeRoute = nextRoute;
         closeMobileDrawer();
         renderAppShell();
       };
@@ -741,16 +770,19 @@
       if (bd) bd.classList.toggle('open');
     };
     document.getElementById('helpBtn').onclick = function () {
+      if (state.activeRoute !== 'panduan' && !confirmLeaveUnsaved()) return;
       state.activeRoute = 'panduan';
       renderAppShell();
     };
     document.getElementById('themeToggleBtn').onclick = toggleThemeMode;
     document.getElementById('notifBtn').onclick = showNotificationsModal;
     document.getElementById('logoutBtn').onclick = async function () {
+      if (!confirmLeaveUnsaved()) return;
       await ApiClient.call('logout', {});
       ApiClient.setToken('');
       ApiClient.setBootCache(null);
       state.boot = null;
+      state.brandDraft = null;
       renderLoginScreen();
     };
 
@@ -787,6 +819,7 @@
     var goResetBtn = document.getElementById('btnNotifGoReset');
     if (goResetBtn) {
       goResetBtn.onclick = function () {
+        if (!confirmLeaveUnsaved()) return;
         closeModal();
         if (user.role === 'Guru') {
           state.activeRoute = 'kelola_siswa';
@@ -5135,6 +5168,193 @@
   // ============================================
   // HALAMAN 9: PENGATURAN SISTEM & BRANDING (A–G + MIGRASI)
   // ============================================
+  var BRAND_DEFAULTS = {
+    nama_aplikasi: 'CBT TKA SD 2027',
+    nama_website: 'Portal Evaluasi & Survei SD',
+    deskripsi_aplikasi: 'Computer Based Test Tes Kemampuan Akademik & Survei Lingkungan Belajar Sekolah Dasar',
+    identitas_sekolah: 'SD Negeri Nusantara 01',
+    warna_utama: '#0F275C',
+    warna_aksen: '#2563EB',
+    mode_tampilan: 'light',
+    teks_footer: '© 2027 CBT TKA SD • Sistem Evaluasi Digital Sekolah Dasar'
+  };
+
+  var BRAND_PRESETS = [
+    { id: 'ruang-adyna', label: 'RUANG ADYNA', primary: '#0F275C', accent: '#2563EB' },
+    { id: 'indigo-edu', label: 'Indigo Akademik', primary: '#1E1B4B', accent: '#4F46E5' },
+    { id: 'emerald-sch', label: 'Emerald Hijau', primary: '#064E3B', accent: '#059669' },
+    { id: 'slate-pro', label: 'Slate Modern', primary: '#0F172A', accent: '#0284C7' },
+    { id: 'crimson-bold', label: 'Crimson Tegas', primary: '#7F1D1D', accent: '#DC2626' },
+    { id: 'teal-calm', label: 'Teal Tenang', primary: '#134E4A', accent: '#0D9488' }
+  ];
+
+  var BRAND_ASSET_KEYS = ['logo_aplikasi_url', 'logo_sekolah_url', 'favicon_url'];
+
+  var BRAND_ASSET_SPECS = {
+    logo_aplikasi_url: {
+      label: 'Logo Aplikasi',
+      hint: 'Muncul di sidebar kiri & halaman login.',
+      accept: '.png,.jpg,.jpeg,.webp,image/png,image/jpeg,image/webp',
+      mimes: ['image/png', 'image/jpeg', 'image/webp'],
+      exts: ['.png', '.jpg', '.jpeg', '.webp'],
+      maxBytes: 2 * 1024 * 1024,
+      maxLabel: '2 MB',
+      formatLabel: 'PNG, JPG, WEBP',
+      recLabel: 'Rekomendasi 1:1 / transparan'
+    },
+    logo_sekolah_url: {
+      label: 'Logo Sekolah',
+      hint: 'Muncul pada kop laporan & pratinjau sekolah.',
+      accept: '.png,.jpg,.jpeg,.webp,image/png,image/jpeg,image/webp',
+      mimes: ['image/png', 'image/jpeg', 'image/webp'],
+      exts: ['.png', '.jpg', '.jpeg', '.webp'],
+      maxBytes: 2 * 1024 * 1024,
+      maxLabel: '2 MB',
+      formatLabel: 'PNG, JPG, WEBP',
+      recLabel: 'Rekomendasi PNG transparan'
+    },
+    favicon_url: {
+      label: 'Favicon Browser',
+      hint: 'Ikon tab browser saat portal dibuka.',
+      accept: '.png,.ico,.webp,image/png,image/x-icon,image/vnd.microsoft.icon,image/webp',
+      mimes: ['image/png', 'image/x-icon', 'image/vnd.microsoft.icon', 'image/webp'],
+      exts: ['.png', '.ico', '.webp'],
+      maxBytes: 512 * 1024,
+      maxLabel: '512 KB',
+      formatLabel: 'PNG, ICO, WEBP',
+      recLabel: 'Rekomendasi PNG 64×64 / 128×128 px'
+    }
+  };
+
+  function normalizeHexStrict(val) {
+    var raw = String(val === undefined || val === null ? '' : val).trim();
+    if (!raw) return '';
+    if (raw.charAt(0) !== '#') raw = '#' + raw;
+    if (/^#[0-9A-Fa-f]{6}$/.test(raw)) return raw.toUpperCase();
+    return '';
+  }
+
+  function expandHexOnBlur(val) {
+    var raw = String(val === undefined || val === null ? '' : val).trim();
+    if (!raw) return '';
+    if (raw.charAt(0) !== '#') raw = '#' + raw;
+    if (/^#[0-9A-Fa-f]{3}$/.test(raw)) {
+      return ('#' + raw[1] + raw[1] + raw[2] + raw[2] + raw[3] + raw[3]).toUpperCase();
+    }
+    return /^#[0-9A-Fa-f]{6}$/.test(raw) ? raw.toUpperCase() : '';
+  }
+
+  function fmtAssetBytes(bytes) {
+    var b = Number(bytes || 0);
+    if (b < 1024) return b + ' B';
+    if (b < 1024 * 1024) return (b / 1024).toFixed(1) + ' KB';
+    return (b / (1024 * 1024)).toFixed(2) + ' MB';
+  }
+
+  function readAndValidateBrandingFile(key, file) {
+    var spec = BRAND_ASSET_SPECS[key];
+    return new Promise(function (resolve, reject) {
+      if (!spec || !file) { reject(new Error('Berkas tidak ditemukan.')); return; }
+      var nameLow = String(file.name || '').toLowerCase();
+      var extOk = spec.exts.some(function (ext) { return nameLow.slice(-ext.length) === ext; });
+      var mimeOk = file.type ? spec.mimes.indexOf(file.type.toLowerCase()) > -1 : false;
+      if (!extOk && !mimeOk) {
+        reject(new Error('Format tidak didukung. Gunakan file ' + spec.formatLabel + '.'));
+        return;
+      }
+      if (file.size <= 0) {
+        reject(new Error('File kosong atau rusak.'));
+        return;
+      }
+      if (file.size > spec.maxBytes) {
+        reject(new Error('Ukuran file ' + fmtAssetBytes(file.size) + ' melebihi batas maksimal ' + spec.maxLabel + '.'));
+        return;
+      }
+      var reader = new FileReader();
+      reader.onerror = function () { reject(new Error('Gagal membaca file dari perangkat.')); };
+      reader.onload = function () {
+        var dataUrl = String(reader.result || '');
+        var img = new Image();
+        img.onerror = function () { reject(new Error('File gambar tidak dapat dirender atau rusak.')); };
+        img.onload = function () {
+          if (!img.width || !img.height) {
+            reject(new Error('Dimensi gambar tidak valid (0 px).'));
+            return;
+          }
+          resolve({
+            dataUrl: dataUrl,
+            fileName: file.name,
+            fileSize: file.size,
+            mimeType: file.type || (nameLow.slice(-4) === '.ico' ? 'image/x-icon' : 'image/png'),
+            width: img.width,
+            height: img.height
+          });
+        };
+        img.src = dataUrl;
+      };
+      reader.readAsDataURL(file);
+    });
+  }
+
+  function createBrandDraftFromSaved() {
+    var s = getSettings();
+    var form = {
+      nama_aplikasi: s.nama_aplikasi !== undefined ? String(s.nama_aplikasi) : BRAND_DEFAULTS.nama_aplikasi,
+      nama_website: s.nama_website !== undefined ? String(s.nama_website) : BRAND_DEFAULTS.nama_website,
+      identitas_sekolah: s.identitas_sekolah !== undefined ? String(s.identitas_sekolah) : BRAND_DEFAULTS.identitas_sekolah,
+      teks_footer: s.teks_footer !== undefined ? String(s.teks_footer) : BRAND_DEFAULTS.teks_footer,
+      deskripsi_aplikasi: s.deskripsi_aplikasi !== undefined ? String(s.deskripsi_aplikasi) : BRAND_DEFAULTS.deskripsi_aplikasi,
+      warna_utama: normalizeHexStrict(s.warna_utama) || BRAND_DEFAULTS.warna_utama,
+      warna_aksen: normalizeHexStrict(s.warna_aksen) || BRAND_DEFAULTS.warna_aksen,
+      mode_tampilan: s.mode_tampilan === 'dark' ? 'dark' : 'light'
+    };
+    var assets = {};
+    var baselineAssets = {};
+    BRAND_ASSET_KEYS.forEach(function (k) {
+      var u = String(s[k] || '').trim();
+      baselineAssets[k] = u;
+      assets[k] = {
+        action: 'keep',
+        savedUrl: u,
+        previewUrl: u,
+        fileName: '',
+        fileSize: 0,
+        width: 0,
+        height: 0,
+        mimeType: '',
+        base64: '',
+        error: '',
+        uploadError: ''
+      };
+    });
+    return {
+      baseline: {
+        form: Object.assign({}, form),
+        assets: baselineAssets
+      },
+      form: Object.assign({}, form),
+      assets: assets,
+      previewTheme: form.mode_tampilan,
+      hexInvalid: { warna_utama: false, warna_aksen: false },
+      saveSteps: [],
+      failedItems: [],
+      isSaving: false,
+      dirty: false
+    };
+  }
+
+  function computeBrandDraftDirty(d) {
+    if (!d) return false;
+    var textChanged = Object.keys(d.baseline.form).some(function (k) {
+      return String(d.form[k] || '') !== String(d.baseline.form[k] || '');
+    });
+    var assetChanged = BRAND_ASSET_KEYS.some(function (k) {
+      return d.assets[k] && (d.assets[k].action === 'upload' || d.assets[k].action === 'delete');
+    });
+    d.dirty = textChanged || assetChanged;
+    return d.dirty;
+  }
+
   function renderPengaturanModule(c) {
     var tabs = [
       { id: 'branding', label: 'A. Identitas & Branding' },
@@ -5146,15 +5366,34 @@
       { id: 'sistem', label: 'G. Info Sistem & Migrasi' }
     ];
     c.innerHTML =
-      '<div class="tabs">' +
-        tabs.map(function (t) {
-          return '<button class="tab-btn ' + (state.subTab.pengaturan === t.id ? 'active' : '') + '" data-ptab="' + t.id + '">' + esc(t.label) + '</button>';
-        }).join('') +
-      '</div>' +
-      '<div id="pengaturanBody"></div>';
+      '<div class="settings-shell">' +
+        '<div class="settings-header-card">' +
+          '<div class="settings-header-main">' +
+            '<div class="settings-header-ico"><i data-lucide="sliders-horizontal"></i></div>' +
+            '<div>' +
+              '<h2>Pengaturan Sistem &amp; Branding</h2>' +
+              '<p>Kelola identitas visual portal, hak akses akun, data akademik, pengumuman, pencadangan, serta pemeliharaan sistem.</p>' +
+            '</div>' +
+          '</div>' +
+          '<span class="badge badge-info">Administrasi Terpusat</span>' +
+        '</div>' +
+        '<div class="tabs settings-tabs">' +
+          tabs.map(function (t) {
+            return '<button type="button" class="tab-btn ' + (state.subTab.pengaturan === t.id ? 'active' : '') + '" data-ptab="' + t.id + '">' + esc(t.label) + '</button>';
+          }).join('') +
+        '</div>' +
+        '<div id="pengaturanBody"></div>' +
+      '</div>';
 
     c.querySelectorAll('[data-ptab]').forEach(function (b) {
-      b.onclick = function () { state.subTab.pengaturan = b.getAttribute('data-ptab'); renderPengaturanModule(c); };
+      b.onclick = function () {
+        var nextTab = b.getAttribute('data-ptab');
+        if (nextTab === state.subTab.pengaturan) return;
+        if (state.subTab.pengaturan === 'branding' && !confirmLeaveUnsaved()) return;
+        state.subTab.pengaturan = nextTab;
+        renderPengaturanModule(c);
+        refreshIcons();
+      };
     });
 
     var body = document.getElementById('pengaturanBody');
@@ -5166,77 +5405,831 @@
     else if (cur === 'pengumuman') renderSetPengumuman(body);
     else if (cur === 'backup') renderSetBackup(body);
     else if (cur === 'sistem') renderSetSistem(body);
+    refreshIcons();
   }
 
   function renderSetBranding(body) {
-    var s = getSettings();
-    body.innerHTML =
-      '<div class="card"><h3 class="mb-16">A. Identitas &amp; Branding Aplikasi</h3>' +
-      '<form id="brandForm">' +
-        '<div class="grid-2">' +
-          '<div class="field"><label>Nama Aplikasi</label><input class="input" id="brApp" value="' + esc(s.nama_aplikasi) + '"></div>' +
-          '<div class="field"><label>Nama Website</label><input class="input" id="brWeb" value="' + esc(s.nama_website) + '"></div>' +
-          '<div class="field"><label>Identitas Sekolah</label><input class="input" id="brSekolah" value="' + esc(s.identitas_sekolah) + '"></div>' +
-          '<div class="field"><label>Teks Footer</label><input class="input" id="brFooter" value="' + esc(s.teks_footer) + '"></div>' +
-          '<div class="field"><label>Warna Tema Utama (Sidebar)</label><input class="input" id="brPrimary" type="color" value="' + esc(s.warna_utama || '#0F275C') + '"></div>' +
-          '<div class="field"><label>Warna Aksen (Tombol &amp; Sorotan)</label><input class="input" id="brAccent" type="color" value="' + esc(s.warna_aksen || '#2563EB') + '"></div>' +
-          '<div class="field"><label>Mode Tampilan Default</label><select class="select" id="brMode"><option value="light" ' + (s.mode_tampilan === 'light' ? 'selected' : '') + '>Mode Terang (Light)</option><option value="dark" ' + (s.mode_tampilan === 'dark' ? 'selected' : '') + '>Mode Gelap (Dark)</option></select></div>' +
-        '</div>' +
-        '<div class="field"><label>Deskripsi Aplikasi</label><textarea class="textarea" id="brDesc">' + esc(s.deskripsi_aplikasi) + '</textarea></div>' +
-        '<div class="grid-3 mb-16">' +
-          renderAssetUploadBox('logo_aplikasi_url', 'Logo Aplikasi', s.logo_aplikasi_url) +
-          renderAssetUploadBox('logo_sekolah_url', 'Logo Sekolah', s.logo_sekolah_url) +
-          renderAssetUploadBox('favicon_url', 'Favicon', s.favicon_url) +
-        '</div>' +
-        '<button class="btn btn-primary" type="submit">Simpan Identitas &amp; Branding</button>' +
-      '</form></div>';
+    if (!state.brandDraft) {
+      state.brandDraft = createBrandDraftFromSaved();
+    }
+    var d = state.brandDraft;
+    computeBrandDraftDirty(d);
 
-    body.querySelectorAll('[data-up-asset]').forEach(function (inp) {
-      inp.onchange = function (ev) {
-        var file = ev.target.files[0]; if (!file) return;
-        var key = inp.getAttribute('data-up-asset');
-        var reader = new FileReader();
-        reader.onload = async function () {
-          toast('Mengunggah aset ke Drive...', 'info');
-          var r = await ApiClient.call('uploadBrandingAsset', { key: key, filename: file.name, mimeType: file.type, base64: reader.result });
-          if (r.success) { toast(r.message); await refreshBoot(true); renderRoutePage(); } else toast(r.message, 'err');
+    function renderAssetCardHtml(key) {
+      var spec = BRAND_ASSET_SPECS[key];
+      var a = d.assets[key];
+      var statusBadge = a.action === 'upload'
+        ? '<span class="badge badge-info">Baru (Draft)</span>'
+        : (a.action === 'delete'
+          ? '<span class="badge badge-warn">Akan Dihapus</span>'
+          : (a.savedUrl ? '<span class="badge badge-ok">Tersimpan</span>' : '<span class="badge badge-draft">Kosong</span>'));
+
+      var imgUrl = (a.action === 'delete') ? '' : a.previewUrl;
+      var boxCls = 'asset-drop-card' +
+        (imgUrl ? ' has-file' : '') +
+        (a.action === 'delete' ? ' is-delete-pending' : '');
+
+      var metaHtml = a.action === 'upload'
+        ? '<div class="asset-meta-line" title="' + esc(a.fileName) + '">📄 ' + esc(a.fileName) + ' • ' + fmtAssetBytes(a.fileSize) + (a.width ? (' • ' + a.width + '×' + a.height + 'px') : '') + '</div>'
+        : (a.action === 'delete'
+          ? '<div class="asset-meta-line">Menunggu simpan untuk menghapus aset lama.</div>'
+          : (a.savedUrl
+            ? '<div class="asset-meta-line">✓ Aktif tersimpan di Google Drive</div>'
+            : '<div class="asset-spec-note">Format: <b>' + esc(spec.formatLabel) + '</b> • Maks. <b>' + esc(spec.maxLabel) + '</b><br>' + esc(spec.recLabel) + '</div>'));
+
+      var errMsg = a.error || a.uploadError || '';
+
+      return '<div class="' + boxCls + '" data-asset-card="' + key + '">' +
+        '<div class="asset-card-top">' +
+          '<div><strong>' + esc(spec.label) + '</strong><div class="field-hint">' + esc(spec.hint) + '</div></div>' +
+          statusBadge +
+        '</div>' +
+        '<div class="asset-preview-box ' + (key === 'favicon_url' ? 'is-favicon' : '') + '">' +
+          (imgUrl
+            ? '<img src="' + esc(imgUrl) + '" alt="Pratinjau ' + esc(spec.label) + '">'
+            : '<div class="asset-empty-ph"><i data-lucide="' + (key === 'favicon_url' ? 'globe' : 'image') + '"></i><span>' + (a.action === 'delete' ? 'Aset ditandai untuk dihapus' : 'Belum diunggah') + '</span></div>') +
+        '</div>' +
+        metaHtml +
+        (errMsg ? '<div class="field-err" role="alert">⚠ ' + esc(errMsg) + '</div>' : '') +
+        (a.savedUrl && a.action !== 'upload' && a.action !== 'delete'
+          ? '<div class="asset-spec-note">Format: ' + esc(spec.formatLabel) + ' • Maks. ' + esc(spec.maxLabel) + '</div>'
+          : '') +
+        '<div class="asset-actions">' +
+          '<input type="file" accept="' + esc(spec.accept) + '" data-up-asset="' + key + '" id="inpAsset_' + key + '" hidden>' +
+          '<button type="button" class="btn btn-sm ' + (imgUrl ? '' : 'btn-navy') + '" data-pick-asset="' + key + '"' + (d.isSaving ? ' disabled' : '') + '>' +
+            '<i data-lucide="upload"></i> ' + (imgUrl || a.action === 'delete' ? 'Ganti' : 'Pilih File') +
+          '</button>' +
+          (a.action === 'delete'
+            ? '<button type="button" class="btn btn-sm" data-undo-del-asset="' + key + '"' + (d.isSaving ? ' disabled' : '') + '>Batal Hapus</button>'
+            : ((a.action === 'upload' || a.savedUrl)
+              ? '<button type="button" class="btn btn-danger btn-sm" data-del-asset="' + key + '"' + (d.isSaving ? ' disabled' : '') + '>Hapus</button>'
+              : '')) +
+        '</div>' +
+      '</div>';
+    }
+
+    function bindAssetCardEvents() {
+      var gridEl = document.getElementById('brandAssetGrid');
+      if (!gridEl) return;
+
+      gridEl.querySelectorAll('[data-pick-asset]').forEach(function (btn) {
+        btn.onclick = function () {
+          var k = btn.getAttribute('data-pick-asset');
+          var inp = document.getElementById('inpAsset_' + k);
+          if (inp) inp.click();
         };
-        reader.readAsDataURL(file);
-      };
-    });
-    body.querySelectorAll('[data-del-asset]').forEach(function (btn) {
-      btn.onclick = async function () {
-        var r = await ApiClient.call('deleteBrandingAsset', { key: btn.getAttribute('data-del-asset') });
-        if (r.success) { toast('Aset dihapus.'); await refreshBoot(true); renderRoutePage(); }
-      };
-    });
+      });
 
-    document.getElementById('brandForm').onsubmit = async function (e) {
-      e.preventDefault();
-      try { localStorage.removeItem('cbt_tka_theme_override'); } catch (err) {}
-      var res = await ApiClient.call('saveBrandingSettings', {
-        settings: {
-          nama_aplikasi: document.getElementById('brApp').value,
-          nama_website: document.getElementById('brWeb').value,
-          identitas_sekolah: document.getElementById('brSekolah').value,
-          teks_footer: document.getElementById('brFooter').value,
-          warna_utama: document.getElementById('brPrimary').value,
-          warna_aksen: document.getElementById('brAccent').value,
-          mode_tampilan: document.getElementById('brMode').value,
-          deskripsi_aplikasi: document.getElementById('brDesc').value
+      gridEl.querySelectorAll('[data-up-asset]').forEach(function (inp) {
+        inp.onchange = function (ev) {
+          var file = ev.target.files && ev.target.files[0];
+          inp.value = '';
+          if (file) handlePickedAssetFile(inp.getAttribute('data-up-asset'), file);
+        };
+      });
+
+      gridEl.querySelectorAll('[data-del-asset]').forEach(function (btn) {
+        btn.onclick = function () {
+          var k = btn.getAttribute('data-del-asset');
+          var a = d.assets[k];
+          if (!a) return;
+          a.error = '';
+          a.uploadError = '';
+          if (a.action === 'upload' && !a.savedUrl) {
+            a.action = 'keep';
+            a.previewUrl = '';
+            a.fileName = '';
+            a.fileSize = 0;
+            a.width = 0;
+            a.height = 0;
+            a.mimeType = '';
+            a.base64 = '';
+          } else if (a.action === 'upload' && a.savedUrl) {
+            // Mengganti draft baru -> kembalikan dulu ke URL tersimpan atau tandai hapus jika ingin menghapus logo lama
+            a.action = 'delete';
+            a.previewUrl = '';
+            a.fileName = '';
+            a.fileSize = 0;
+            a.width = 0;
+            a.height = 0;
+            a.mimeType = '';
+            a.base64 = '';
+          } else {
+            a.action = 'delete';
+            a.previewUrl = '';
+          }
+          computeBrandDraftDirty(d);
+          renderAssetCardsDom();
+          updateLivePreviewDom();
+          updateStickySaveBarDom();
+        };
+      });
+
+      gridEl.querySelectorAll('[data-undo-del-asset]').forEach(function (btn) {
+        btn.onclick = function () {
+          var k = btn.getAttribute('data-undo-del-asset');
+          var a = d.assets[k];
+          if (!a) return;
+          a.action = 'keep';
+          a.previewUrl = a.savedUrl;
+          a.error = '';
+          a.uploadError = '';
+          computeBrandDraftDirty(d);
+          renderAssetCardsDom();
+          updateLivePreviewDom();
+          updateStickySaveBarDom();
+        };
+      });
+
+      gridEl.querySelectorAll('[data-asset-card]').forEach(function (cardEl) {
+        var key = cardEl.getAttribute('data-asset-card');
+        cardEl.ondragover = function (ev) {
+          ev.preventDefault();
+          cardEl.classList.add('is-dragover');
+        };
+        cardEl.ondragleave = function () { cardEl.classList.remove('is-dragover'); };
+        cardEl.ondrop = function (ev) {
+          ev.preventDefault();
+          cardEl.classList.remove('is-dragover');
+          var f = ev.dataTransfer && ev.dataTransfer.files && ev.dataTransfer.files[0];
+          if (f) handlePickedAssetFile(key, f);
+        };
+      });
+    }
+
+    async function handlePickedAssetFile(key, file) {
+      var a = d.assets[key];
+      if (!a || d.isSaving) return;
+      a.error = '';
+      a.uploadError = '';
+      try {
+        var parsed = await readAndValidateBrandingFile(key, file);
+        a.action = 'upload';
+        a.previewUrl = parsed.dataUrl;
+        a.base64 = parsed.dataUrl;
+        a.fileName = parsed.fileName;
+        a.fileSize = parsed.fileSize;
+        a.mimeType = parsed.mimeType;
+        a.width = parsed.width;
+        a.height = parsed.height;
+        toast(BRAND_ASSET_SPECS[key].label + ' dimuat ke Live Preview (klik Simpan Perubahan untuk mengunggah).', 'info');
+      } catch (err) {
+        a.error = (err && err.message) || 'File tidak valid.';
+        toast(a.error, 'err');
+      }
+      computeBrandDraftDirty(d);
+      renderAssetCardsDom();
+      updateLivePreviewDom();
+      updateStickySaveBarDom();
+    }
+
+    function renderAssetCardsDom() {
+      var gridEl = document.getElementById('brandAssetGrid');
+      if (!gridEl) return;
+      gridEl.innerHTML = BRAND_ASSET_KEYS.map(renderAssetCardHtml).join('');
+      bindAssetCardEvents();
+      refreshIcons();
+    }
+
+    function updatePresetActiveDom() {
+      var pHex = normalizeHexStrict(d.form.warna_utama);
+      var aHex = normalizeHexStrict(d.form.warna_aksen);
+      body.querySelectorAll('[data-brand-preset]').forEach(function (btn) {
+        var isMatch = (btn.getAttribute('data-p-pri') === pHex && btn.getAttribute('data-p-acc') === aHex);
+        btn.classList.toggle('active', isMatch);
+      });
+    }
+
+    function updateLivePreviewDom() {
+      var stage = document.getElementById('brandPreviewStage');
+      if (!stage) return;
+      var pri = normalizeHexStrict(d.form.warna_utama) || BRAND_DEFAULTS.warna_utama;
+      var acc = normalizeHexStrict(d.form.warna_aksen) || BRAND_DEFAULTS.warna_aksen;
+      stage.style.setProperty('--pv-primary', pri);
+      stage.style.setProperty('--pv-accent', acc);
+      stage.setAttribute('data-pv-theme', d.previewTheme === 'dark' ? 'dark' : 'light');
+
+      var appName = String(d.form.nama_aplikasi || '').trim() || BRAND_DEFAULTS.nama_aplikasi;
+      var webName = String(d.form.nama_website || '').trim() || BRAND_DEFAULTS.nama_website;
+      var schName = String(d.form.identitas_sekolah || '').trim() || BRAND_DEFAULTS.identitas_sekolah;
+      var descTxt = String(d.form.deskripsi_aplikasi || '').trim() || BRAND_DEFAULTS.deskripsi_aplikasi;
+      var footTxt = String(d.form.teks_footer || '').trim() || BRAND_DEFAULTS.teks_footer;
+
+      var appLogo = (d.assets.logo_aplikasi_url && d.assets.logo_aplikasi_url.action !== 'delete') ? d.assets.logo_aplikasi_url.previewUrl : '';
+      var schLogo = (d.assets.logo_sekolah_url && d.assets.logo_sekolah_url.action !== 'delete') ? d.assets.logo_sekolah_url.previewUrl : '';
+      var favLogo = (d.assets.favicon_url && d.assets.favicon_url.action !== 'delete') ? d.assets.favicon_url.previewUrl : '';
+
+      var elTabTitle = document.getElementById('pvTabTitle');
+      if (elTabTitle) elTabTitle.textContent = appName + ' — ' + schName;
+      var elTabFav = document.getElementById('pvTabFav');
+      if (elTabFav) elTabFav.innerHTML = favLogo ? '<img src="' + esc(favLogo) + '" alt="Fav">' : esc(appName.charAt(0).toUpperCase() || 'T');
+
+      var elSbLogo = document.getElementById('pvSbLogo');
+      if (elSbLogo) elSbLogo.innerHTML = appLogo ? '<img src="' + esc(appLogo) + '" alt="Logo">' : 'TKA';
+      var elSbApp = document.getElementById('pvSbApp');
+      if (elSbApp) elSbApp.textContent = appName;
+      var elSbSch = document.getElementById('pvSbSch');
+      if (elSbSch) elSbSch.textContent = schName;
+
+      var elTbCrumb = document.getElementById('pvTbCrumb');
+      if (elTbCrumb) elTbCrumb.textContent = webName;
+      var elTbApp = document.getElementById('pvTbApp');
+      if (elTbApp) elTbApp.textContent = appName + ' • ' + schName;
+      var elSchBadge = document.getElementById('pvSchBadge');
+      if (elSchBadge) elSchBadge.innerHTML = schLogo ? '<img src="' + esc(schLogo) + '" alt="Sekolah">' : 'SD';
+
+      var elCardTitle = document.getElementById('pvCardTitle');
+      if (elCardTitle) elCardTitle.textContent = webName;
+      var elCardDesc = document.getElementById('pvCardDesc');
+      if (elCardDesc) elCardDesc.textContent = descTxt;
+      var elFoot = document.getElementById('pvFootTxt');
+      if (elFoot) elFoot.textContent = footTxt;
+
+      body.querySelectorAll('[data-pv-mode-btn]').forEach(function (b) {
+        b.classList.toggle('active', b.getAttribute('data-pv-mode-btn') === d.previewTheme);
+      });
+    }
+
+    function renderSaveProgressDom() {
+      var box = document.getElementById('brandSaveStatusPanel');
+      if (!box) return;
+      var steps = d.saveSteps || [];
+      if (!steps.length && !(d.failedItems && d.failedItems.length)) {
+        box.innerHTML = '';
+        return;
+      }
+      var hasFail = d.failedItems && d.failedItems.length > 0;
+      box.innerHTML =
+        '<div class="save-steps-box">' +
+          '<div class="row between" style="gap:8px;flex-wrap:wrap">' +
+            '<strong style="font-size:13px">' + (d.isSaving ? 'Sedang Menyimpan Perubahan...' : (hasFail ? 'Sebagian Proses Memerlukan Perhatian' : 'Status Penyimpanan')) + '</strong>' +
+            (hasFail && !d.isSaving ? '<button type="button" class="btn btn-primary btn-sm" id="btnRetryFailedBrand"><i data-lucide="rotate-ccw"></i> Coba Ulang Bagian Gagal</button>' : '') +
+          '</div>' +
+          steps.map(function (st) {
+            var badgeCls = st.status === 'success' ? 'badge-ok' : (st.status === 'error' ? 'badge-bad' : (st.status === 'running' ? 'badge-info' : 'badge-draft'));
+            var badgeTxt = st.status === 'success' ? 'Berhasil' : (st.status === 'error' ? 'Gagal' : (st.status === 'running' ? 'Memproses...' : 'Menunggu'));
+            return '<div class="save-step-row">' +
+              '<span>' + esc(st.label) + (st.message && st.status === 'error' ? (' — <span class="field-err">' + esc(st.message) + '</span>') : '') + '</span>' +
+              '<span class="badge ' + badgeCls + '">' + badgeTxt + '</span>' +
+            '</div>';
+          }).join('') +
+        '</div>';
+
+      var retryBtn = document.getElementById('btnRetryFailedBrand');
+      if (retryBtn) {
+        retryBtn.onclick = function () { executeBrandSave(true); };
+      }
+      refreshIcons();
+    }
+
+    function updateStickySaveBarDom() {
+      computeBrandDraftDirty(d);
+      updatePresetActiveDom();
+      var bar = document.getElementById('brandStickyBarWrap');
+      if (!bar) return;
+
+      var hasFail = d.failedItems && d.failedItems.length > 0;
+      var changedCount = Object.keys(d.baseline.form).filter(function (k) {
+        return String(d.form[k] || '') !== String(d.baseline.form[k] || '');
+      }).length + BRAND_ASSET_KEYS.filter(function (k) {
+        return d.assets[k] && (d.assets[k].action === 'upload' || d.assets[k].action === 'delete');
+      }).length;
+
+      var shouldShow = d.dirty || d.isSaving || hasFail;
+      if (!shouldShow) {
+        bar.innerHTML = '';
+        return;
+      }
+
+      var statusBadge = d.isSaving
+        ? '<span class="badge badge-info">Menyimpan...</span>'
+        : (hasFail
+          ? '<span class="badge badge-bad">' + d.failedItems.length + ' Bagian Gagal</span>'
+          : '<span class="badge badge-warn">Belum Disimpan (' + changedCount + ' perubahan)</span>');
+
+      var statusDesc = d.isSaving
+        ? 'Mohon tunggu, sedang mengirim pembaruan secara berurutan ke server...'
+        : (hasFail
+          ? 'Draft & antrean yang gagal tetap disimpan aman di halaman ini.'
+          : 'Live Preview belum aktif secara permanen sebelum Anda menekan Simpan Perubahan.');
+
+      bar.innerHTML =
+        '<div class="sticky-save-bar ' + (d.isSaving ? 'is-saving' : (hasFail ? 'is-error' : '')) + '" role="region" aria-label="Status penyimpanan branding">' +
+          '<div class="sticky-save-info">' +
+            statusBadge +
+            '<span class="text-sm text-muted">' + esc(statusDesc) + '</span>' +
+          '</div>' +
+          '<div class="sticky-save-actions">' +
+            '<button type="button" class="btn btn-sm" id="btnStickyCancel"' + (d.isSaving ? ' disabled' : '') + '>Batalkan</button>' +
+            (hasFail && !d.isSaving
+              ? '<button type="button" class="btn btn-primary btn-sm" id="btnStickyRetry"><i data-lucide="rotate-ccw"></i> Coba Ulang Bagian Gagal</button>'
+              : '<button type="button" class="btn btn-primary btn-sm" id="btnStickySave"' + (d.isSaving ? ' disabled' : '') + '><i data-lucide="save"></i> ' + (d.isSaving ? 'Menyimpan...' : 'Simpan Perubahan') + '</button>') +
+          '</div>' +
+        '</div>';
+
+      var btnC = document.getElementById('btnStickyCancel');
+      if (btnC) btnC.onclick = handleCancelBranding;
+      var btnS = document.getElementById('btnStickySave');
+      if (btnS) btnS.onclick = function () { executeBrandSave(false); };
+      var btnR = document.getElementById('btnStickyRetry');
+      if (btnR) btnR.onclick = function () { executeBrandSave(true); };
+      refreshIcons();
+    }
+
+    function handleCancelBranding() {
+      if (d.isSaving) return;
+      state.brandDraft = createBrandDraftFromSaved();
+      toast('Perubahan dibatalkan dan dikembalikan ke kondisi terakhir yang tersimpan.', 'info');
+      renderSetBranding(body);
+      refreshIcons();
+    }
+
+    function openRestoreDefaultModal() {
+      if (d.isSaving) return;
+      openModal(
+        'Kembalikan Pengaturan Branding ke Default?',
+        '<div class="badge badge-warn mb-16" style="padding:10px 14px;border-radius:10px;white-space:normal;display:flex">' +
+          'Tindakan ini akan memuat nilai identitas dan warna bawaan <b>RUANG ADYNA / CBT TKA SD 2027</b> ke formulir &amp; Live Preview. Perubahan baru menjadi permanen setelah Anda menekan <b>Simpan Perubahan</b>.' +
+        '</div>' +
+        '<div class="card mb-16" style="background:var(--bg-subtle);padding:12px 14px;font-size:13px">' +
+          '<div><b>Nama Aplikasi:</b> ' + esc(BRAND_DEFAULTS.nama_aplikasi) + '</div>' +
+          '<div><b>Warna Utama / Aksen:</b> <code>' + esc(BRAND_DEFAULTS.warna_utama) + '</code> &amp; <code>' + esc(BRAND_DEFAULTS.warna_aksen) + '</code></div>' +
+          '<div><b>Mode Tampilan Default:</b> Mode Terang (Light)</div>' +
+        '</div>' +
+        '<label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-size:13px">' +
+          '<input type="checkbox" id="chkResetDefaultLogos">' +
+          '<span>Tandai juga Logo Aplikasi, Logo Sekolah, &amp; Favicon untuk dikosongkan saat disimpan</span>' +
+        '</label>',
+        '<button type="button" class="btn" onclick="document.getElementById(\'modalCloseBtn\').click()">Batal</button>' +
+        '<button type="button" class="btn btn-amber" id="btnConfirmRestoreDefault">Ya, Muat Nilai Default</button>',
+        false
+      );
+
+      document.getElementById('btnConfirmRestoreDefault').onclick = function () {
+        var clearLogos = !!(document.getElementById('chkResetDefaultLogos') && document.getElementById('chkResetDefaultLogos').checked);
+        Object.keys(BRAND_DEFAULTS).forEach(function (k) {
+          d.form[k] = BRAND_DEFAULTS[k];
+        });
+        d.previewTheme = BRAND_DEFAULTS.mode_tampilan;
+        d.hexInvalid = { warna_utama: false, warna_aksen: false };
+        if (clearLogos) {
+          BRAND_ASSET_KEYS.forEach(function (k) {
+            var a = d.assets[k];
+            a.error = '';
+            a.uploadError = '';
+            if (a.savedUrl) {
+              a.action = 'delete';
+              a.previewUrl = '';
+              a.base64 = '';
+            } else {
+              a.action = 'keep';
+              a.previewUrl = '';
+              a.base64 = '';
+            }
+          });
+        }
+        closeModal();
+        computeBrandDraftDirty(d);
+        toast('Nilai default dimuat ke Live Preview. Periksa lalu klik Simpan Perubahan untuk menerapkan.', 'info');
+        renderSetBranding(body);
+        refreshIcons();
+      };
+    }
+
+    async function executeBrandSave(onlyFailed) {
+      if (d.isSaving) return;
+
+      // Validasi Nama Aplikasi & kode HEX sebelum memanggil API
+      if (!String(d.form.nama_aplikasi || '').trim()) {
+        toast('Nama Aplikasi wajib diisi.', 'err');
+        var appInp = document.getElementById('brApp');
+        if (appInp) appInp.focus();
+        return;
+      }
+      if (d.hexInvalid.warna_utama || !normalizeHexStrict(d.form.warna_utama)) {
+        toast('Kode HEX Warna Sidebar tidak valid. Gunakan format #RRGGBB, mis. #0F275C.', 'err');
+        var priHex = document.getElementById('brPrimaryHex');
+        if (priHex) priHex.focus();
+        return;
+      }
+      if (d.hexInvalid.warna_aksen || !normalizeHexStrict(d.form.warna_aksen)) {
+        toast('Kode HEX Warna Aksen tidak valid. Gunakan format #RRGGBB, mis. #2563EB.', 'err');
+        var accHex = document.getElementById('brAccentHex');
+        if (accHex) accHex.focus();
+        return;
+      }
+
+      var tasks = [];
+      var failedMap = {};
+      (d.failedItems || []).forEach(function (f) { failedMap[f.id] = true; });
+
+      var textChanged = Object.keys(d.baseline.form).some(function (k) {
+        return String(d.form[k] || '') !== String(d.baseline.form[k] || '');
+      });
+      if (textChanged && (!onlyFailed || failedMap.settings)) {
+        tasks.push({ id: 'settings', type: 'settings', label: 'Simpan Identitas, Warna & Mode Default' });
+      }
+
+      BRAND_ASSET_KEYS.forEach(function (k) {
+        var a = d.assets[k];
+        var spec = BRAND_ASSET_SPECS[k];
+        if (!a || (onlyFailed && !failedMap[k])) return;
+        if (a.action === 'upload' && a.base64) {
+          tasks.push({ id: k, type: 'upload', key: k, label: 'Unggah ' + spec.label + ' (' + a.fileName + ')' });
+        } else if (a.action === 'delete') {
+          tasks.push({ id: k, type: 'delete', key: k, label: 'Hapus ' + spec.label });
         }
       });
-      if (res.success) { toast('Branding disimpan!'); await refreshBoot(false); } else toast(res.message, 'err');
-    };
-  }
 
-  function renderAssetUploadBox(key, label, url) {
-    return '<div class="card" style="padding:12px">' +
-      '<b>' + esc(label) + '</b>' +
-      (url ? '<div class="mt-12 mb-12"><img src="' + esc(url) + '" style="max-height:48px;border-radius:6px"></div>' : '<div class="text-sm text-muted mt-12 mb-12">Belum diunggah</div>') +
-      '<input type="file" accept="image/*" data-up-asset="' + key + '" style="max-width:100%;margin-bottom:8px">' +
-      (url ? '<button class="btn btn-danger btn-sm" type="button" data-del-asset="' + key + '">Hapus</button>' : '') +
-    '</div>';
+      if (!tasks.length) {
+        if (onlyFailed && d.dirty) {
+          // Jika retry diminta namun masih ada item draft lain
+          return executeBrandSave(false);
+        }
+        toast('Tidak ada perubahan yang perlu disimpan.', 'info');
+        updateStickySaveBarDom();
+        return;
+      }
+
+      d.isSaving = true;
+      d.failedItems = [];
+      d.saveSteps = tasks.map(function (t) {
+        return { id: t.id, label: t.label, status: 'pending', message: '' };
+      });
+      updateStickySaveBarDom();
+      renderSaveProgressDom();
+      renderAssetCardsDom();
+
+      var failures = [];
+      for (var ti = 0; ti < tasks.length; ti++) {
+        var task = tasks[ti];
+        d.saveSteps[ti].status = 'running';
+        renderSaveProgressDom();
+
+        var res = null;
+        if (task.type === 'settings') {
+          var payload = Object.assign({}, d.form);
+          res = await ApiClient.call('saveBrandingSettings', { settings: payload });
+          if (res && res.success) {
+            d.saveSteps[ti].status = 'success';
+            d.baseline.form = Object.assign({}, payload);
+            try { localStorage.removeItem('cbt_tka_theme_override'); } catch (e) {}
+            if (state.boot && state.boot.settings) {
+              Object.assign(state.boot.settings, payload);
+            }
+            applyBranding();
+          } else {
+            var errS = (res && res.message) || 'Gagal menyimpan pengaturan branding.';
+            d.saveSteps[ti].status = 'error';
+            d.saveSteps[ti].message = errS;
+            failures.push({ id: task.id, label: task.label, message: errS });
+          }
+        } else if (task.type === 'upload') {
+          var aUp = d.assets[task.key];
+          res = await ApiClient.call('uploadBrandingAsset', {
+            key: task.key,
+            filename: aUp.fileName,
+            mimeType: aUp.mimeType,
+            base64: aUp.base64
+          });
+          if (res && res.success) {
+            var newUrl = (res.data && res.data.url) || '';
+            d.saveSteps[ti].status = 'success';
+            d.baseline.assets[task.key] = newUrl;
+            d.assets[task.key] = {
+              action: 'keep', savedUrl: newUrl, previewUrl: newUrl,
+              fileName: '', fileSize: 0, width: 0, height: 0, mimeType: '', base64: '', error: '', uploadError: ''
+            };
+            if (state.boot && state.boot.settings) {
+              state.boot.settings[task.key] = newUrl;
+            }
+            applyBranding();
+            renderAssetCardsDom();
+          } else {
+            var errU = (res && res.message) || 'Gagal mengunggah berkas ke Google Drive.';
+            aUp.uploadError = errU;
+            d.saveSteps[ti].status = 'error';
+            d.saveSteps[ti].message = errU;
+            failures.push({ id: task.id, label: task.label, message: errU });
+            renderAssetCardsDom();
+          }
+        } else if (task.type === 'delete') {
+          var aDel = d.assets[task.key];
+          res = await ApiClient.call('deleteBrandingAsset', { key: task.key });
+          if (res && res.success) {
+            d.saveSteps[ti].status = 'success';
+            d.baseline.assets[task.key] = '';
+            d.assets[task.key] = {
+              action: 'keep', savedUrl: '', previewUrl: '',
+              fileName: '', fileSize: 0, width: 0, height: 0, mimeType: '', base64: '', error: '', uploadError: ''
+            };
+            if (state.boot && state.boot.settings) {
+              state.boot.settings[task.key] = '';
+            }
+            applyBranding();
+            renderAssetCardsDom();
+          } else {
+            var errD = (res && res.message) || 'Gagal menghapus aset dari server.';
+            aDel.uploadError = errD;
+            d.saveSteps[ti].status = 'error';
+            d.saveSteps[ti].message = errD;
+            failures.push({ id: task.id, label: task.label, message: errD });
+            renderAssetCardsDom();
+          }
+        }
+        renderSaveProgressDom();
+      }
+
+      d.isSaving = false;
+      d.failedItems = failures;
+      computeBrandDraftDirty(d);
+      if (state.boot) ApiClient.setBootCache(state.boot);
+
+      if (!failures.length) {
+        state.brandDraft = null;
+        toast('Semua perubahan Identitas & Branding berhasil disimpan!');
+        renderAppShell();
+        if (ApiClient.getGasUrl()) {
+          refreshBoot(true);
+        }
+      } else {
+        updateStickySaveBarDom();
+        renderSaveProgressDom();
+        renderAssetCardsDom();
+        toast('Gagal pada ' + failures.length + ' proses: ' + failures.map(function (f) { return f.label; }).join(', ') + '. Draft dipertahankan untuk dicoba ulang.', 'err');
+      }
+    }
+
+    body.innerHTML =
+      '<div class="brand-workspace">' +
+        '<form id="brandForm" class="brand-form-col" novalidate>' +
+          '<div class="card brand-section-card">' +
+            '<div class="brand-section-head">' +
+              '<div class="brand-section-title-wrap">' +
+                '<div class="brand-section-ico"><i data-lucide="building-2"></i></div>' +
+                '<div><h3>1. Identitas Portal &amp; Sekolah</h3><p>Nama utama, tagline website, identitas sekolah penyelenggara, dan informasi footer aplikasi.</p></div>' +
+              '</div>' +
+            '</div>' +
+            '<div class="grid-2">' +
+              '<div class="field"><label for="brApp">Nama Aplikasi <span style="color:var(--danger)">*</span></label><input class="input" id="brApp" value="' + esc(d.form.nama_aplikasi) + '" required><span class="field-hint">Ditampilkan di sidebar kiri, tab browser, dan login.</span></div>' +
+              '<div class="field"><label for="brWeb">Nama Website / Tagline</label><input class="input" id="brWeb" value="' + esc(d.form.nama_website) + '"><span class="field-hint">Subjudul portal evaluasi di halaman depan.</span></div>' +
+              '<div class="field"><label for="brSekolah">Identitas Sekolah</label><input class="input" id="brSekolah" value="' + esc(d.form.identitas_sekolah) + '"><span class="field-hint">Ditampilkan di bawah nama aplikasi &amp; laporan PDF.</span></div>' +
+              '<div class="field"><label for="brFooter">Teks Footer</label><input class="input" id="brFooter" value="' + esc(d.form.teks_footer) + '"><span class="field-hint">Catatan hak cipta di bagian paling bawah aplikasi.</span></div>' +
+            '</div>' +
+            '<div class="field" style="margin-bottom:0"><label for="brDesc">Deskripsi Aplikasi</label><textarea class="textarea" id="brDesc" rows="2" style="min-height:76px">' + esc(d.form.deskripsi_aplikasi) + '</textarea><span class="field-hint">Ringkasan fungsi portal pada layar masuk &amp; metadata SEO.</span></div>' +
+          '</div>' +
+
+          '<div class="card brand-section-card">' +
+            '<div class="brand-section-head">' +
+              '<div class="brand-section-title-wrap">' +
+                '<div class="brand-section-ico"><i data-lucide="palette"></i></div>' +
+                '<div><h3>2. Warna Tema &amp; Mode Tampilan</h3><p>Gunakan color picker, kode HEX presisi, atau preset warna pendidikan RUANG ADYNA.</p></div>' +
+              '</div>' +
+            '</div>' +
+            '<div class="grid-2 mb-12">' +
+              '<div class="color-field-card">' +
+                '<div class="field" style="margin-bottom:0">' +
+                  '<label for="brPrimaryHex">Warna Sidebar (Tema Utama)</label>' +
+                  '<div class="color-control-row">' +
+                    '<input type="color" class="color-swatch-input" id="brPrimary" value="' + esc(d.form.warna_utama) + '" aria-label="Pilih warna sidebar">' +
+                    '<input type="text" class="input hex-code-input" id="brPrimaryHex" value="' + esc(d.form.warna_utama) + '" maxlength="7" placeholder="#0F275C" spellcheck="false">' +
+                  '</div>' +
+                  '<div class="field-err" id="brPrimaryErr"></div>' +
+                  '<span class="field-hint">Menentukan latar sidebar navigasi &amp; panel login.</span>' +
+                '</div>' +
+              '</div>' +
+              '<div class="color-field-card">' +
+                '<div class="field" style="margin-bottom:0">' +
+                  '<label for="brAccentHex">Warna Aksen (Tombol &amp; Sorotan)</label>' +
+                  '<div class="color-control-row">' +
+                    '<input type="color" class="color-swatch-input" id="brAccent" value="' + esc(d.form.warna_aksen) + '" aria-label="Pilih warna aksen">' +
+                    '<input type="text" class="input hex-code-input" id="brAccentHex" value="' + esc(d.form.warna_aksen) + '" maxlength="7" placeholder="#2563EB" spellcheck="false">' +
+                  '</div>' +
+                  '<div class="field-err" id="brAccentErr"></div>' +
+                  '<span class="field-hint">Menentukan warna tombol utama, tab aktif, dan link.</span>' +
+                '</div>' +
+              '</div>' +
+            '</div>' +
+            '<div class="field" style="max-width:340px">' +
+              '<label for="brMode">Mode Tampilan Default</label>' +
+              '<select class="select" id="brMode">' +
+                '<option value="light" ' + (d.form.mode_tampilan === 'light' ? 'selected' : '') + '>Mode Terang (Light)</option>' +
+                '<option value="dark" ' + (d.form.mode_tampilan === 'dark' ? 'selected' : '') + '>Mode Gelap (Dark)</option>' +
+              '</select>' +
+              '<span class="field-hint">Mode awal saat pengguna membuka aplikasi pertama kali.</span>' +
+            '</div>' +
+            '<div class="brand-preset-block">' +
+              '<div class="text-sm" style="font-weight:700">Pilihan Palet Preset Cepat</div>' +
+              '<div class="brand-preset-grid">' +
+                BRAND_PRESETS.map(function (p) {
+                  return '<button type="button" class="brand-preset-btn" data-brand-preset="' + esc(p.id) + '" data-p-pri="' + esc(p.primary) + '" data-p-acc="' + esc(p.accent) + '">' +
+                    '<span class="preset-dots"><span class="preset-dot" style="background:' + esc(p.primary) + '"></span><span class="preset-dot" style="background:' + esc(p.accent) + '"></span></span>' +
+                    '<span>' + esc(p.label) + '</span>' +
+                  '</button>';
+                }).join('') +
+              '</div>' +
+            '</div>' +
+          '</div>' +
+
+          '<div class="card brand-section-card">' +
+            '<div class="brand-section-head">' +
+              '<div class="brand-section-title-wrap">' +
+                '<div class="brand-section-ico"><i data-lucide="image"></i></div>' +
+                '<div><h3>3. Aset Visual (Logo &amp; Favicon)</h3><p>Pratinjau gambar langsung di browser sebelum diunggah. Logo lama tidak diganti sebelum unggahan baru berhasil.</p></div>' +
+              '</div>' +
+            '</div>' +
+            '<div class="asset-grid" id="brandAssetGrid"></div>' +
+            '<div id="brandSaveStatusPanel"></div>' +
+            '<div class="row between mt-12" style="padding-top:14px;border-top:1px solid var(--border-color);gap:10px;flex-wrap:wrap">' +
+              '<button type="button" class="btn btn-sm" id="btnRestoreBrandDefault"><i data-lucide="rotate-ccw"></i> Kembalikan ke Default</button>' +
+              '<div class="row" style="gap:8px;flex-wrap:wrap">' +
+                '<button type="submit" class="btn btn-primary" id="btnBrandSubmitMain"><i data-lucide="save"></i> Simpan Identitas &amp; Branding</button>' +
+              '</div>' +
+            '</div>' +
+          '</div>' +
+        '</form>' +
+
+        '<aside class="brand-preview-col" aria-label="Live Branding Preview">' +
+          '<div class="card brand-preview-card">' +
+            '<div class="row between mb-12" style="gap:8px;flex-wrap:wrap">' +
+              '<div>' +
+                '<h3 style="font-size:15px">Live Branding Preview</h3>' +
+                '<div class="field-hint">Terisolasi—belum diterapkan sebelum disimpan</div>' +
+              '</div>' +
+              '<div class="seg-pills">' +
+                '<button type="button" class="seg-pill" data-pv-mode-btn="light">Terang</button>' +
+                '<button type="button" class="seg-pill" data-pv-mode-btn="dark">Gelap</button>' +
+              '</div>' +
+            '</div>' +
+            '<div class="brand-preview-stage" id="brandPreviewStage" data-pv-theme="' + esc(d.previewTheme) + '">' +
+              '<div class="pv-browser-bar">' +
+                '<div class="pv-dots"><span></span><span></span><span></span></div>' +
+                '<div class="pv-tab-pill"><div class="pv-tab-fav" id="pvTabFav">T</div><span id="pvTabTitle"></span></div>' +
+              '</div>' +
+              '<div class="pv-shell">' +
+                '<div class="pv-sidebar">' +
+                  '<div class="pv-sb-brand">' +
+                    '<div class="pv-sb-logo" id="pvSbLogo">TKA</div>' +
+                    '<div class="pv-sb-txt"><strong id="pvSbApp"></strong><small id="pvSbSch"></small></div>' +
+                  '</div>' +
+                  '<div class="pv-nav-list">' +
+                    '<div class="pv-nav-item active">Dashboard</div>' +
+                    '<div class="pv-nav-item">Paket &amp; Soal</div>' +
+                    '<div class="pv-nav-item">Survei CBT</div>' +
+                    '<div class="pv-nav-item">Pengaturan</div>' +
+                  '</div>' +
+                '</div>' +
+                '<div class="pv-main">' +
+                  '<div class="pv-topbar">' +
+                    '<div class="pv-tb-title"><div id="pvTbCrumb"></div><strong id="pvTbApp"></strong></div>' +
+                    '<div class="pv-school-badge" id="pvSchBadge">SD</div>' +
+                  '</div>' +
+                  '<div class="pv-body">' +
+                    '<div class="pv-card">' +
+                      '<h4 id="pvCardTitle"></h4>' +
+                      '<p id="pvCardDesc"></p>' +
+                      '<div class="pv-btn-row">' +
+                        '<button type="button" class="pv-btn-primary" tabindex="-1">Mulai Ujian</button>' +
+                        '<button type="button" class="pv-btn-ghost" tabindex="-1">Panduan</button>' +
+                      '</div>' +
+                    '</div>' +
+                    '<div class="pv-kpi-mini">' +
+                      '<div class="pv-kpi-box"><span>Bank Soal</span><strong>120</strong></div>' +
+                      '<div class="pv-kpi-box"><span>Sekolah Aktif</span><strong>18</strong></div>' +
+                    '</div>' +
+                  '</div>' +
+                  '<div class="pv-footer" id="pvFootTxt"></div>' +
+                '</div>' +
+              '</div>' +
+            '</div>' +
+          '</div>' +
+        '</aside>' +
+      '</div>' +
+      '<div id="brandStickyBarWrap"></div>';
+
+    // Binding input teks & mode
+    [
+      { id: 'brApp', key: 'nama_aplikasi' },
+      { id: 'brWeb', key: 'nama_website' },
+      { id: 'brSekolah', key: 'identitas_sekolah' },
+      { id: 'brFooter', key: 'teks_footer' },
+      { id: 'brDesc', key: 'deskripsi_aplikasi' }
+    ].forEach(function (fld) {
+      var el = document.getElementById(fld.id);
+      if (!el) return;
+      el.oninput = function () {
+        d.form[fld.key] = el.value;
+        updateLivePreviewDom();
+        updateStickySaveBarDom();
+      };
+    });
+
+    var modeSel = document.getElementById('brMode');
+    if (modeSel) {
+      modeSel.onchange = function () {
+        d.form.mode_tampilan = modeSel.value === 'dark' ? 'dark' : 'light';
+        d.previewTheme = d.form.mode_tampilan;
+        updateLivePreviewDom();
+        updateStickySaveBarDom();
+      };
+    }
+
+    // Sinkronisasi 2 arah Color Picker <-> Input HEX
+    function bindColorPair(pickerId, hexId, errId, key) {
+      var pk = document.getElementById(pickerId);
+      var hx = document.getElementById(hexId);
+      var errEl = document.getElementById(errId);
+      if (!pk || !hx) return;
+
+      pk.oninput = pk.onchange = function () {
+        var norm = normalizeHexStrict(pk.value);
+        if (!norm) return;
+        d.form[key] = norm;
+        d.hexInvalid[key] = false;
+        hx.value = norm;
+        hx.classList.remove('is-invalid');
+        if (errEl) errEl.textContent = '';
+        updateLivePreviewDom();
+        updateStickySaveBarDom();
+      };
+
+      hx.oninput = function () {
+        var norm = normalizeHexStrict(hx.value);
+        if (norm) {
+          d.form[key] = norm;
+          d.hexInvalid[key] = false;
+          pk.value = norm;
+          hx.classList.remove('is-invalid');
+          if (errEl) errEl.textContent = '';
+        } else {
+          d.hexInvalid[key] = true;
+          hx.classList.add('is-invalid');
+          if (errEl) errEl.textContent = 'Gunakan format HEX 6 digit, mis. #0F275C';
+        }
+        updateLivePreviewDom();
+        updateStickySaveBarDom();
+      };
+
+      hx.onblur = function () {
+        var exp = expandHexOnBlur(hx.value);
+        if (exp) {
+          hx.value = exp;
+          pk.value = exp;
+          d.form[key] = exp;
+          d.hexInvalid[key] = false;
+          hx.classList.remove('is-invalid');
+          if (errEl) errEl.textContent = '';
+          updateLivePreviewDom();
+          updateStickySaveBarDom();
+        }
+      };
+    }
+
+    bindColorPair('brPrimary', 'brPrimaryHex', 'brPrimaryErr', 'warna_utama');
+    bindColorPair('brAccent', 'brAccentHex', 'brAccentErr', 'warna_aksen');
+
+    body.querySelectorAll('[data-brand-preset]').forEach(function (btn) {
+      btn.onclick = function () {
+        var pri = btn.getAttribute('data-p-pri');
+        var acc = btn.getAttribute('data-p-acc');
+        d.form.warna_utama = pri;
+        d.form.warna_aksen = acc;
+        d.hexInvalid = { warna_utama: false, warna_aksen: false };
+        var pk1 = document.getElementById('brPrimary');
+        var hx1 = document.getElementById('brPrimaryHex');
+        var er1 = document.getElementById('brPrimaryErr');
+        var pk2 = document.getElementById('brAccent');
+        var hx2 = document.getElementById('brAccentHex');
+        var er2 = document.getElementById('brAccentErr');
+        if (pk1) pk1.value = pri;
+        if (hx1) { hx1.value = pri; hx1.classList.remove('is-invalid'); }
+        if (er1) er1.textContent = '';
+        if (pk2) pk2.value = acc;
+        if (hx2) { hx2.value = acc; hx2.classList.remove('is-invalid'); }
+        if (er2) er2.textContent = '';
+        updateLivePreviewDom();
+        updateStickySaveBarDom();
+      };
+    });
+
+    body.querySelectorAll('[data-pv-mode-btn]').forEach(function (btn) {
+      btn.onclick = function () {
+        d.previewTheme = btn.getAttribute('data-pv-mode-btn') === 'dark' ? 'dark' : 'light';
+        updateLivePreviewDom();
+      };
+    });
+
+    document.getElementById('btnRestoreBrandDefault').onclick = openRestoreDefaultModal;
+    document.getElementById('brandForm').onsubmit = function (e) {
+      e.preventDefault();
+      executeBrandSave(false);
+    };
+
+    renderAssetCardsDom();
+    updateLivePreviewDom();
+    renderSaveProgressDom();
+    updateStickySaveBarDom();
+    refreshIcons();
   }
 
   function renderGuruSiswaPage(c) {
