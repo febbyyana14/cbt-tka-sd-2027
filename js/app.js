@@ -53,7 +53,9 @@
     examTimer: null,
     surveyTimer: null,
     autosaveTimer: null,
-    lastActivityTs: Date.now()
+    lastActivityTs: Date.now(),
+    networkErrorMsg: '',
+    isRetryingBoot: false
   };
   var activeUsrMenuCleanup = null;
   function closeActiveUsrMenu() {
@@ -365,6 +367,148 @@
     return ok;
   }
 
+  function resetClientSessionState() {
+    stopBackgroundTimers();
+    destroyCharts();
+    closeModal();
+    closeActiveUsrMenu();
+    state.boot = null;
+    state.brandDraft = null;
+    state.userLogsCache = null;
+    state.userFilter = { sek: '', role: '', status: '', q: '' };
+    state.proktorFilterSekolah = '';
+    state.proktorFilter = { q: '', kelas: '', status: '' };
+    state.paketUI = {
+      mapelTab: 'Bahasa Indonesia',
+      selectedId: '',
+      rightTab: 'soal',
+      justSavedBanner: '',
+      previewDevice: 'desktop'
+    };
+    state.subTab = {
+      survei: 'kelola',
+      surveiAdminCat: 'all',
+      survei_lingkungan: 'daftar',
+      survei_karakter: 'daftar',
+      pengaturan: 'branding',
+      laporan: 'nilai',
+      guruSiswa: 'users',
+      dashChart: 'paket'
+    };
+    state.activeRoute = 'dashboard';
+    state.exam = null;
+    state.surveyRun = null;
+    state.networkErrorMsg = '';
+    state.isRetryingBoot = false;
+  }
+
+  function isSessionRejectedFailure(res) {
+    if (!res || res.success) return false;
+    var msg = String(res.message || '');
+    return res.code === 'UNAUTHORIZED' ||
+      /^Sesi\s+(pengguna\s+|Anda\s+telah\s+)?(berakhir|tidak valid)/i.test(msg) ||
+      /Silakan login kembali/i.test(msg);
+  }
+
+  function isNetworkBootFailure(res) {
+    if (!res || res.success) return false;
+    return res.code === 'OFFLINE' ||
+      res.code === 'NETWORK' ||
+      res.code === 'TIMEOUT' ||
+      res.code === 'SERVER_ERROR' ||
+      res.code === 'NO_CONFIG';
+  }
+
+  function forceExpireToLogin(rawMsg) {
+    if (!state.boot && !ApiClient.getToken() && !document.getElementById('bootRetryCard') && document.getElementById('loginForm')) {
+      return;
+    }
+    var lastSettings = (state.boot && state.boot.settings) ? Object.assign({}, state.boot.settings) : null;
+    ApiClient.clearSession();
+    resetClientSessionState();
+    if (lastSettings) {
+      state.publicBranding = { branding: lastSettings };
+    }
+    applyBranding();
+    var msg = 'Sesi Anda telah berakhir atau diakhiri. Silakan login kembali.';
+    if (rawMsg && !/Sesi berakhir atau tidak valid/i.test(String(rawMsg))) {
+      msg = String(rawMsg);
+    }
+    renderLoginScreen(msg);
+  }
+
+  function renderAppNetworkBanner() {
+    var el = document.getElementById('appNetworkBanner');
+    if (!el) return;
+    if (!state.networkErrorMsg) {
+      el.innerHTML = '';
+      return;
+    }
+    el.innerHTML =
+      '<div class="app-net-banner" role="status" aria-live="polite">' +
+        '<div class="app-net-banner-info">' +
+          '<i data-lucide="wifi-off" aria-hidden="true"></i>' +
+          '<span><b>Gangguan Koneksi:</b> ' + esc(state.networkErrorMsg) + ' Sesi Anda tetap tersimpan.</span>' +
+        '</div>' +
+        '<button type="button" class="btn btn-sm" id="btnRetryAppSync"' + (state.isRetryingBoot ? ' disabled' : '') + '>' +
+          '<i data-lucide="refresh-cw" aria-hidden="true"></i> ' + (state.isRetryingBoot ? 'Memeriksa...' : 'Coba Lagi') +
+        '</button>' +
+      '</div>';
+    refreshIcons();
+    var retryBtn = document.getElementById('btnRetryAppSync');
+    if (retryBtn) {
+      retryBtn.onclick = async function () {
+        if (state.isRetryingBoot) return;
+        state.isRetryingBoot = true;
+        renderAppNetworkBanner();
+        var ok = await refreshBoot(true);
+        state.isRetryingBoot = false;
+        if (!ok && document.getElementById('appNetworkBanner')) {
+          renderAppNetworkBanner();
+        } else if (ok) {
+          toast('Koneksi pulih & data disinkronkan.');
+        }
+      };
+    }
+  }
+
+  function renderBootNetworkRetryScreen(errMsg) {
+    stopBackgroundTimers();
+    destroyCharts();
+    closeModal();
+    closeActiveUsrMenu();
+    var s = getSettings();
+    root.innerHTML =
+      '<div class="boot-splash">' +
+        '<div class="boot-card" id="bootRetryCard" style="max-width:440px">' +
+          '<div class="empty-icon" style="margin-bottom:14px"><i data-lucide="wifi-off" style="width:26px;height:26px"></i></div>' +
+          '<h2 style="font-size:19px;margin-bottom:8px">' + esc(s.nama_aplikasi || 'CBT TKA SD 2027') + '</h2>' +
+          '<p class="text-sm text-muted" style="margin:0 0 14px">' + esc(errMsg || 'Tidak dapat terhubung ke server saat memuat sesi Anda.') + '</p>' +
+          '<div class="login-alert is-network mb-16" style="text-align:left"><i data-lucide="shield-check" aria-hidden="true"></i><div>Sesi login Anda <b>masih tersimpan aman</b>. Periksa koneksi internet lalu tekan <b>Coba Muat Ulang</b>.</div></div>' +
+          '<div class="stack">' +
+            '<button type="button" class="btn btn-primary" id="btnBootRetry"><i data-lucide="refresh-cw"></i> Coba Muat Ulang</button>' +
+            '<button type="button" class="btn" id="btnBootBackLogin"><i data-lucide="log-out"></i> Keluar / Ganti Akun</button>' +
+          '</div>' +
+        '</div>' +
+      '</div>';
+    refreshIcons();
+
+    var retryBtn = document.getElementById('btnBootRetry');
+    if (retryBtn) {
+      retryBtn.onclick = async function () {
+        retryBtn.disabled = true;
+        retryBtn.innerHTML = '<span class="login-btn-spin" aria-hidden="true"></span><span>Menghubungkan Ulang...</span>';
+        await refreshBoot(false);
+      };
+    }
+    var backBtn = document.getElementById('btnBootBackLogin');
+    if (backBtn) {
+      backBtn.onclick = function () {
+        forceExpireToLogin('Anda keluar dari sesi sebelumnya. Silakan login kembali.');
+      };
+    }
+  }
+
   // ============================================
   // INITIALISASI APLIKASI (INSTANT BOOT + SWR)
   // ============================================
@@ -378,8 +522,15 @@
       }
     });
 
+    if (ApiClient && ApiClient.setSessionInvalidHandler) {
+      ApiClient.setSessionInvalidHandler(function () {
+        forceExpireToLogin('Sesi Anda telah berakhir atau diakhiri. Silakan login kembali.');
+      });
+    }
+
     var token = ApiClient.getToken();
     if (!token) {
+      ApiClient.setBootCache(null);
       applyBranding();
       renderLoginScreen();
       ApiClient.publicConfig().then(function (pub) {
@@ -392,13 +543,13 @@
       return;
     }
 
-    // SWR: Jika ada cache boot lokal, langsung render tanpa tunggu RTT GAS!
+    // SWR: Hanya gunakan cache boot lokal yang tervalidasi milik akun token saat ini
     var cached = ApiClient.getBootCache();
     if (cached && cached.data && cached.data.user) {
       state.boot = cached.data;
       applyBranding();
       renderAppShell();
-      // Refresh diam-diam di latar belakang
+      // Validasi sesi & segarkan data dengan server di latar belakang
       refreshBoot(true);
     } else {
       await refreshBoot(false);
@@ -407,19 +558,40 @@
 
   async function refreshBoot(silent) {
     var res = await ApiClient.call('boot', {});
-    if (!res.success) {
-      if (!silent) {
-        ApiClient.setToken('');
-        ApiClient.setBootCache(null);
-        renderLoginScreen(res.message);
+    if (!res || !res.success) {
+      if (isSessionRejectedFailure(res) || !ApiClient.getToken()) {
+        forceExpireToLogin('Sesi Anda telah berakhir atau diakhiri. Silakan login kembali.');
+        return false;
       }
+      var netMsg = (res && res.message) ? res.message : 'Gagal terhubung ke server aplikasi. Sesi Anda tetap tersimpan.';
+      if (isNetworkBootFailure(res) || state.boot) {
+        state.networkErrorMsg = netMsg;
+        if (state.boot) {
+          renderAppNetworkBanner();
+          if (!silent) toast(netMsg, 'warn');
+        } else {
+          renderBootNetworkRetryScreen(netMsg);
+        }
+        return false;
+      }
+      renderBootNetworkRetryScreen(netMsg);
       return false;
     }
+
+    var prevUid = (state.boot && state.boot.user && state.boot.user.id_user) ? String(state.boot.user.id_user) : '';
+    var nextUid = (res.data && res.data.user && res.data.user.id_user) ? String(res.data.user.id_user) : '';
+    if (prevUid && nextUid && prevUid !== nextUid) {
+      resetClientSessionState();
+    }
+
+    state.networkErrorMsg = '';
     state.boot = res.data;
     ApiClient.setBootCache(res.data);
     applyBranding();
     if (!state.exam && !state.surveyRun && !(silent && hasUnsavedBrandChanges())) {
       renderAppShell();
+    } else {
+      renderAppNetworkBanner();
     }
     return true;
   }
@@ -645,11 +817,14 @@
       }
 
       if (passInp) passInp.value = '';
+      var prevSettings = getSettings();
+      resetClientSessionState();
+      state.publicBranding = { branding: prevSettings };
       ApiClient.setSavedUsername('');
       ApiClient.setToken(res.data.token, remember);
       toast('Selamat datang, ' + res.data.user.nama + '!');
       var okBoot = await refreshBoot(false);
-      if (!okBoot) {
+      if (!okBoot && !document.getElementById('bootRetryCard') && !document.getElementById('loginForm')) {
         isSubmitting = false;
       }
     };
@@ -907,6 +1082,7 @@
               '</div>' +
             '</div>' +
           '</header>' +
+          '<div id="appNetworkBanner"></div>' +
           '<main class="page-content" id="pageContent"></main>' +
           '<footer class="app-footer">' +
             '<span>' + esc(s.teks_footer || '') + '</span>' +
@@ -1044,12 +1220,9 @@
       if (!confirmLeaveUnsaved()) return;
       hideSbTooltip();
       var lastSettings = (state.boot && state.boot.settings) ? Object.assign({}, state.boot.settings) : null;
-      await ApiClient.call('logout', {});
-      ApiClient.setToken('');
-      ApiClient.setBootCache(null);
-      state.boot = null;
-      state.brandDraft = null;
-      state.userLogsCache = null;
+      try { await ApiClient.call('logout', {}); } catch (e) {}
+      ApiClient.clearSession();
+      resetClientSessionState();
       if (lastSettings) {
         state.publicBranding = { branding: lastSettings };
       }
@@ -1057,6 +1230,7 @@
       renderLoginScreen();
     };
 
+    renderAppNetworkBanner();
     renderRoutePage();
     refreshIcons();
 

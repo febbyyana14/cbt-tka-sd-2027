@@ -12,6 +12,11 @@ window.ApiClient = (function () {
   var PUBLIC_BRAND_CACHE_KEY = 'cbt_tka_2027_public_branding';
   var _inflight = {};
   var _writeEpoch = 0;
+  var _sessionInvalidHandler = null;
+
+  function setSessionInvalidHandler(fn) {
+    _sessionInvalidHandler = (typeof fn === 'function') ? fn : null;
+  }
 
   function getGasUrl() {
     var url = (window.APP_CONFIG && window.APP_CONFIG.GAS_URL) ? String(window.APP_CONFIG.GAS_URL).trim() : '';
@@ -19,6 +24,26 @@ window.ApiClient = (function () {
       return '';
     }
     return url;
+  }
+
+  function getTokenUserId(tokenStr) {
+    try {
+      var t = String(tokenStr || getToken() || '');
+      var b64 = (t.split('.')[0] || '').replace(/-/g, '+').replace(/_/g, '/');
+      if (!b64) return '';
+      while (b64.length % 4) b64 += '=';
+      var bin = atob(b64);
+      var raw = bin;
+      if (typeof TextDecoder === 'function') {
+        var bytes = new Uint8Array(bin.length);
+        for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+        raw = new TextDecoder().decode(bytes);
+      }
+      var payload = JSON.parse(raw);
+      return (payload && payload.u) ? String(payload.u) : '';
+    } catch (e) {
+      return '';
+    }
   }
 
   function hasPersistentToken() {
@@ -41,7 +66,14 @@ window.ApiClient = (function () {
 
   function setToken(t, remember) {
     try {
+      var prevUid = getTokenUserId(getToken());
       if (t) {
+        var nextUid = getTokenUserId(t);
+        if (prevUid && nextUid && prevUid !== nextUid) {
+          _writeEpoch++;
+          _inflight = {};
+          setBootCache(null);
+        }
         if (remember !== undefined) {
           localStorage.setItem(REMEMBER_MODE_KEY, remember ? '1' : '0');
         }
@@ -54,6 +86,8 @@ window.ApiClient = (function () {
           localStorage.removeItem(TOKEN_KEY);
         }
       } else {
+        _writeEpoch++;
+        _inflight = {};
         localStorage.removeItem(TOKEN_KEY);
         sessionStorage.removeItem(TOKEN_KEY);
         localStorage.removeItem(REMEMBER_MODE_KEY);
@@ -87,15 +121,31 @@ window.ApiClient = (function () {
 
   function getBootCache() {
     try {
+      var tok = getToken();
+      if (!tok) {
+        setBootCache(null);
+        return null;
+      }
       var raw = sessionStorage.getItem(BOOT_CACHE_KEY) || localStorage.getItem(BOOT_CACHE_KEY);
-      return raw ? JSON.parse(raw) : null;
+      var parsed = raw ? JSON.parse(raw) : null;
+      if (!parsed || !parsed.data || !parsed.data.user) return null;
+
+      var tokUid = getTokenUserId(tok);
+      var cacheUid = String(parsed.uid || parsed.data.user.id_user || '');
+      if (tokUid && cacheUid && tokUid !== cacheUid) {
+        // Isolasi ketat: cegah cache akun sebelumnya tampil pada sesi akun berbeda
+        setBootCache(null);
+        return null;
+      }
+      return parsed;
     } catch (e) { return null; }
   }
 
   function setBootCache(data) {
     try {
       if (data) {
-        var json = JSON.stringify({ ts: Date.now(), data: data });
+        var uid = (data.user && data.user.id_user) ? String(data.user.id_user) : getTokenUserId();
+        var json = JSON.stringify({ ts: Date.now(), uid: uid, data: data });
         if (isRememberActive()) {
           localStorage.setItem(BOOT_CACHE_KEY, json);
           sessionStorage.removeItem(BOOT_CACHE_KEY);
@@ -108,6 +158,11 @@ window.ApiClient = (function () {
         sessionStorage.removeItem(BOOT_CACHE_KEY);
       }
     } catch (e) {}
+  }
+
+  function clearSession() {
+    setToken('');
+    setBootCache(null);
   }
 
   async function publicConfig() {
@@ -130,8 +185,16 @@ window.ApiClient = (function () {
     if (typeof navigator !== 'undefined' && navigator.onLine === false) {
       return { success: false, message: 'Koneksi internet terputus. Periksa jaringan Anda lalu coba lagi.', code: 'OFFLINE' };
     }
+    var timeoutMs = /(upload|backup|import|migration)/i.test(String(action || '')) ? 45000 : 25000;
+    var controller = (typeof AbortController === 'function') ? new AbortController() : null;
+    var didTimeout = false;
+    var timerId = controller ? setTimeout(function () {
+      didTimeout = true;
+      try { controller.abort(); } catch (e) {}
+    }, timeoutMs) : null;
+
     try {
-      var res = await fetch(url, {
+      var fetchOpts = {
         method: 'POST',
         headers: { 'Content-Type': 'text/plain;charset=utf-8' }, // WAJIB anti-CORS preflight GAS
         body: JSON.stringify({
@@ -139,7 +202,11 @@ window.ApiClient = (function () {
           token: getToken(),
           data: data || {}
         })
-      });
+      };
+      if (controller) fetchOpts.signal = controller.signal;
+
+      var res = await fetch(url, fetchOpts);
+      if (timerId) clearTimeout(timerId);
       if (!res.ok) {
         return { success: false, message: 'Server merespons dengan gangguan (HTTP ' + res.status + '). Coba beberapa saat lagi.', code: 'SERVER_ERROR' };
       }
@@ -149,12 +216,31 @@ window.ApiClient = (function () {
       } catch (parseErr) {
         return { success: false, message: 'Respons server tidak dapat dibaca. Coba beberapa saat lagi.', code: 'SERVER_ERROR' };
       }
-      if (!json.success && /Sesi berakhir|tidak valid/i.test(json.message || '')) {
-        setToken('');
-        setBootCache(null);
+
+      var msgStr = String((json && json.message) || '');
+      var isAuthEndpoint = (action === 'login' || action === 'publicConfig' || action === 'requestPasswordHelp');
+      var isSessionInvalid = !isAuthEndpoint && json && !json.success && (
+        json.code === 'UNAUTHORIZED' ||
+        /^Sesi\s+(pengguna\s+|Anda\s+telah\s+)?(berakhir|tidak valid)/i.test(msgStr) ||
+        /Silakan login kembali/i.test(msgStr)
+      );
+      if (isSessionInvalid) {
+        json.code = 'UNAUTHORIZED';
+        clearSession();
+        if (_sessionInvalidHandler) {
+          try { _sessionInvalidHandler(msgStr); } catch (cbErr) {}
+        }
       }
       return json;
     } catch (err) {
+      if (timerId) clearTimeout(timerId);
+      if (didTimeout || (err && err.name === 'AbortError')) {
+        return {
+          success: false,
+          message: 'Koneksi ke server habis waktu (timeout). Periksa jaringan Anda lalu coba lagi.',
+          code: 'TIMEOUT'
+        };
+      }
       var offlineNow = (typeof navigator !== 'undefined' && navigator.onLine === false);
       return {
         success: false,
@@ -187,7 +273,10 @@ window.ApiClient = (function () {
   return {
     getGasUrl: getGasUrl,
     getToken: getToken,
+    getTokenUserId: getTokenUserId,
     setToken: setToken,
+    clearSession: clearSession,
+    setSessionInvalidHandler: setSessionInvalidHandler,
     isRememberActive: isRememberActive,
     getSavedUsername: getSavedUsername,
     setSavedUsername: setSavedUsername,

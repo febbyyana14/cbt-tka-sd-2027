@@ -3776,3 +3776,34 @@ button, input, select, textarea { font-family: inherit; }
   .usr-kpi-ico svg { width: 17px; height: 17px; }
   .usr-kpi-val { font-size: 20px; }
 }
+
+/* Banner & Layar Coba Lagi Gangguan Koneksi Sesi */
+.app-net-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin: 14px 24px 0;
+  padding: 10px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--kpi-amber-border);
+  background: var(--kpi-amber-bg);
+  color: var(--warn-fg);
+  font-size: 13px;
+}
+.app-net-banner-info {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+  flex: 1;
+}
+.app-net-banner-info svg {
+  width: 17px;
+  height: 17px;
+  flex-shrink: 0;
+}
+@media (max-width: 768px) {
+  .app-net-banner { margin: 12px 14px 0; }
+}
