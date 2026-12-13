@@ -35,6 +35,7 @@ window.ApiClient = (function () {
     toggleUserStatus: 15000,
     deleteUser: 15000,
     resetUserPassword: 18000,
+    saveGlobalRegistrationConfig: 15000,
     listActivationCodes: 18000,
     createActivationCodes: 22000,
     updateActivationCodeStatus: 15000,

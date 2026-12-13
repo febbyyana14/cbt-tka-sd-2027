@@ -856,6 +856,11 @@
     }
     var elFoot = document.getElementById('loginFooterText');
     if (elFoot) elFoot.textContent = s.teks_footer || '';
+    var elRegCta = document.getElementById('loginRegisterCta');
+    if (elRegCta) {
+      var isRegOn = String(s.reg_guru_aktif || 'true').toLowerCase() !== 'false';
+      elRegCta.style.display = isRegOn ? '' : 'none';
+    }
     var regWaWrap = document.getElementById('regWaActionWrap');
     if (regWaWrap) {
       var waHref = buildAdminWaLink();
@@ -952,10 +957,10 @@
                 '<i data-lucide="log-in" aria-hidden="true"></i><span>Masuk Sekarang</span>' +
               '</button>' +
             '</form>' +
-            '<div class="login-register-cta">' +
+            '<div class="login-register-cta" id="loginRegisterCta">' +
               '<span>Belum punya akun sekolah?</span>' +
               '<button type="button" class="login-register-link" id="btnOpenGuruRegister">' +
-                '<i data-lucide="key-round" aria-hidden="true"></i><span>Daftar dengan Kode Aktivasi</span>' +
+                '<i data-lucide="key-round" aria-hidden="true"></i><span>Daftar Akun Guru</span>' +
               '</button>' +
             '</div>' +
           '</section>' +
@@ -1169,12 +1174,30 @@
   function openRegisterGuruModal() {
     var waHref = buildAdminWaLink();
     var b = getLoginBranding();
+    var isRegAktif = String((b && b.reg_guru_aktif) || 'true').toLowerCase() !== 'false';
+    if (!isRegAktif) {
+      openModal(
+        'Pendaftaran Akun Guru Ditutup Sementara',
+        '<div class="badge badge-warn mb-16" style="padding:12px 14px;border-radius:10px;white-space:normal;display:flex">' +
+          'Pendaftaran akun guru mandiri saat ini sedang dinonaktifkan oleh Admin Pusat. Silakan hubungi Admin melalui WhatsApp untuk mendapatkan akses akun sekolah.' +
+        '</div>' +
+        '<div id="regWaActionWrap">' +
+          (waHref
+            ? '<a class="btn btn-success" href="' + esc(waHref) + '" target="_blank" rel="noopener noreferrer" style="width:100%"><i data-lucide="message-circle" aria-hidden="true"></i> Hubungi Admin via WA</a>'
+            : '<div class="badge badge-info" style="padding:10px;width:100%;justify-content:center">Hubungi Admin ' + esc(b.nama_aplikasi) + '</div>') +
+        '</div>',
+        null,
+        false
+      );
+      refreshIcons();
+      return;
+    }
     openModal(
       'Pendaftaran Akun Guru / Sekolah',
       '<div class="reg-wa-banner">' +
         '<div class="reg-wa-banner-copy">' +
-          '<strong>Belum punya Kode Aktivasi sekolah?</strong>' +
-          '<div class="text-xs text-muted">Kode aktivasi berlaku selamanya (1x beli) dan dapat dipakai bersama guru lain dalam 1 sekolah yang sama.</div>' +
+          '<strong>Belum punya Kode Registrasi sekolah?</strong>' +
+          '<div class="text-xs text-muted">Cukup 1 kode registrasi dari Admin untuk mengaktifkan ruang sekolah Anda, dan akun berlaku selamanya.</div>' +
         '</div>' +
         '<div id="regWaActionWrap">' +
           (waHref
@@ -1184,8 +1207,8 @@
       '</div>' +
       '<form id="regGuruForm" novalidate>' +
         '<div class="field">' +
-          '<label for="rgKode">Kode Aktivasi Resmi</label>' +
-          '<input class="input reg-code-input" id="rgKode" placeholder="Contoh: RA-7K4M-9P2R" autocomplete="off" required>' +
+          '<label for="rgKode">Kode Registrasi Resmi</label>' +
+          '<input class="input reg-code-input" id="rgKode" placeholder="Masukkan kode registrasi dari Admin" autocomplete="off" required>' +
         '</div>' +
         '<div class="grid-2">' +
           '<div class="field"><label for="rgSekolah">Nama Sekolah</label><input class="input" id="rgSekolah" placeholder="Mis. SD Negeri 02 Merdeka" required></div>' +
@@ -1261,7 +1284,7 @@
       var p2 = document.getElementById('rgPass2').value || '';
 
       showRegErr('');
-      if (!kode) { showRegErr('Masukkan Kode Aktivasi resmi dari Admin.'); return; }
+      if (!kode) { showRegErr('Masukkan Kode Registrasi resmi dari Admin.'); return; }
       if (!namaSekolah) { showRegErr('Nama sekolah wajib diisi.'); return; }
       if (!namaLengkap) { showRegErr('Nama lengkap guru wajib diisi.'); return; }
       if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) { showRegErr('Masukkan alamat email yang valid.'); return; }
@@ -1308,7 +1331,7 @@
         resetRegBtn();
         var code = res && res.code;
         var isNet = (code === 'OFFLINE' || code === 'NETWORK' || code === 'SERVER_ERROR' || code === 'NO_CONFIG');
-        showRegErr((res && res.message) ? res.message : 'Pendaftaran gagal. Periksa kembali kode aktivasi dan data Anda.', isNet);
+        showRegErr((res && res.message) ? res.message : 'Pendaftaran gagal. Periksa kembali kode registrasi dan data Anda.', isNet);
         return;
       }
 
@@ -1408,7 +1431,7 @@
       items.push({ id: 'ujian_siswa', label: 'Ujian TKA', icon: 'file-edit', group: 'Ujian & Evaluasi' });
     }
     if (role === 'Super Admin') {
-      items.push({ id: 'survei', label: 'Survei Lingkungan & Karakter', shortLabel: 'Survei', icon: 'clipboard-check', group: 'Ujian & Evaluasi' });
+      items.push({ id: 'survei', label: 'Survei Karakter', shortLabel: 'Survei', icon: 'clipboard-check', group: 'Ujian & Evaluasi' });
     } else {
       items.push({ id: 'survei_lingkungan', label: 'Survei Lingkungan Belajar', shortLabel: 'Lingkungan', icon: 'school', group: 'Ujian & Evaluasi' });
       items.push({ id: 'survei_karakter', label: 'Survei Karakter', shortLabel: 'Karakter', icon: 'heart-handshake', group: 'Ujian & Evaluasi' });
@@ -8245,19 +8268,30 @@
   function renderActivationCodesSubtab(body, subTabBarHtml, opts) {
     var settings = getSettings() || {};
     var curWa = String(settings.whatsapp_admin || '').trim();
-    var allCodes = Array.isArray(state.boot && state.boot.activationCodes) ? state.boot.activationCodes : [];
+    var regCfg = (state.boot && state.boot.regConfig) ? state.boot.regConfig : {
+      kode: '',
+      aktif: String(settings.reg_guru_aktif || 'true').toLowerCase() !== 'false'
+    };
     var curUid = String((state.boot && state.boot.user && state.boot.user.id_user) || '');
-    if (state._actCodeOwnerUid !== curUid) {
-      state._actCodeOwnerUid = curUid;
-      state._lastGeneratedCodes = null;
-      state._actCodeStatusFilter = 'all';
-      state._actCodeSearch = '';
+    if (state._regGuruOwnerUid !== curUid) {
+      state._regGuruOwnerUid = curUid;
+      state._regGuruSearch = '';
     }
-    var generatedCodes = Array.isArray(state._lastGeneratedCodes) ? state._lastGeneratedCodes : [];
-    var filterStatus = String(state._actCodeStatusFilter || 'all');
-    var searchQuery = String(state._actCodeSearch || '');
+    var searchQuery = String(state._regGuruSearch || '');
+    var allUsers = (state.boot && state.boot.users) || [];
+    var guruList = allUsers.filter(function (u) {
+      return String(u.peran || '') === 'Guru' && String(u.id_sekolah || 'PUSAT') !== 'PUSAT';
+    }).sort(function (a, b) {
+      return String(b.created_at || '').localeCompare(String(a.created_at || ''));
+    });
 
-    function fmtCodeDate(iso) {
+    var sekMap = {};
+    guruList.forEach(function (g) {
+      if (g.id_sekolah) sekMap[String(g.id_sekolah)] = true;
+    });
+    var totalSekolah = Object.keys(sekMap).length;
+
+    function fmtRegDate(iso) {
       if (!iso) return '-';
       try {
         var dt = new Date(iso);
@@ -8296,50 +8330,31 @@
       }
     }
 
-    var totalAktif = 0;
-    var totalPenuh = 0;
-    var totalDicabut = 0;
-    var totalKlaimGuru = 0;
-    allCodes.forEach(function (c) {
-      var st = String((c && c.status_kode) || 'Aktif');
-      if (st === 'Penuh') totalPenuh++;
-      else if (st === 'Dicabut') totalDicabut++;
-      else totalAktif++;
-      totalKlaimGuru += Number((c && c.terpakai_guru) || 0);
-    });
-
+    var kodeTrim = String(regCfg.kode || '').trim().toUpperCase();
+    var isRegAktif = regCfg.aktif !== false;
     var previewWaHref = buildAdminWaLink(curWa);
-    var genOutHtml = '';
-    if (generatedCodes.length) {
-      genOutHtml =
-        '<div id="genCodeOut" class="code-gen-result card" style="padding:14px;background:var(--bg-subtle);border:1px dashed var(--kpi-blue-border)">' +
-          '<div class="row" style="justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">' +
-            '<strong style="font-size:13px">Kode Aktivasi Baru Siap Dibagikan (' + generatedCodes.length + ' kode)</strong>' +
-            '<div class="row" style="gap:6px;flex-wrap:wrap">' +
-              '<button type="button" class="btn btn-primary btn-sm" id="btnCopyAllNewCodes"><i data-lucide="copy"></i> Salin Semua Kode</button>' +
-              '<button type="button" class="btn btn-sm" id="btnClearNewCodes">Tutup</button>' +
-            '</div>' +
-          '</div>' +
-          '<div class="code-gen-pill-grid">' +
-            generatedCodes.map(function (gc) {
-              var codeTxt = String((gc && gc.kode) || '');
-              return '<div class="code-gen-pill">' +
-                '<code>' + esc(codeTxt) + '</code>' +
-                '<button type="button" class="btn btn-sm" data-copy-code="' + esc(codeTxt) + '" title="Salin kode" style="padding:3px 7px;min-height:auto"><i data-lucide="copy"></i></button>' +
-              '</div>';
-            }).join('') +
-          '</div>' +
-        '</div>';
-    }
+    var statusBadgeTxt = !isRegAktif ? 'Ditutup' : (kodeTrim ? 'Aktif (Lifetime)' : 'Belum Diatur');
+    var statusCardBg = (!isRegAktif || !kodeTrim) ? '' : 'background:var(--kpi-green-bg);border-color:var(--kpi-green-border)';
 
     body.innerHTML =
       '<div class="usr-shell">' +
         subTabBarHtml +
-        '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px">' +
-          '<div class="card" style="padding:14px 16px"><div class="text-xs text-muted">Total Kode Lisensi</div><div style="font-size:22px;font-weight:800;margin-top:4px">' + allCodes.length + '</div><div class="text-xs text-muted">Berlaku selamanya</div></div>' +
-          '<div class="card" style="padding:14px 16px;background:var(--kpi-green-bg);border-color:var(--kpi-green-border)"><div class="text-xs text-muted">Kode Aktif</div><div style="font-size:22px;font-weight:800;margin-top:4px">' + totalAktif + '</div><div class="text-xs text-muted">Siap diklaim sekolah</div></div>' +
-          '<div class="card" style="padding:14px 16px;background:var(--kpi-blue-bg);border-color:var(--kpi-blue-border)"><div class="text-xs text-muted">Total Guru Terklaim</div><div style="font-size:22px;font-weight:800;margin-top:4px">' + totalKlaimGuru + '</div><div class="text-xs text-muted">Akun guru via kode</div></div>' +
-          '<div class="card" style="padding:14px 16px"><div class="text-xs text-muted">Penuh / Dicabut</div><div style="font-size:22px;font-weight:800;margin-top:4px">' + totalPenuh + ' / ' + totalDicabut + '</div><div class="text-xs text-muted">Tutup klaim baru</div></div>' +
+        '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(175px,1fr));gap:12px">' +
+          '<div class="card" style="padding:14px 16px;' + statusCardBg + '">' +
+            '<div class="text-xs text-muted">Status Pendaftaran Guru</div>' +
+            '<div style="font-size:20px;font-weight:800;margin-top:4px">' + esc(statusBadgeTxt) + '</div>' +
+            '<div class="text-xs text-muted">' + (kodeTrim ? ('Kode aktif: <code>' + esc(kodeTrim) + '</code>') : 'Atur 1 kode di form di bawah') + '</div>' +
+          '</div>' +
+          '<div class="card" style="padding:14px 16px;background:var(--kpi-blue-bg);border-color:var(--kpi-blue-border)">' +
+            '<div class="text-xs text-muted">Sekolah Pembeli Terdaftar</div>' +
+            '<div style="font-size:22px;font-weight:800;margin-top:4px">' + totalSekolah + '</div>' +
+            '<div class="text-xs text-muted">Ruang sekolah terisolasi</div>' +
+          '</div>' +
+          '<div class="card" style="padding:14px 16px">' +
+            '<div class="text-xs text-muted">Total Akun Guru</div>' +
+            '<div style="font-size:22px;font-weight:800;margin-top:4px">' + guruList.length + '</div>' +
+            '<div class="text-xs text-muted">Aktif selamanya (1x daftar)</div>' +
+          '</div>' +
         '</div>' +
 
         '<div class="grid-2">' +
@@ -8367,65 +8382,47 @@
           '<div class="card">' +
             '<div class="usr-head-row" style="margin-bottom:12px">' +
               '<div class="usr-head-title">' +
-                '<h3>Buat Kode Aktivasi Sekolah</h3>' +
-                '<p>Guru ke-1 membentuk sekolah baru; guru berikutnya pada kode yang sama bergabung ke sekolah tersebut.</p>' +
+                '<h3>1 Kode Registrasi Global (Lifetime)</h3>' +
+                '<p>Cukup atur 1 kode untuk seluruh pembeli. Jika suatu hari bocor, tinggal ganti kode baru dan akun lama tetap aktif.</p>' +
               '</div>' +
             '</div>' +
-            '<form id="genCodeForm">' +
+            '<form id="regGlobalForm">' +
               '<div class="field">' +
-                '<label for="gcLabel">Label Batch / Nama Pembeli</label>' +
-                '<input class="input" id="gcLabel" maxlength="80" placeholder="Mis. Paket SDN 01 Harapan / Pembelian April">' +
+                '<label class="row" style="gap:8px;cursor:pointer;font-weight:600">' +
+                  '<input type="checkbox" id="rgCfgAktif"' + (isRegAktif ? ' checked' : '') + '>' +
+                  '<span>Aktifkan pendaftaran akun guru mandiri di halaman Login</span>' +
+                '</label>' +
               '</div>' +
-              '<div class="grid-2">' +
-                '<div class="field">' +
-                  '<label for="gcCount">Jumlah Kode</label>' +
-                  '<input class="input" id="gcCount" type="number" min="1" max="50" value="1" required>' +
+              '<div class="field">' +
+                '<label for="rgCfgKode">Kode Registrasi Global (4–40 karakter, tanpa spasi)</label>' +
+                '<div class="row" style="gap:8px">' +
+                  '<input class="input reg-code-input" id="rgCfgKode" value="' + esc(kodeTrim) + '" maxlength="40" placeholder="Mis. ADYNA2027 atau RA-TKA-2027" autocomplete="off" style="flex:1;min-width:160px">' +
+                  '<button type="button" class="btn btn-sm" id="btnGenRandomGlobalCode" title="Buat kode acak"><i data-lucide="sparkles"></i> Acak</button>' +
+                  '<button type="button" class="btn btn-sm" id="btnCopyGlobalCode" title="Salin kode"><i data-lucide="copy"></i> Salin</button>' +
                 '</div>' +
-                '<div class="field">' +
-                  '<label for="gcQuota">Kuota Guru per Kode</label>' +
-                  '<select class="input" id="gcQuota">' +
-                    '<option value="0" selected>Tak Terbatas (1 Sekolah)</option>' +
-                    '<option value="1">Maksimal 1 Guru</option>' +
-                    '<option value="3">Maksimal 3 Guru</option>' +
-                    '<option value="5">Maksimal 5 Guru</option>' +
-                    '<option value="10">Maksimal 10 Guru</option>' +
-                    '<option value="25">Maksimal 25 Guru</option>' +
-                  '</select>' +
-                '</div>' +
+                '<div class="text-xs text-muted" style="margin-top:6px">Setiap pendaftar otomatis dibuatkan ruang sekolah baru (<code>SEK-...</code>) dan langsung masuk Dashboard Guru.</div>' +
               '</div>' +
-              '<button type="submit" class="btn btn-primary btn-sm" id="btnGenCodes"><i data-lucide="plus-circle"></i> Buat Kode Aktivasi</button>' +
+              '<button type="submit" class="btn btn-primary btn-sm" id="btnSaveGlobalReg"><i data-lucide="save"></i> Simpan Kode Registrasi</button>' +
             '</form>' +
-            genOutHtml +
           '</div>' +
         '</div>' +
 
         '<div class="card usr-toolbar-card">' +
           '<div class="usr-head-row">' +
             '<div class="usr-head-title">' +
-              '<h3>Daftar Kode Aktivasi &amp; Klaim Sekolah</h3>' +
-              '<p>Pantau sekolah yang mengklaim setiap lisensi beserta kontak WhatsApp dan email guru pendaftar.</p>' +
+              '<h3>Daftar Sekolah &amp; Guru Terdaftar</h3>' +
+              '<p>Rekap pendaftar sekolah pembeli lengkap dengan kontak WhatsApp dan alamat email guru.</p>' +
             '</div>' +
             '<div class="usr-actions-group">' +
-              '<button type="button" class="btn btn-navy btn-sm" id="btnExportCodesXls"><i data-lucide="download"></i> Unduh Excel</button>' +
-              '<button type="button" class="btn btn-sm" id="btnRefreshCodes"><i data-lucide="refresh-cw"></i> Segarkan</button>' +
+              '<button type="button" class="btn btn-navy btn-sm" id="btnExportGuruRegXls"><i data-lucide="download"></i> Unduh Excel</button>' +
+              '<button type="button" class="btn btn-sm" id="btnRefreshGlobalReg"><i data-lucide="refresh-cw"></i> Segarkan</button>' +
             '</div>' +
           '</div>' +
-          '<div class="grid-2" style="margin-bottom:14px">' +
-            '<div class="field" style="margin-bottom:0">' +
-              '<label for="acSearchInp">Cari Kode / Sekolah / Guru / WA / Email</label>' +
-              '<input class="input" id="acSearchInp" value="' + esc(searchQuery) + '" placeholder="Ketik kode RA-..., nama sekolah, NPSN, guru, atau email...">' +
-            '</div>' +
-            '<div class="field" style="margin-bottom:0">' +
-              '<label for="acStatusFilter">Filter Status Kode</label>' +
-              '<select class="input" id="acStatusFilter">' +
-                '<option value="all"' + (filterStatus === 'all' ? ' selected' : '') + '>Semua Status (' + allCodes.length + ')</option>' +
-                '<option value="Aktif"' + (filterStatus === 'Aktif' ? ' selected' : '') + '>Aktif (' + totalAktif + ')</option>' +
-                '<option value="Penuh"' + (filterStatus === 'Penuh' ? ' selected' : '') + '>Penuh (' + totalPenuh + ')</option>' +
-                '<option value="Dicabut"' + (filterStatus === 'Dicabut' ? ' selected' : '') + '>Dicabut (' + totalDicabut + ')</option>' +
-              '</select>' +
-            '</div>' +
+          '<div class="field" style="margin-bottom:14px">' +
+            '<label for="rgGuruSearchInp">Cari Sekolah / NPSN / Nama Guru / Username / WA / Email</label>' +
+            '<input class="input" id="rgGuruSearchInp" value="' + esc(searchQuery) + '" placeholder="Ketik nama sekolah, NPSN, nama guru, email, atau nomor WA...">' +
           '</div>' +
-          '<div class="tbl-wrap" id="acTableWrap"></div>' +
+          '<div class="tbl-wrap" id="rgGuruTableWrap"></div>' +
         '</div>' +
       '</div>';
 
@@ -8438,174 +8435,61 @@
       };
     });
 
-    function getFilteredCodes() {
-      var stF = String(state._actCodeStatusFilter || 'all');
-      var qF = String(state._actCodeSearch || '').trim().toLowerCase();
-      return allCodes.filter(function (c) {
-        if (stF !== 'all' && String(c.status_kode || 'Aktif') !== stF) return false;
-        if (!qF) return true;
-        var claimsText = (Array.isArray(c.daftar_klaim) ? c.daftar_klaim : []).map(function (cl) {
-          return [cl.nama || '', cl.username || '', cl.email || '', cl.no_wa || ''].join(' ');
-        }).join(' ');
-        var hay = [c.kode || '', c.label_batch || '', c.nama_sekolah || '', c.id_sekolah || '', c.npsn || '', claimsText].join(' ').toLowerCase();
+    function getFilteredGurus() {
+      var qF = String(state._regGuruSearch || '').trim().toLowerCase();
+      if (!qF) return guruList;
+      return guruList.filter(function (g) {
+        var hay = [g.nama_sekolah || '', g.id_sekolah || '', g.npsn || '', g.nama_lengkap || '', g.username_nisn || '', g.email || '', g.no_wa || ''].join(' ').toLowerCase();
         return hay.indexOf(qF) !== -1;
       });
     }
 
-    function openCodeStatusConfirm(kodeStr, op) {
-      var isDel = (op === 'delete');
-      var isRev = (op === 'revoke');
-      var title = isDel ? 'Hapus Kode Aktivasi' : (isRev ? 'Cabut Kode Aktivasi' : 'Aktifkan Kembali Kode');
-      var warnTxt = isDel
-        ? 'Kode <strong>' + esc(kodeStr) + '</strong> belum pernah dipakai dan akan dihapus permanen.'
-        : (isRev
-          ? 'Kode <strong>' + esc(kodeStr) + '</strong> akan dinonaktifkan sehingga guru baru tidak bisa mendaftar memakai kode ini. Guru yang sudah terdaftar tetap aktif.'
-          : 'Kode <strong>' + esc(kodeStr) + '</strong> akan diaktifkan kembali sesuai sisa kuota guru yang tersedia.');
-      openModal(
-        title,
-        '<div class="usr-conf-warn ' + (isDel || isRev ? 'is-danger' : '') + '">' +
-          '<i data-lucide="alert-triangle"></i>' +
-          '<div>' + warnTxt + '</div>' +
-        '</div>' +
-        '<div id="acConfErr" class="field-err mb-12"></div>' +
-        '<div class="row" style="justify-content:flex-end;gap:8px;flex-wrap:wrap">' +
-          '<button type="button" class="btn" id="acConfCancelBtn">Batal</button>' +
-          '<button type="button" class="btn ' + (isDel || isRev ? 'btn-danger' : 'btn-primary') + '" id="acConfOkBtn">' + esc(isDel ? 'Ya, Hapus Kode' : (isRev ? 'Ya, Cabut Kode' : 'Aktifkan Kode')) + '</button>' +
-        '</div>',
-        null,
-        false
-      );
-      document.getElementById('acConfCancelBtn').onclick = closeModal;
-      var okBtn = document.getElementById('acConfOkBtn');
-      var errBox = document.getElementById('acConfErr');
-      okBtn.onclick = async function () {
-        var reqEpoch = ApiClient.getSessionEpoch();
-        var reqToken = ApiClient.getToken();
-        okBtn.disabled = true;
-        okBtn.textContent = 'Memproses...';
-        if (errBox) errBox.textContent = '';
-        var r = await ApiClient.call('updateActivationCodeStatus', { kode: kodeStr, op: op });
-        if (isStaleCall(r, reqEpoch, reqToken)) return;
-        if (!r || !r.success) {
-          okBtn.disabled = false;
-          okBtn.textContent = isDel ? 'Ya, Hapus Kode' : (isRev ? 'Ya, Cabut Kode' : 'Aktifkan Kode');
-          var emsg = (r && r.message) ? r.message : 'Gagal memperbarui status kode.';
-          if (document.body.contains(errBox)) errBox.textContent = emsg;
-          toast(emsg, 'err');
-          return;
-        }
-        var listR = await ApiClient.call('listActivationCodes', {});
-        if (isStaleCall(listR, reqEpoch, reqToken)) return;
-        if (listR && listR.success && Array.isArray(listR.data)) {
-          state.boot.activationCodes = listR.data;
-        }
-        closeModal();
-        toast(r.message || 'Status kode berhasil diperbarui.', 'ok');
-        if (document.body.contains(body)) renderManajemenUser(body, opts);
-        refreshBoot(true).catch(function () {});
-      };
-      refreshIcons();
-    }
-
-    function drawCodesTable() {
-      var wrap = document.getElementById('acTableWrap');
+    function drawGuruRegTable() {
+      var wrap = document.getElementById('rgGuruTableWrap');
       if (!wrap) return;
-      var rows = getFilteredCodes();
+      var rows = getFilteredGurus();
       if (!rows.length) {
-        wrap.innerHTML = '<div class="empty-state" style="padding:28px 16px"><i data-lucide="key-round"></i><p style="margin-top:8px">Belum ada kode aktivasi yang cocok dengan filter saat ini.</p></div>';
+        wrap.innerHTML = '<div class="empty-state" style="padding:28px 16px"><i data-lucide="building-2"></i><p style="margin-top:8px">Belum ada sekolah atau guru terdaftar yang cocok dengan pencarian saat ini.</p></div>';
         refreshIcons();
         return;
       }
       wrap.innerHTML =
         '<table class="tbl">' +
           '<thead><tr>' +
-            '<th>Kode &amp; Label</th>' +
-            '<th>Pemakaian</th>' +
-            '<th>Sekolah Terhubung</th>' +
-            '<th>Guru Terklaim</th>' +
+            '<th>Sekolah &amp; NPSN</th>' +
+            '<th>Guru / Operator</th>' +
+            '<th>Kontak WA &amp; Email</th>' +
             '<th>Status</th>' +
-            '<th>Aksi</th>' +
+            '<th>Terdaftar</th>' +
           '</tr></thead>' +
           '<tbody>' +
-            rows.map(function (c) {
-              var st = String(c.status_kode || 'Aktif');
-              var stCls = (st === 'Aktif') ? 'badge-ok' : (st === 'Penuh' ? 'badge-info' : 'badge-warn');
-              var kuota = Number(c.kuota_guru || 0);
-              var used = Number(c.terpakai_guru || 0);
-              var claims = Array.isArray(c.daftar_klaim) ? c.daftar_klaim : [];
-              var claimsHtml = claims.length
-                ? '<div class="code-claims-list">' + claims.map(function (cl) {
-                    var waDigits = normalizeWaDigits(cl.no_wa || '');
-                    return '<div class="code-claim-item">' +
-                      '<div><strong>' + esc(cl.nama || cl.username || '-') + '</strong> (<code>' + esc(cl.username || '-') + '</code>)</div>' +
-                      '<div class="text-xs text-muted">' +
-                        (waDigits ? '<a class="usr-contact-wa" href="https://wa.me/' + esc(waDigits) + '" target="_blank" rel="noopener noreferrer">' + esc(cl.no_wa || waDigits) + '</a>' : '') +
-                        (waDigits && cl.email ? ' • ' : '') +
-                        (cl.email ? esc(cl.email) : '') +
-                      '</div>' +
-                    '</div>';
-                  }).join('') + '</div>'
-                : '<span class="text-xs text-muted">Belum ada klaim</span>';
-              var sekHtml = c.nama_sekolah
-                ? '<strong>' + esc(c.nama_sekolah) + '</strong><div class="usr-contact-line">ID: <code>' + esc(c.id_sekolah || '-') + '</code>' + (c.npsn ? (' • NPSN: ' + esc(c.npsn)) : '') + '</div>'
-                : '<span class="text-xs text-muted">Belum terikat sekolah</span>';
-              var toggleOp = (st === 'Dicabut') ? 'activate' : 'revoke';
-              var toggleLbl = (st === 'Dicabut') ? 'Aktifkan' : 'Cabut';
+            rows.map(function (g) {
+              var waDigits = g.no_wa ? normalizeWaDigits(g.no_wa) : '';
               return '<tr>' +
                 '<td>' +
-                  '<div class="row" style="gap:6px;align-items:center">' +
-                    '<code><strong>' + esc(c.kode) + '</strong></code>' +
-                    '<button type="button" class="btn btn-sm" data-copy-code="' + esc(c.kode) + '" title="Salin kode" style="padding:2px 6px;min-height:auto"><i data-lucide="copy"></i></button>' +
-                  '</div>' +
-                  '<div class="usr-contact-line">' + esc(c.label_batch || '-') + '</div>' +
+                  '<strong>' + esc(g.nama_sekolah || g.id_sekolah || '-') + '</strong>' +
+                  '<div class="usr-contact-line">ID: <code>' + esc(g.id_sekolah || '-') + '</code>' + (g.npsn ? (' • NPSN: ' + esc(g.npsn)) : '') + '</div>' +
                 '</td>' +
                 '<td>' +
-                  '<strong>' + used + ' / ' + (kuota > 0 ? kuota : 'Tak Terbatas') + '</strong>' +
-                  '<div class="usr-contact-line">Dibuat: ' + esc(fmtCodeDate(c.created_at)) + '</div>' +
+                  '<strong>' + esc(g.nama_lengkap || '-') + '</strong>' +
+                  '<div class="usr-contact-line"><code>' + esc(g.username_nisn || '-') + '</code></div>' +
                 '</td>' +
-                '<td>' + sekHtml + '</td>' +
-                '<td>' + claimsHtml + '</td>' +
-                '<td><span class="badge ' + stCls + '">' + esc(st) + '</span></td>' +
                 '<td>' +
-                  '<div class="row" style="gap:6px;flex-wrap:wrap">' +
-                    '<button type="button" class="btn ' + (st === 'Dicabut' ? 'btn-success' : 'btn-amber') + ' btn-sm" data-code-op="' + toggleOp + '" data-code="' + esc(c.kode) + '">' + toggleLbl + '</button>' +
-                    (used === 0 ? '<button type="button" class="btn btn-danger btn-sm" data-code-op="delete" data-code="' + esc(c.kode) + '">Hapus</button>' : '') +
-                  '</div>' +
+                  (waDigits
+                    ? '<div><a class="usr-contact-wa" href="https://wa.me/' + esc(waDigits) + '" target="_blank" rel="noopener noreferrer">' + esc(g.no_wa || waDigits) + '</a></div>'
+                    : '<span class="text-xs text-muted">-</span>') +
+                  (g.email ? '<div class="usr-contact-line">' + esc(g.email) + '</div>' : '') +
                 '</td>' +
+                '<td><span class="badge ' + (g.status_aktif ? 'badge-ok' : 'badge-bad') + '">' + (g.status_aktif ? 'Aktif' : 'Nonaktif') + '</span></td>' +
+                '<td>' + esc(fmtRegDate(g.created_at)) + '</td>' +
               '</tr>';
             }).join('') +
           '</tbody>' +
         '</table>';
-      wrap.querySelectorAll('[data-copy-code]').forEach(function (b) {
-        b.onclick = function () { copyTextSafe(b.getAttribute('data-copy-code')); };
-      });
-      wrap.querySelectorAll('[data-code-op]').forEach(function (b) {
-        b.onclick = function () {
-          openCodeStatusConfirm(b.getAttribute('data-code'), b.getAttribute('data-code-op'));
-        };
-      });
       refreshIcons();
     }
 
-    drawCodesTable();
-
-    body.querySelectorAll('#genCodeOut [data-copy-code]').forEach(function (b) {
-      b.onclick = function () { copyTextSafe(b.getAttribute('data-copy-code')); };
-    });
-    var copyAllBtn = document.getElementById('btnCopyAllNewCodes');
-    if (copyAllBtn) {
-      copyAllBtn.onclick = function () {
-        var joined = generatedCodes.map(function (g) { return g.kode; }).filter(Boolean).join('\n');
-        copyTextSafe(joined, generatedCodes.length + ' kode aktivasi berhasil disalin.');
-      };
-    }
-    var clearNewBtn = document.getElementById('btnClearNewCodes');
-    if (clearNewBtn) {
-      clearNewBtn.onclick = function () {
-        state._lastGeneratedCodes = null;
-        renderManajemenUser(body, opts);
-      };
-    }
+    drawGuruRegTable();
 
     var waInp = document.getElementById('waAdminInp');
     var waPrev = document.getElementById('waAdminPreview');
@@ -8648,117 +8532,129 @@
       };
     }
 
-    var genForm = document.getElementById('genCodeForm');
-    if (genForm) {
-      genForm.onsubmit = function (e) {
+    var cfgKodeInp = document.getElementById('rgCfgKode');
+    if (cfgKodeInp) {
+      cfgKodeInp.oninput = function () {
+        var pos = cfgKodeInp.selectionStart;
+        cfgKodeInp.value = cfgKodeInp.value.toUpperCase().replace(/\s+/g, '');
+        try { cfgKodeInp.setSelectionRange(pos, pos); } catch (err) {}
+      };
+    }
+
+    var genRandBtn = document.getElementById('btnGenRandomGlobalCode');
+    if (genRandBtn && cfgKodeInp) {
+      genRandBtn.onclick = function () {
+        var chars = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+        function pick(n) {
+          var s = '';
+          for (var i = 0; i < n; i++) s += chars.charAt(Math.floor(Math.random() * chars.length));
+          return s;
+        }
+        cfgKodeInp.value = 'RA-' + pick(4) + '-' + pick(4);
+        toast('Kode baru dibuat — klik "Simpan Kode Registrasi" untuk menerapkan.', 'info');
+      };
+    }
+
+    var copyGlobalBtn = document.getElementById('btnCopyGlobalCode');
+    if (copyGlobalBtn && cfgKodeInp) {
+      copyGlobalBtn.onclick = function () {
+        var v = (cfgKodeInp.value || '').trim();
+        if (!v) { toast('Belum ada kode untuk disalin.', 'warn'); return; }
+        copyTextSafe(v, 'Kode registrasi disalin: ' + v);
+      };
+    }
+
+    var regGlobalForm = document.getElementById('regGlobalForm');
+    if (regGlobalForm) {
+      regGlobalForm.onsubmit = function (e) {
         e.preventDefault();
-        var labelBatch = (document.getElementById('gcLabel').value || '').trim();
-        var jumlah = Math.floor(Number(document.getElementById('gcCount').value || 1));
-        var kuota = Math.floor(Number(document.getElementById('gcQuota').value || 0));
-        if (isNaN(jumlah) || jumlah < 1 || jumlah > 50) {
-          toast('Jumlah kode harus antara 1 sampai 50.', 'err');
+        var aktifEl = document.getElementById('rgCfgAktif');
+        var aktif = !!(aktifEl && aktifEl.checked);
+        var kodeVal = cfgKodeInp ? cfgKodeInp.value.trim().toUpperCase().replace(/\s+/g, '') : '';
+        if (aktif && !kodeVal) {
+          toast('Isi Kode Registrasi Global terlebih dahulu sebelum mengaktifkan pendaftaran.', 'err');
+          if (cfgKodeInp) cfgKodeInp.focus();
           return;
         }
-        var btn = document.getElementById('btnGenCodes');
-        runWithBtnLock(btn, 'Membuat kode...', async function () {
+        if (kodeVal && !/^[A-Z0-9._-]{4,40}$/.test(kodeVal)) {
+          toast('Kode harus 4–40 karakter (huruf, angka, titik, garis bawah, atau tanda hubung).', 'err');
+          if (cfgKodeInp) cfgKodeInp.focus();
+          return;
+        }
+        var btn = document.getElementById('btnSaveGlobalReg');
+        runWithBtnLock(btn, 'Menyimpan...', async function () {
           var reqEpoch = ApiClient.getSessionEpoch();
           var reqToken = ApiClient.getToken();
-          var r = await ApiClient.call('createActivationCodes', {
-            jumlah: jumlah,
-            kuota_guru: isNaN(kuota) ? 0 : kuota,
-            label_batch: labelBatch
-          });
+          var r = await ApiClient.call('saveGlobalRegistrationConfig', { kode: kodeVal, aktif: aktif });
           if (isStaleCall(r, reqEpoch, reqToken)) return;
           if (!r || !r.success) {
-            toast((r && r.message) || 'Gagal membuat kode aktivasi.', 'err');
+            toast((r && r.message) || 'Gagal menyimpan pengaturan kode registrasi.', 'err');
             return;
           }
-          state._lastGeneratedCodes = (r.data && Array.isArray(r.data.created)) ? r.data.created : [];
-          var listR = await ApiClient.call('listActivationCodes', {});
-          if (isStaleCall(listR, reqEpoch, reqToken)) return;
-          if (listR && listR.success && Array.isArray(listR.data)) {
-            state.boot.activationCodes = listR.data;
-          } else if (state._lastGeneratedCodes.length) {
-            state.boot.activationCodes = state._lastGeneratedCodes.concat(allCodes);
-          }
-          toast(r.message || 'Kode aktivasi berhasil dibuat.', 'ok');
+          state.boot.regConfig = r.data || { kode: kodeVal, aktif: aktif };
+          if (state.boot && state.boot.settings) state.boot.settings.reg_guru_aktif = aktif ? 'true' : 'false';
+          if (state.publicBranding && state.publicBranding.branding) state.publicBranding.branding.reg_guru_aktif = aktif ? 'true' : 'false';
+          updateLoginBrandingDom();
+          toast(r.message || 'Kode registrasi global berhasil disimpan.', 'ok');
           if (document.body.contains(body)) renderManajemenUser(body, opts);
           refreshBoot(true).catch(function () {});
         });
       };
     }
 
-    var srEl = document.getElementById('acSearchInp');
-    var stEl = document.getElementById('acStatusFilter');
+    var srEl = document.getElementById('rgGuruSearchInp');
     if (srEl) {
       srEl.oninput = function () {
-        state._actCodeSearch = srEl.value;
-        drawCodesTable();
-      };
-    }
-    if (stEl) {
-      stEl.onchange = function () {
-        state._actCodeStatusFilter = stEl.value || 'all';
-        drawCodesTable();
+        state._regGuruSearch = srEl.value;
+        drawGuruRegTable();
       };
     }
 
-    var refBtn = document.getElementById('btnRefreshCodes');
+    var refBtn = document.getElementById('btnRefreshGlobalReg');
     if (refBtn) {
       refBtn.onclick = function () {
         runWithBtnLock(refBtn, 'Memuat...', async function () {
           var reqEpoch = ApiClient.getSessionEpoch();
           var reqToken = ApiClient.getToken();
-          var r = await ApiClient.call('listActivationCodes', {});
-          if (isStaleCall(r, reqEpoch, reqToken)) return;
-          if (!r || !r.success) {
-            toast((r && r.message) || 'Gagal memuat daftar kode.', 'err');
-            return;
-          }
-          state.boot.activationCodes = Array.isArray(r.data) ? r.data : [];
-          toast('Daftar kode diperbarui.', 'ok');
+          await refreshBoot(true);
+          if (isStaleCall(null, reqEpoch, reqToken)) return;
+          toast('Data sekolah & kode diperbarui.', 'ok');
           if (document.body.contains(body)) renderManajemenUser(body, opts);
         });
       };
     }
 
-    var expBtn = document.getElementById('btnExportCodesXls');
+    var expBtn = document.getElementById('btnExportGuruRegXls');
     if (expBtn) {
       expBtn.onclick = function () {
         if (typeof XLSX === 'undefined') {
           toast('Library Excel belum dimuat. Coba muat ulang halaman.', 'err');
           return;
         }
-        var rows = getFilteredCodes();
+        var rows = getFilteredGurus();
         if (!rows.length) {
-          toast('Tidak ada data kode untuk diekspor.', 'err');
+          toast('Tidak ada data sekolah/guru untuk diekspor.', 'err');
           return;
         }
-        var sheetRows = rows.map(function (c) {
-          var kuota = Number(c.kuota_guru || 0);
-          var claims = (Array.isArray(c.daftar_klaim) ? c.daftar_klaim : []).map(function (cl) {
-            return (cl.nama || cl.username || '-') + ' (' + (cl.username || '-') + ' | WA: ' + (cl.no_wa || '-') + ' | ' + (cl.email || '-') + ')';
-          }).join('; ');
+        var sheetRows = rows.map(function (g, i) {
           return {
-            'Kode Aktivasi': c.kode || '',
-            'Label / Batch': c.label_batch || '',
-            'Status': c.status_kode || 'Aktif',
-            'Terpakai Guru': Number(c.terpakai_guru || 0),
-            'Kuota Guru': kuota > 0 ? kuota : 'Tak Terbatas',
-            'ID Sekolah': c.id_sekolah || '',
-            'Nama Sekolah': c.nama_sekolah || '',
-            'NPSN': c.npsn || '',
-            'Guru Terklaim': claims,
-            'Dibuat Oleh': c.dibuat_oleh || '',
-            'Dibuat Pada': c.created_at || '',
-            'Terakhir Dipakai': c.last_used_at || ''
+            'No': i + 1,
+            'Nama Sekolah': g.nama_sekolah || '',
+            'ID Sekolah': g.id_sekolah || '',
+            'NPSN': g.npsn || '',
+            'Nama Guru': g.nama_lengkap || '',
+            'Username': g.username_nisn || '',
+            'Email': g.email || '',
+            'No. WhatsApp': g.no_wa || '',
+            'Status': g.status_aktif ? 'Aktif' : 'Nonaktif',
+            'Terdaftar Pada': g.created_at || ''
           };
         });
         var wb = XLSX.utils.book_new();
         var ws = XLSX.utils.json_to_sheet(sheetRows);
-        XLSX.utils.book_append_sheet(wb, ws, 'Kode_Aktivasi');
-        XLSX.writeFile(wb, 'Kode_Aktivasi_Ruang_Adyna.xlsx');
-        toast('File Excel kode aktivasi diunduh.', 'ok');
+        XLSX.utils.book_append_sheet(wb, ws, 'Sekolah_Terdaftar');
+        XLSX.writeFile(wb, 'Daftar_Sekolah_Guru_Ruang_Adyna.xlsx');
+        toast('File Excel daftar sekolah & guru diunduh.', 'ok');
       };
     }
 
@@ -8772,12 +8668,11 @@
     var users = state.boot.users || [];
     var rombels = state.boot.rombels || [];
     var resetReqs = state.boot.resetRequests || [];
-    var actCodes = (!isGuruMode && Array.isArray(state.boot && state.boot.activationCodes)) ? state.boot.activationCodes : [];
     var activeAkunTab = (!isGuruMode && state.subTab && state.subTab.akunTab === 'codes') ? 'codes' : 'users';
     var subTabBarHtml = !isGuruMode
       ? '<div class="seg-pills usr-subtab-bar" role="tablist" aria-label="Submenu Akun dan Keamanan">' +
           '<button type="button" class="seg-pill ' + (activeAkunTab === 'users' ? 'active' : '') + '" data-usr-subtab="users"><i data-lucide="users"></i> 1. Daftar Pengguna (' + users.length + ')</button>' +
-          '<button type="button" class="seg-pill ' + (activeAkunTab === 'codes' ? 'active' : '') + '" data-usr-subtab="codes"><i data-lucide="key-round"></i> 2. Kode Aktivasi &amp; Kontak WA (' + actCodes.length + ')</button>' +
+          '<button type="button" class="seg-pill ' + (activeAkunTab === 'codes' ? 'active' : '') + '" data-usr-subtab="codes"><i data-lucide="key-round"></i> 2. Kode Registrasi &amp; Kontak WA</button>' +
         '</div>'
       : '';
     if (!isGuruMode && activeAkunTab === 'codes') {
@@ -9058,7 +8953,11 @@
     }
 
     function executeDeleteUser(u) {
-      if (!u || isGuruMode) return;
+      if (!u) return;
+      if (isGuruMode && (String(u.peran || '') !== 'Siswa' || String(u.id_sekolah || '') !== String(curUser.id_sekolah || ''))) {
+        toast('Guru hanya dapat menghapus akun Siswa sekolah Anda sendiri.', 'warn');
+        return;
+      }
       if (String(u.id_user) === String(curUser.id_user) || String(u.id_user) === 'DARURAT') {
         toast('Akun yang sedang aktif digunakan atau akses darurat tidak dapat dihapus.', 'warn');
         return;
@@ -9093,9 +8992,10 @@
       closeActiveUsrMenu();
       if (wasSameTrigger) return;
 
-      var canDeleteTarget = !isGuruMode &&
+      var canDeleteTarget =
         String(targetUser.id_user) !== String(curUser.id_user) &&
-        String(targetUser.id_user) !== 'DARURAT';
+        String(targetUser.id_user) !== 'DARURAT' &&
+        (!isGuruMode || (String(targetUser.peran || '') === 'Siswa' && String(targetUser.id_sekolah || '') === String(curUser.id_sekolah || '')));
 
       triggerBtn.setAttribute('aria-expanded', 'true');
       var menu = document.createElement('div');
