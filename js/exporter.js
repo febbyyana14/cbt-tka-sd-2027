@@ -295,11 +295,11 @@ window.ReportExporter = (function () {
         var lbl1Docx = useSesuaiDocx ? 'Sesuai' : 'Benar';
         var lbl2Docx = useSesuaiDocx ? 'Tidak Sesuai' : 'Salah';
         var stmtsDocx = [
-          { k: 'A', v: q.opsi_a },
-          { k: 'B', v: q.opsi_b },
-          { k: 'C', v: q.opsi_c },
-          { k: 'D', v: q.opsi_d }
-        ].filter(function (o) { return String(o.v || '').trim() !== ''; });
+          { k: 'A', v: q.opsi_a, img: q.gambar_opsi_a },
+          { k: 'B', v: q.opsi_b, img: q.gambar_opsi_b },
+          { k: 'C', v: q.opsi_c, img: q.gambar_opsi_c },
+          { k: 'D', v: q.opsi_d, img: q.gambar_opsi_d }
+        ].filter(function (o) { return String(o.v || '').trim() !== '' || String(o.img || '').trim() !== ''; });
         bodyParts.push(docxPara('Tentukan ' + lbl1Docx + ' atau ' + lbl2Docx + ' untuk setiap pernyataan berikut:', { sizeHalfPt: 19, italic: true, color: '475569', left: 360, before: 20, after: 40 }));
         var katTblBdr = '<w:tblBorders>' +
           '<w:top w:val="single" w:sz="4" w:space="0" w:color="94A3B8"/>' +
@@ -321,9 +321,13 @@ window.ReportExporter = (function () {
           makeKatWordCell(lbl1Docx, 1300, true, true) +
           makeKatWordCell(lbl2Docx, 1450, true, true) +
         '</w:tr>' + stmtsDocx.map(function (st, si) {
+          var stmtTxt = String(st.v || '').trim() || ('[Lihat Gambar Pernyataan ' + (si + 1) + ']');
+          if (String(st.v || '').trim() && String(st.img || '').trim()) {
+            stmtTxt += ' [Gambar: ' + st.img + ']';
+          }
           return '<w:tr>' +
             makeKatWordCell(String(si + 1), 650, false, true) +
-            makeKatWordCell(String(st.v || ''), 6300, false, false) +
+            makeKatWordCell(stmtTxt, 6300, false, false) +
             makeKatWordCell('☐', 1300, false, true) +
             makeKatWordCell('☐', 1450, false, true) +
           '</w:tr>';
@@ -435,11 +439,19 @@ window.ReportExporter = (function () {
         var useSesuaiPrt = /(SESUAI|TIDAK|\bTS\b)/i.test(String(q.kunci_jawaban || ''));
         var lbl1Prt = useSesuaiPrt ? 'Sesuai' : 'Benar';
         var lbl2Prt = useSesuaiPrt ? 'Tidak Sesuai' : 'Salah';
-        var stmtsPrt = [q.opsi_a, q.opsi_b, q.opsi_c, q.opsi_d].filter(function (v) { return String(v || '').trim() !== ''; });
+        var stmtsPrt = [
+          { k: 'A', v: q.opsi_a, img: q.gambar_opsi_a },
+          { k: 'B', v: q.opsi_b, img: q.gambar_opsi_b },
+          { k: 'C', v: q.opsi_c, img: q.gambar_opsi_c },
+          { k: 'D', v: q.opsi_d, img: q.gambar_opsi_d }
+        ].filter(function (o) { return String(o.v || '').trim() !== '' || String(o.img || '').trim() !== ''; });
         opsHtml = '<div style="font-size:11.5px;color:#475569;margin:6px 0 4px"><i>Tentukan ' + escHtmlSafe(lbl1Prt) + ' atau ' + escHtmlSafe(lbl2Prt) + ' untuk setiap pernyataan:</i></div>' +
           '<table style="margin-top:4px"><thead><tr><th style="width:32px;text-align:center">No</th><th>Pernyataan</th><th style="width:88px;text-align:center">' + escHtmlSafe(lbl1Prt) + '</th><th style="width:94px;text-align:center">' + escHtmlSafe(lbl2Prt) + '</th></tr></thead><tbody>' +
-          stmtsPrt.map(function (stTxt, si) {
-            return '<tr><td style="text-align:center">' + (si + 1) + '</td><td>' + escHtmlSafe(stTxt) + '</td><td style="text-align:center;font-size:15px">&#9744;</td><td style="text-align:center;font-size:15px">&#9744;</td></tr>';
+          stmtsPrt.map(function (st, si) {
+            return '<tr><td style="text-align:center">' + (si + 1) + '</td><td>' +
+              (st.v ? '<div>' + escHtmlSafe(st.v) + '</div>' : '') +
+              (st.img ? '<div style="margin-top:4px"><img src="' + escHtmlSafe(st.img) + '" style="max-width:220px;max-height:140px;border:1px solid #E2E8F0;border-radius:6px"></div>' : '') +
+            '</td><td style="text-align:center;font-size:15px">&#9744;</td><td style="text-align:center;font-size:15px">&#9744;</td></tr>';
           }).join('') +
           '</tbody></table>';
       } else {

@@ -3778,12 +3778,13 @@
         ];
       }
 
-      var curVals = String(kunciInp.value || '').split(/[,;|]+/).map(function (tok) {
+      var rawVals = String(kunciInp.value || '').split(/[,;|]+/).map(function (tok) {
         var n = normalizeTkaKategoriPick(tok, useSesuai);
         return (n === val1 || n === val2) ? n : '';
       });
-      while (curVals.length < activeStmts.length) curVals.push(val1);
-      curVals = curVals.slice(0, activeStmts.length);
+      var curVals = activeStmts.map(function (_, idx) {
+        return rawVals[idx] || val1;
+      });
       kunciInp.value = curVals.join(',');
 
       katRowsEl.innerHTML = activeStmts.map(function (st, ri) {
@@ -3920,30 +3921,65 @@
     var soalFormEl = document.getElementById('soalForm');
     if (soalFormEl) soalFormEl.onsubmit = function (e) {
       e.preventDefault();
+      var tipe = document.getElementById('sfTipe').value;
+      var payload = {
+        id_soal: s.id_soal,
+        targetPaketId: (!s.id_soal && targetPaket) ? targetPaket.id_paket : '',
+        mapel: targetPaket ? targetPaket.mapel : s.mapel,
+        kategori_paket: targetPaket ? targetPaket.nama_paket : (s.kategori_paket || 'Umum'),
+        tipe_soal: tipe,
+        topik_kd: document.getElementById('sfTopik').value.trim() || 'Umum',
+        bobot_skor: Math.max(1, Number(document.getElementById('sfBobot').value || 1)),
+        pertanyaan_html: FileImporter.cleanMultilineText(document.getElementById('sfTanya').value),
+        url_gambar_drive: document.getElementById('sfGambarUrl').value,
+        opsi_a: FileImporter.cleanOptionText(document.getElementById('sfA').value, 'A'),
+        opsi_b: FileImporter.cleanOptionText(document.getElementById('sfB').value, 'B'),
+        opsi_c: FileImporter.cleanOptionText(document.getElementById('sfC').value, 'C'),
+        opsi_d: FileImporter.cleanOptionText(document.getElementById('sfD').value, 'D'),
+        gambar_opsi_a: document.getElementById('sfOptImgUrlA').value,
+        gambar_opsi_b: document.getElementById('sfOptImgUrlB').value,
+        gambar_opsi_c: document.getElementById('sfOptImgUrlC').value,
+        gambar_opsi_d: document.getElementById('sfOptImgUrlD').value,
+        kunci_jawaban: FileImporter.normalizeKunciSoal(document.getElementById('sfKunci').value, tipe),
+        pembahasan: FileImporter.cleanMultilineText(document.getElementById('sfBahas').value)
+      };
+      var hasEditorOpt = function (ltr) {
+        var lo = ltr.toLowerCase();
+        return !!(String(payload['opsi_' + lo] || '').trim() || String(payload['gambar_opsi_' + lo] || '').trim());
+      };
+      if (tipe === 'PGK_Kategori') {
+        var filledStmts = ['A', 'B', 'C', 'D'].filter(hasEditorOpt);
+        if (filledStmts.length < 2) {
+          toast('Soal PGK Kategori minimal memiliki 2 pernyataan (Pernyataan 1 dan 2).', 'err');
+          return;
+        }
+        var katKeys = String(payload.kunci_jawaban || '').split(',').map(function (x) { return x.trim(); }).filter(Boolean);
+        var invalidKatTok = katKeys.some(function (tok) { return ['B', 'S', 'Sesuai', 'Tidak Sesuai'].indexOf(tok) === -1; });
+        if (invalidKatTok || katKeys.length !== filledStmts.length) {
+          toast('Kunci PGK Kategori harus lengkap untuk ' + filledStmts.length + ' pernyataan yang terisi.', 'err');
+          return;
+        }
+      } else if (tipe === 'PG' || tipe === 'PG_Kompleks') {
+        if (!hasEditorOpt('A') || !hasEditorOpt('B')) {
+          toast('Minimal Opsi A dan Opsi B (teks atau gambar) harus terisi.', 'err');
+          return;
+        }
+        if (!payload.kunci_jawaban) {
+          toast('Kunci jawaban ' + (tipe === 'PG_Kompleks' ? 'PG Kompleks (mis. A,C)' : 'PG (A–D)') + ' belum valid.', 'err');
+          return;
+        }
+        var missOpt = payload.kunci_jawaban.split(',').filter(Boolean).find(function (ltr) { return !hasEditorOpt(ltr); });
+        if (missOpt) {
+          toast('Opsi ' + missOpt + ' masih kosong tetapi dipilih sebagai kunci jawaban.', 'err');
+          return;
+        }
+      } else if (!payload.kunci_jawaban) {
+        toast('Kunci jawaban wajib diisi.', 'err');
+        return;
+      }
+
       var subBtn = soalFormEl.querySelector('button[type="submit"]');
       runWithBtnLock(subBtn, 'Menyimpan soal...', async function () {
-        var tipe = document.getElementById('sfTipe').value;
-        var payload = {
-          id_soal: s.id_soal,
-          targetPaketId: (!s.id_soal && targetPaket) ? targetPaket.id_paket : '',
-          mapel: targetPaket ? targetPaket.mapel : s.mapel,
-          kategori_paket: targetPaket ? targetPaket.nama_paket : (s.kategori_paket || 'Umum'),
-          tipe_soal: tipe,
-          topik_kd: document.getElementById('sfTopik').value.trim() || 'Umum',
-          bobot_skor: Math.max(1, Number(document.getElementById('sfBobot').value || 1)),
-          pertanyaan_html: FileImporter.cleanMultilineText(document.getElementById('sfTanya').value),
-          url_gambar_drive: document.getElementById('sfGambarUrl').value,
-          opsi_a: FileImporter.cleanOptionText(document.getElementById('sfA').value, 'A'),
-          opsi_b: FileImporter.cleanOptionText(document.getElementById('sfB').value, 'B'),
-          opsi_c: FileImporter.cleanOptionText(document.getElementById('sfC').value, 'C'),
-          opsi_d: FileImporter.cleanOptionText(document.getElementById('sfD').value, 'D'),
-          gambar_opsi_a: document.getElementById('sfOptImgUrlA').value,
-          gambar_opsi_b: document.getElementById('sfOptImgUrlB').value,
-          gambar_opsi_c: document.getElementById('sfOptImgUrlC').value,
-          gambar_opsi_d: document.getElementById('sfOptImgUrlD').value,
-          kunci_jawaban: FileImporter.normalizeKunciSoal(document.getElementById('sfKunci').value, tipe),
-          pembahasan: FileImporter.cleanMultilineText(document.getElementById('sfBahas').value)
-        };
         var reqEpoch = ApiClient.getSessionEpoch();
         var reqToken = ApiClient.getToken();
         var res = await ApiClient.call('saveSoal', payload);
