@@ -46,6 +46,8 @@ window.ApiClient = (function () {
     boot: 28000,
     submitExam: 32000,
     submitSurvei: 32000,
+    gradeSimulasiExam: 28000,
+    gradeSimulasiSurvei: 25000,
     // Operasi berat (batch import, Drive media, backup/restore/reset, migrasi, mass reset)
     importUsersBatch: 50000,
     importSoalBatch: 50000,
@@ -471,7 +473,7 @@ window.ApiClient = (function () {
   async function call(action, data, opts) {
     var cfg = opts || {};
     var act = String(action || '').trim();
-    var isRead = /^(get|list|boot|public|ping|download)/i.test(act);
+    var isRead = /^(get|list|boot|public|ping|download|gradeSimulasi)/i.test(act);
     if (isRead) {
       var key = _sessionEpoch + '|' + _writeEpoch + '|' + act + '|' + buildPayloadSig(data);
       if (_inflight[key]) return _inflight[key];

@@ -3113,59 +3113,54 @@
       };
     }
 
+    async function startNonDbExamSimulasi(btnEl, idleHtml) {
+      var reqEpoch = ApiClient.getSessionEpoch();
+      var reqToken = ApiClient.getToken();
+      btnEl.disabled = true;
+      btnEl.textContent = 'Memuat soal uji coba...';
+      var res = await ApiClient.call('startExamSession', { id_paket: curP.id_paket, token_ujian: '' });
+      if (isStaleCall(res, reqEpoch, reqToken)) return;
+      if (!res || !res.success) {
+        toast((res && res.message) || 'Gagal memulai uji coba soal.', 'err');
+        btnEl.disabled = false;
+        btnEl.innerHTML = idleHtml;
+        refreshIcons();
+        return;
+      }
+      launchExamRunner(res.data);
+    }
+
     var body = document.getElementById('paketRightBody');
     if (rTab === 'soal' && isGuruRole) {
-      var mySims = (state.boot.hasilSimulasi || []).filter(function (h) { return h.id_paket === curP.id_paket; });
       body.innerHTML =
         '<div class="card mb-16">' +
-          '<h3 style="margin-bottom:8px">Mode Simulasi Guru (Pratinjau Pengalaman Siswa)</h3>' +
-          '<p class="text-sm text-muted mb-16">Soal dibuat oleh Admin Pusat agar terstandar dan rahasia. Sebagai Guru, Anda dapat mencoba langsung mengerjakan paket ini untuk meninjau kualitas soal, timer, serta melihat kunci &amp; pembahasan setelah selesai—tanpa masuk ke nilai resmi siswa.</p>' +
+          '<h3 style="margin-bottom:8px">Mode Simulasi Guru (Uji Coba Non-DB)</h3>' +
+          '<p class="text-sm text-muted mb-16">Soal dibuat oleh Admin Pusat agar terstandar dan rahasia. Sebagai Guru, Anda dapat mencoba langsung mengerjakan paket ini untuk meninjau kualitas soal, timer, serta melihat skor akhir, kunci &amp; pembahasan secara instan—<b>tanpa masuk ke database</b> dan tidak memengaruhi rekap nilai siswa.</p>' +
           '<div class="grid-3 mb-16">' +
             '<div style="padding:12px;border-radius:12px;background:var(--bg-subtle)"><div class="text-sm text-muted">Jumlah Soal</div><strong>' + totalSoalCount + ' Butir Soal</strong></div>' +
             '<div style="padding:12px;border-radius:12px;background:var(--bg-subtle)"><div class="text-sm text-muted">Durasi Ujian</div><strong>' + ((jSek && jSek.durasi_menit) || curP.durasi_menit || 60) + ' Menit</strong></div>' +
             '<div style="padding:12px;border-radius:12px;background:var(--bg-subtle)"><div class="text-sm text-muted">Aturan Sekolah</div><strong>' + (wajibTok ? 'Wajib Token' : 'Tanpa Token') + ' • ' + (izinUlang ? 'Boleh Ulang' : '1x Saja') + '</strong></div>' +
           '</div>' +
           '<div class="row" style="gap:10px;flex-wrap:wrap">' +
-            '<button class="btn btn-primary btn-lg" id="btnStartGuruSim" type="button"' + (totalSoalCount ? '' : ' disabled') + '><i data-lucide="play-circle"></i> ' + (totalSoalCount ? 'Coba Kerjakan Soal (Simulasi Guru)' : 'Soal Belum Tersedia') + '</button>' +
+            '<button class="btn btn-primary btn-lg" id="btnStartGuruSim" type="button"' + (totalSoalCount ? '' : ' disabled') + '><i data-lucide="play-circle"></i> ' + (totalSoalCount ? 'Coba Kerjakan Soal (Uji Coba Non-DB)' : 'Soal Belum Tersedia') + '</button>' +
             '<button class="btn" id="btnDownloadPaketGuru" type="button"' + (totalSoalCount ? '' : ' disabled') + '><i data-lucide="download"></i> Unduh Soal</button>' +
             '<button class="btn" id="btnGoActivateSchool" type="button"><i data-lucide="settings"></i> Atur Jadwal &amp; Token Sekolah</button>' +
           '</div>' +
         '</div>' +
-        '<div class="card">' +
-          '<div class="card-head"><h3>Riwayat Simulasi Anda pada Paket Ini</h3><span class="badge badge-info">Terpisah dari Nilai Siswa</span></div>' +
-          (mySims.length
-            ? '<div class="tbl-wrap"><table class="tbl"><thead><tr><th>Percobaan</th><th>Waktu Mulai</th><th>Selesai</th><th>Durasi</th><th>Benar/Total</th><th>Skor</th></tr></thead><tbody>' +
-              mySims.map(function (h) {
-                return '<tr>' +
-                  '<td><span class="badge badge-draft">#' + esc(h.percobaan_ke || 1) + '</span></td>' +
-                  '<td>' + esc(fmtShortTime(h.waktu_mulai)) + '</td>' +
-                  '<td>' + esc(fmtShortTime(h.waktu_submit)) + '</td>' +
-                  '<td>' + esc(fmtDurSec(h.durasi_detik)) + '</td>' +
-                  '<td>' + esc(h.jumlah_benar) + '/' + esc(h.total_soal) + '</td>' +
-                  '<td><b>' + esc(h.skor_akhir) + '</b></td>' +
-                '</tr>';
-              }).join('') +
-              '</tbody></table></div>'
-            : '<p class="text-muted text-sm">Anda belum mencoba mengerjakan simulasi untuk paket ini. Klik tombol biru di atas untuk mencoba.</p>') +
+        '<div class="card" style="border-left:4px solid var(--kpi-amber-border);background:var(--kpi-amber-bg)">' +
+          '<div class="row between" style="gap:8px;flex-wrap:wrap">' +
+            '<div>' +
+              '<h3 style="margin:0 0 4px;font-size:15.5px">Simulasi Aman Tanpa Mengisi Database</h3>' +
+              '<p class="text-sm text-muted" style="margin:0">Jawaban dan skor uji coba Guru tidak dicatat ke sheet <code>Sesi_Peserta</code> maupun <code>Hasil_Nilai</code>. Skor akhir, jumlah benar/salah, kunci jawaban, dan pembahasan langsung tampil saat Anda klik <b>Selesai &amp; Kumpulkan</b>.</p>' +
+            '</div>' +
+            '<span class="badge badge-warn">Aman • Non-DB</span>' +
+          '</div>' +
         '</div>';
 
       var simBtn = document.getElementById('btnStartGuruSim');
       if (simBtn) {
-        simBtn.onclick = async function () {
-          var reqEpoch = ApiClient.getSessionEpoch();
-          var reqToken = ApiClient.getToken();
-          simBtn.disabled = true;
-          simBtn.textContent = 'Memuat soal simulasi...';
-          var res = await ApiClient.call('startExamSession', { id_paket: curP.id_paket, token_ujian: '' });
-          if (isStaleCall(res, reqEpoch, reqToken)) return;
-          if (!res.success) {
-            toast(res.message || 'Gagal memulai simulasi.', 'err');
-            simBtn.disabled = false;
-            simBtn.textContent = 'Coba Kerjakan Soal (Simulasi Guru)';
-            return;
-          }
-          launchExamRunner(res.data);
-        };
+        var simBtnOrig = simBtn.innerHTML;
+        simBtn.onclick = function () { startNonDbExamSimulasi(simBtn, simBtnOrig); };
       }
       var goActBtnGuru = document.getElementById('btnGoActivateSchool');
       if (goActBtnGuru) {
@@ -3207,6 +3202,7 @@
               '<button class="btn btn-navy" id="btnImportSoalPaket"><i data-lucide="upload"></i> Import Soal</button>' +
               '<button class="btn" id="btnDlTplPaket"><i data-lucide="download"></i> Unduh Template Soal</button>' +
               '<button class="btn" id="btnPreviewPaket"><i data-lucide="eye"></i> Pratinjau Layar Siswa</button>' +
+              '<button class="btn btn-primary" id="btnStartAdminSim" type="button"' + (pktSoal.length ? '' : ' disabled') + ' title="Coba kerjakan paket &amp; lihat skor tanpa masuk database"><i data-lucide="play-circle"></i> Uji Coba (Non-DB)</button>' +
               '<button class="btn" id="btnDownloadPaketAdmin"><i data-lucide="file-down"></i> Unduh Soal</button>' +
             '</div>' +
             (pktSoal.length > 3 ? '<input class="input" id="searchPktSoal" placeholder="Cari soal di paket ini..." style="max-width:220px;height:36px">' : '') +
@@ -3392,6 +3388,11 @@
       };
       var prevPktBtn = document.getElementById('btnPreviewPaket');
       if (prevPktBtn) prevPktBtn.onclick = function () { openPaketPreviewModal(curP, pktSoal); };
+      var adminSimBtn = document.getElementById('btnStartAdminSim');
+      if (adminSimBtn) {
+        var adminSimOrig = adminSimBtn.innerHTML;
+        adminSimBtn.onclick = function () { startNonDbExamSimulasi(adminSimBtn, adminSimOrig); };
+      }
       var dlAdminPktBtn = document.getElementById('btnDownloadPaketAdmin');
       if (dlAdminPktBtn) dlAdminPktBtn.onclick = function () { openDownloadPaketSoalModal(curP, pktSoal); };
       drawJustSavedBanner();
@@ -5049,13 +5050,14 @@
     detachExamVisListener();
     detachOnlineSyncListeners();
 
+    var isSimMode = !!(data && data.sesi && (data.sesi.mode_simulasi || data.sesi.non_db));
     var examUid = (state.boot && state.boot.user && state.boot.user.id_user)
       ? String(state.boot.user.id_user).trim()
       : ApiClient.getTokenUserId();
     var sesiId = (data && data.sesi && data.sesi.id_sesi) ? String(data.sesi.id_sesi).trim() : '';
-    var localKey = sesiId ? ('cbt_exam_backup_' + sesiId) : '';
+    var localKey = (!isSimMode && sesiId) ? ('cbt_exam_backup_' + sesiId) : '';
     var savedLocal = null;
-    if (localKey) {
+    if (!isSimMode && localKey) {
       try {
         var parsedEx = JSON.parse(localStorage.getItem(localKey) || 'null');
         if (
@@ -5110,7 +5112,8 @@
     state.exam = {
       uid: examUid,
       id_sesi: sesiId,
-      modeSimulasi: !!(data && data.sesi && data.sesi.mode_simulasi),
+      modeSimulasi: isSimMode,
+      startedAtMs: Date.now(),
       percobaanKe: Number((data && data.sesi && data.sesi.percobaan_ke) || 1),
       paket: data.paket,
       soal: data.soal || [],
@@ -5128,12 +5131,17 @@
       isSubmitting: false,
       timeExpired: initSisa <= 0,
       lastSyncAt: (savedLocal && Number(savedLocal.syncedAt)) || srvSyncTs || 0,
-      syncStatus: initDirty ? (navigator.onLine === false ? 'offline' : 'pending') : 'synced'
+      syncStatus: isSimMode ? 'simulasi' : (initDirty ? (navigator.onLine === false ? 'offline' : 'pending') : 'synced')
     };
 
     function getExamSyncBadgeInfo() {
       var ex = state.exam;
       if (!ex) return { cls: 'badge-ok', text: 'Tersimpan otomatis' };
+      if (ex.modeSimulasi) {
+        return ex.isSubmitting
+          ? { cls: 'badge-info', text: 'Menghitung skor uji coba...' }
+          : { cls: 'badge-warn', text: 'Uji Coba (Tanpa DB)' };
+      }
       if (ex.isSubmitting) return { cls: 'badge-info', text: 'Mengirim ujian...' };
       if (ex.isSyncing) return { cls: 'badge-info', text: 'Menyimpan ke server...' };
       if (ex.syncStatus === 'error') return { cls: 'badge-bad', text: 'Gagal kirim • Tersimpan lokal' };
@@ -5155,19 +5163,19 @@
       var bs = document.getElementById('btnFinishSide');
       if (bq) {
         bq.disabled = lockBtns;
-        if (lockBtns) bq.textContent = 'Mengumpulkan...';
-        else bq.textContent = 'Selesai & Kumpulkan';
+        if (lockBtns) bq.textContent = (ex && ex.modeSimulasi) ? 'Menghitung Skor...' : 'Mengumpulkan...';
+        else bq.textContent = (ex && ex.modeSimulasi) ? 'Selesai & Lihat Skor' : 'Selesai & Kumpulkan';
       }
       if (bs) {
         bs.disabled = lockBtns;
-        if (lockBtns) bs.textContent = 'Mengumpulkan...';
-        else bs.textContent = 'Kumpulkan Ujian';
+        if (lockBtns) bs.textContent = (ex && ex.modeSimulasi) ? 'Menghitung Skor...' : 'Mengumpulkan...';
+        else bs.textContent = (ex && ex.modeSimulasi) ? 'Selesai & Lihat Skor' : 'Kumpulkan Ujian';
       }
     }
 
     function persistLocal() {
       var ex = state.exam;
-      if (!localKey || !ex || ex.id_sesi !== sesiId) return;
+      if (isSimMode || !localKey || !ex || ex.id_sesi !== sesiId) return;
       try {
         localStorage.setItem(localKey, JSON.stringify({
           uid: examUid,
@@ -5187,6 +5195,7 @@
     function markExamMutated() {
       var ex = state.exam;
       if (!ex || ex.id_sesi !== sesiId) return;
+      if (ex.modeSimulasi) return;
       ex.mutRev = (ex.mutRev || 0) + 1;
       ex.dirty = true;
       ex.syncStatus = (navigator.onLine === false) ? 'offline' : 'pending';
@@ -5222,7 +5231,7 @@
 
     async function syncServer(force) {
       var ex = state.exam;
-      if (!ex || ex.id_sesi !== sesiId || ex.isSubmitting) return false;
+      if (!ex || ex.id_sesi !== sesiId || ex.modeSimulasi || ex.isSubmitting) return false;
       if (!force && !ex.dirty && ex.mutRev <= ex.syncedRev) return true;
       if (ex.isSyncing) {
         ex.syncQueued = true;
@@ -5362,18 +5371,21 @@
           '<div class="soal-text-body" style="font-size:' + ex.fontSize + 'px;margin-bottom:20px">' + formatSoalText(q.pertanyaan_html) + '</div>' +
           '<div>' + optionsHtml + '</div>';
 
+      var isSuperSim = !!(state.boot && state.boot.user && state.boot.user.role === 'Super Admin');
+      var simBadgeLbl = isSuperSim ? 'UJI COBA ADMIN (NON-DB)' : 'UJI COBA GURU (NON-DB)';
       root.innerHTML =
         '<div class="exam-bar">' +
           '<div><strong>' + esc(ex.paket.nama_paket) + '</strong>' +
             '<div style="font-size:12px;opacity:.85">' +
-              (ex.modeSimulasi ? '<span class="badge badge-warn" style="margin-right:6px">SIMULASI GURU</span>' : '') +
-              esc(ex.paket.mapel) + ' • Percobaan #' + ex.percobaanKe +
+              (ex.modeSimulasi ? '<span class="badge badge-warn" style="margin-right:6px">' + simBadgeLbl + '</span>' : '') +
+              esc(ex.paket.mapel) + (ex.modeSimulasi ? ' • Simulasi Skor Instan' : (' • Percobaan #' + ex.percobaanKe)) +
             '</div>' +
           '</div>' +
           '<div class="row">' +
             '<span class="badge ' + pillInfo.cls + '" id="examSyncPill">' + esc(pillInfo.text) + '</span>' +
             '<button class="btn btn-sm" id="btnFontMinus">A-</button><button class="btn btn-sm" id="btnFontPlus">A+</button>' +
             '<div class="exam-timer" id="examTimerTxt">' + fmtTime(ex.sisaDetik) + '</div>' +
+            (ex.modeSimulasi ? '<button type="button" class="btn btn-sm" id="btnExitExamSim">Keluar</button>' : '') +
           '</div>' +
         '</div>' +
         '<div class="exam-layout' + (split.useSplit ? ' has-split' : '') + '">' +
@@ -5388,7 +5400,7 @@
               '<button class="btn btn-amber" id="btnDoubtQ" ' + (ex.timeExpired ? 'disabled' : '') + '>' + (isDoubt ? 'Batal Ragu-Ragu' : 'Tandai Ragu-Ragu') + '</button>' +
               (ex.idx < ex.soal.length - 1
                 ? '<button class="btn btn-primary" id="btnNextQ">Selanjutnya →</button>'
-                : '<button class="btn btn-success" id="btnFinishQ" ' + (ex.isSubmitting ? 'disabled' : '') + '>' + (ex.isSubmitting ? 'Mengumpulkan...' : 'Selesai &amp; Kumpulkan') + '</button>') +
+                : '<button class="btn btn-success" id="btnFinishQ" ' + (ex.isSubmitting ? 'disabled' : '') + '>' + (ex.isSubmitting ? (ex.modeSimulasi ? 'Menghitung Skor...' : 'Mengumpulkan...') : (ex.modeSimulasi ? 'Selesai &amp; Lihat Skor' : 'Selesai &amp; Kumpulkan')) + '</button>') +
             '</div>' +
           '</div>' +
           '<div class="card" style="height:fit-content">' +
@@ -5405,7 +5417,8 @@
                 return '<button class="q-tile ' + cls + '" data-jump-q="' + idx + '">' + (idx + 1) + '</button>';
               }).join('') +
             '</div>' +
-            '<button class="btn btn-success" id="btnFinishSide" style="width:100%" ' + (ex.isSubmitting ? 'disabled' : '') + '>' + (ex.isSubmitting ? 'Mengumpulkan...' : 'Kumpulkan Ujian') + '</button>' +
+            '<button class="btn btn-success" id="btnFinishSide" style="width:100%" ' + (ex.isSubmitting ? 'disabled' : '') + '>' + (ex.isSubmitting ? (ex.modeSimulasi ? 'Menghitung Skor...' : 'Mengumpulkan...') : (ex.modeSimulasi ? 'Selesai &amp; Lihat Skor' : 'Kumpulkan Ujian')) + '</button>' +
+            (ex.modeSimulasi ? '<button type="button" class="btn btn-sm mt-12" id="btnExitExamSimSide" style="width:100%">Keluar Tanpa Simpan</button>' : '') +
           '</div>' +
         '</div>';
 
@@ -5489,6 +5502,19 @@
       var finFn = function () { confirmSubmitExam(false); };
       if (document.getElementById('btnFinishQ')) document.getElementById('btnFinishQ').onclick = finFn;
       document.getElementById('btnFinishSide').onclick = finFn;
+      var exitExamSimFn = function () {
+        if (!state.exam || !state.exam.modeSimulasi || state.exam.isSubmitting) return;
+        detachExamVisListener();
+        detachOnlineSyncListeners();
+        stopBackgroundTimers();
+        state.exam = null;
+        state.activeRoute = 'paket_ujian';
+        renderAppShell();
+      };
+      var exExit1 = document.getElementById('btnExitExamSim');
+      var exExit2 = document.getElementById('btnExitExamSimSide');
+      if (exExit1) exExit1.onclick = exitExamSimFn;
+      if (exExit2) exExit2.onclick = exitExamSimFn;
     }
 
     function onExamVisChange() {
@@ -5603,7 +5629,10 @@
       var ex = state.exam;
       if (!ex || ex.id_sesi !== sesiId) return;
       if (ex.isSubmitting) return;
-      if (!autoByTimer && !skipPrompt && !confirm('Apakah Anda yakin ingin mengumpulkan seluruh jawaban sekarang?')) return;
+      var isSimulasi = !!ex.modeSimulasi;
+      if (!autoByTimer && !skipPrompt && !confirm(isSimulasi
+        ? 'Akhiri uji coba TKA dan tampilkan penskoran nilai sekarang? (Jawaban tidak disimpan ke database)'
+        : 'Apakah Anda yakin ingin mengumpulkan seluruh jawaban sekarang?')) return;
       ex = state.exam;
       if (!ex || ex.id_sesi !== sesiId || ex.isSubmitting) return;
 
@@ -5620,33 +5649,51 @@
 
       var reqEpoch = ApiClient.getSessionEpoch();
       var reqToken = ApiClient.getToken();
-      var isSimulasi = !!ex.modeSimulasi;
-      var payload = {
-        id_sesi: sesiId,
-        sisa_waktu_detik: ex.sisaDetik,
-        jawaban: cloneAnswerMap(ex.jawaban),
-        ragu_ragu: Object.assign({}, ex.ragu)
-      };
-
       var res;
-      try {
-        res = await ApiClient.call('submitExam', payload);
-      } catch (err) {
-        res = { success: false, code: 'NETWORK_ERROR', message: 'Koneksi gagal saat mengirim ujian.' };
-      }
 
-      if (isStaleCall(res, reqEpoch, reqToken) || !state.exam || state.exam.id_sesi !== sesiId) return;
-
-      if (!res || !res.success) {
-        state.exam.isSubmitting = false;
-        state.exam.dirty = true;
-        state.exam.syncStatus = 'error';
-        persistLocal();
-        drawRunner();
-        refreshExamSyncPill();
-        toast((res && res.message) || 'Gagal mengumpulkan ujian. Jawaban tetap tersimpan aman secara lokal.', 'err');
-        openExamSubmitRecoveryModal(res);
-        return;
+      if (isSimulasi) {
+        var simDurSec = Math.max(0, Math.round((Date.now() - (ex.startedAtMs || Date.now())) / 1000));
+        try {
+          res = await ApiClient.call('gradeSimulasiExam', {
+            id_paket: ex.paket.id_paket,
+            jawaban: cloneAnswerMap(ex.jawaban),
+            durasi_detik: simDurSec
+          });
+        } catch (errSim) {
+          res = { success: false, code: 'NETWORK_ERROR', message: 'Koneksi gagal saat menghitung skor uji coba.' };
+        }
+        if (isStaleCall(res, reqEpoch, reqToken) || !state.exam || state.exam.id_sesi !== sesiId) return;
+        if (!res || !res.success) {
+          state.exam.isSubmitting = false;
+          drawRunner();
+          refreshExamSyncPill();
+          toast((res && res.message) || 'Gagal menghitung skor uji coba. Periksa koneksi lalu coba klik Selesai & Lihat Skor lagi.', 'err');
+          return;
+        }
+      } else {
+        var payload = {
+          id_sesi: sesiId,
+          sisa_waktu_detik: ex.sisaDetik,
+          jawaban: cloneAnswerMap(ex.jawaban),
+          ragu_ragu: Object.assign({}, ex.ragu)
+        };
+        try {
+          res = await ApiClient.call('submitExam', payload);
+        } catch (err) {
+          res = { success: false, code: 'NETWORK_ERROR', message: 'Koneksi gagal saat mengirim ujian.' };
+        }
+        if (isStaleCall(res, reqEpoch, reqToken) || !state.exam || state.exam.id_sesi !== sesiId) return;
+        if (!res || !res.success) {
+          state.exam.isSubmitting = false;
+          state.exam.dirty = true;
+          state.exam.syncStatus = 'error';
+          persistLocal();
+          drawRunner();
+          refreshExamSyncPill();
+          toast((res && res.message) || 'Gagal mengumpulkan ujian. Jawaban tetap tersimpan aman secara lokal.', 'err');
+          openExamSubmitRecoveryModal(res);
+          return;
+        }
       }
 
       detachExamVisListener();
@@ -5658,8 +5705,10 @@
       }
       var resultData = res.data || {};
       state.exam = null;
-      await refreshBoot(true);
-      if (isStaleCall(null, reqEpoch, reqToken)) return;
+      if (!isSimulasi) {
+        await refreshBoot(true);
+        if (isStaleCall(null, reqEpoch, reqToken)) return;
+      }
       state.activeRoute = isSimulasi ? 'paket_ujian' : 'dashboard';
       renderAppShell();
 
@@ -5692,12 +5741,12 @@
           : '';
 
         openModal(
-          resultData.mode_simulasi ? 'Simulasi Guru Selesai!' : 'Ujian Selesai!',
-          (resultData.mode_simulasi ? '<div class="badge badge-info mb-12" style="display:flex;justify-content:center;padding:8px">Mode Simulasi Guru — Skor ini disimpan terpisah dari nilai siswa.</div>' : '') +
+          resultData.mode_simulasi ? 'Hasil Uji Coba TKA (Non-DB)' : 'Ujian Selesai!',
+          (resultData.mode_simulasi ? '<div class="badge badge-warn mb-12" style="display:flex;justify-content:center;padding:8px">Mode Uji Coba Non-DB — Skor &amp; jawaban ini tidak disimpan ke database.</div>' : '') +
           '<div style="text-align:center;padding:8px 16px 16px">' +
             '<h2>Skor Akhir</h2>' +
             '<div style="font-size:48px;font-weight:800;color:var(--brand-accent);margin:6px 0">' + esc(resultData.skor_akhir) + '</div>' +
-            '<p>Benar: <b>' + resultData.jumlah_benar + '</b> • Salah: <b>' + resultData.jumlah_salah + '</b> • Percobaan #' + esc(resultData.percobaan_ke || 1) + ' • Durasi: <b>' + esc(fmtDurSec(resultData.durasi_detik)) + '</b></p>' +
+            '<p>Benar: <b>' + resultData.jumlah_benar + '</b> • Salah: <b>' + resultData.jumlah_salah + '</b>' + (resultData.mode_simulasi ? ' • Non-DB' : (' • Percobaan #' + esc(resultData.percobaan_ke || 1))) + ' • Durasi: <b>' + esc(fmtDurSec(resultData.durasi_detik)) + '</b></p>' +
           '</div>' +
           bahasHtml,
           null,
@@ -5753,6 +5802,29 @@
     'Kesiapan & Kebiasaan TKA',
     'Saran & Masukan'
   ];
+
+  async function startSurveyTrialById(surveis, idSv, triggerBtn, loadingLabel) {
+    var reqEpoch = ApiClient.getSessionEpoch();
+    var reqToken = ApiClient.getToken();
+    var svObj = (surveis || []).find(function (x) { return x.id_survei === idSv; });
+    var origHtml = triggerBtn ? triggerBtn.innerHTML : '';
+    if (triggerBtn) {
+      triggerBtn.disabled = true;
+      triggerBtn.textContent = loadingLabel || 'Menyiapkan uji coba...';
+    }
+    var r = await ApiClient.call('getSurveiQuestions', { id_survei: idSv });
+    if (isStaleCall(r, reqEpoch, reqToken)) return;
+    if (triggerBtn) {
+      triggerBtn.disabled = false;
+      triggerBtn.innerHTML = origHtml;
+      refreshIcons();
+    }
+    if (!r || !r.success || !r.data || !r.data.length) {
+      toast((r && r.message) || 'Survei ini belum memiliki pertanyaan untuk diuji coba.', 'warn');
+      return;
+    }
+    launchSurveyRunner({ survei: svObj, pertanyaan: r.data, jawaban: {}, progres_persen: 0 }, true);
+  }
 
   function renderSurveiModule(c, kind) {
     var role = state.boot.user.role;
@@ -5867,6 +5939,7 @@
                       (isDone
                         ? '<button class="btn btn-sm" disabled>Sudah Diselesaikan</button>'
                         : '<button class="btn btn-primary btn-sm" data-start-survey="' + esc(sv.id_survei) + '">' + (sv.progres_saya > 0 ? 'Lanjutkan Survei Resmi' : 'Isi Survei Resmi') + '</button>') +
+                      '<button class="btn btn-sm" data-sv-trial-run="' + esc(sv.id_survei) + '"' + (!sv.jumlah_pertanyaan ? ' disabled' : '') + ' title="Coba kerjakan &amp; lihat penskoran tanpa masuk ke database"><i data-lucide="play-circle"></i> Uji Coba (Non-DB)</button>' +
                       '<button class="btn btn-sm" data-sv-trial-pv="' + esc(sv.id_survei) + '"' + (!sv.jumlah_pertanyaan ? ' disabled' : '') + '><i data-lucide="smartphone"></i> Pratinjau</button>' +
                     '</div>' +
                   '</div>';
@@ -5962,24 +6035,8 @@
         };
       });
       body.querySelectorAll('[data-sv-trial-run]').forEach(function (b) {
-        b.onclick = async function () {
-          var reqEpoch = ApiClient.getSessionEpoch();
-          var reqToken = ApiClient.getToken();
-          var idSv = b.getAttribute('data-sv-trial-run');
-          var svObj = surveis.find(function (x) { return x.id_survei === idSv; });
-          var origHtml = b.innerHTML;
-          b.disabled = true;
-          b.textContent = 'Menyiapkan uji coba...';
-          var r = await ApiClient.call('getSurveiQuestions', { id_survei: idSv });
-          if (isStaleCall(r, reqEpoch, reqToken)) return;
-          b.disabled = false;
-          b.innerHTML = origHtml;
-          refreshIcons();
-          if (!r.success || !r.data || !r.data.length) {
-            toast((r && r.message) || 'Survei ini belum memiliki pertanyaan untuk diuji coba.', 'warn');
-            return;
-          }
-          launchSurveyRunner({ survei: svObj, pertanyaan: r.data, jawaban: {}, progres_persen: 0 }, true);
+        b.onclick = function () {
+          startSurveyTrialById(surveis, b.getAttribute('data-sv-trial-run'), b, 'Menyiapkan uji coba...');
         };
       });
     } else if (activeTab === 'kelola') {
@@ -6161,9 +6218,8 @@
 
     function getSvSyncBadgeInfo() {
       var sr = state.surveyRun;
-      var isGuruRoleRun = (state.boot && state.boot.user && state.boot.user.role === 'Guru');
       if (!sr) return { cls: 'badge-ok', text: 'Tersimpan' };
-      if (sr.isPreview) return { cls: 'badge-warn', text: isGuruRoleRun ? 'Uji Coba (Tanpa DB)' : 'Mode Pratinjau' };
+      if (sr.isPreview) return { cls: 'badge-warn', text: sr.isSubmitting ? 'Menghitung skor...' : 'Uji Coba (Tanpa DB)' };
       if (sr.isSubmitting) return { cls: 'badge-info', text: 'Mengirim survei...' };
       if (sr.isSyncing) return { cls: 'badge-info', text: 'Menyimpan ke server...' };
       if (sr.syncStatus === 'error') return { cls: 'badge-bad', text: 'Gagal kirim • Tersimpan lokal' };
@@ -6431,33 +6487,128 @@
       }
     }
 
-    function openFinalSubmitDialog(autoExpired) {
+    async function openSurveyTrialScoreModal() {
       var sr = state.surveyRun;
-      if (!sr || sr.isSubmitting) return;
-      if (sr.isPreview) {
-        var prevAnsCount = sr.pertanyaan.filter(function (q) { return isAnswered(sr.jawaban[q.id_tanya]); }).length;
-        var isGuruPrev = (state.boot && state.boot.user && state.boot.user.role === 'Guru');
-        openModal(
-          isGuruPrev ? 'Selesai Uji Coba Guru' : 'Selesai Pratinjau Survei CBT',
-          '<div class="badge badge-warn mb-12" style="padding:10px 14px;border-radius:10px;white-space:normal;display:flex">' +
-            (isGuruPrev
-              ? '<b>Mode Uji Coba Guru:</b> Anda meninjau/menjawab <b>' + prevAnsCount + ' dari ' + sr.pertanyaan.length + '</b> butir. Simulasi ini <b>TIDAK disimpan ke database</b> dan tidak memengaruhi Rapor Pendidikan sekolah.'
-              : '<b>Mode Pratinjau Admin:</b> Anda meninjau <b>' + prevAnsCount + ' dari ' + sr.pertanyaan.length + '</b> butir. Simulasi ini tidak menyimpan jawaban ke database.') +
+      if (!sr || !sr.isPreview || sr.isSubmitting) return;
+      sr.isSubmitting = true;
+      refreshSvSavePill();
+      var bf = document.getElementById('btnSvFinish');
+      var bfs = document.getElementById('btnSvFinishSide');
+      var bex = document.getElementById('svExitBtn');
+      if (bf) { bf.disabled = true; bf.textContent = 'Menghitung Skor...'; }
+      if (bfs) { bfs.disabled = true; bfs.textContent = 'Menghitung Skor...'; }
+      if (bex) bex.disabled = true;
+
+      var reqEpoch = ApiClient.getSessionEpoch();
+      var reqToken = ApiClient.getToken();
+      var res;
+      try {
+        res = await ApiClient.call('gradeSimulasiSurvei', {
+          id_survei: sr.survei && sr.survei.id_survei,
+          jawaban: cloneAnswerMap(sr.jawaban)
+        });
+      } catch (err) {
+        res = { success: false, code: 'NETWORK_ERROR', message: 'Koneksi gagal saat menghitung skor uji coba survei.' };
+      }
+
+      if (isStaleCall(res, reqEpoch, reqToken) || !state.surveyRun || !state.surveyRun.isPreview) return;
+      sr.isSubmitting = false;
+      refreshSvSavePill();
+      if (bf) { bf.disabled = false; bf.textContent = 'Selesai & Lihat Skor'; }
+      if (bfs) { bfs.disabled = false; bfs.textContent = 'Selesai & Lihat Skor'; }
+      if (bex) bex.disabled = false;
+
+      if (!res || !res.success || !res.data) {
+        toast((res && res.message) || 'Gagal menghitung skor uji coba survei.', 'err');
+        return;
+      }
+
+      var sd = res.data;
+      var dims = sd.dimensiSummary || [];
+      var qItems = sd.pertanyaan || [];
+      var curRoleLbl = (state.boot && state.boot.user && state.boot.user.role) || 'Guru';
+      var isSvKarScore = isKarakterSurvei(sr.survei);
+      var hasOverall = (sd.indeks_rata_rata !== null && sd.indeks_rata_rata !== undefined);
+      var ovKat = sd.kategori_umum || '';
+      var ovBadgeCls = ovKat === 'Baik' ? 'badge-ok' : (ovKat === 'Sedang' ? 'badge-warn' : 'badge-bad');
+
+      var dimCardsHtml = dims.length
+        ? '<div class="rapor-grid mb-16">' +
+            dims.map(function (d) {
+              var idxVal = d.indeks !== undefined ? Number(d.indeks) : 0;
+              var kat = d.kategori || (idxVal >= 70 ? 'Baik' : (idxVal >= 50 ? 'Sedang' : 'Kurang'));
+              var cls = kat === 'Baik' ? 'rapor-baik' : (kat === 'Sedang' ? 'rapor-sedang' : 'rapor-kurang');
+              var bCls = kat === 'Baik' ? 'badge-ok' : (kat === 'Sedang' ? 'badge-warn' : 'badge-bad');
+              return '<div class="rapor-card ' + cls + '">' +
+                '<div class="row between mb-12" style="gap:6px"><strong style="font-size:13.5px">' + esc(d.dimensi) + '</strong><span class="badge ' + bCls + '">' + esc(kat) + '</span></div>' +
+                '<div class="row between mb-12" style="align-items:baseline"><span style="font-size:24px;font-weight:800">' + idxVal + '<small style="font-size:12.5px;font-weight:500;color:var(--text-muted)">/100</small></span><span class="text-sm text-muted">Skala ' + esc(d.rata_rata) + '/4 (' + (d.jumlah_butir || '-') + ' butir)</span></div>' +
+                '<div class="text-sm text-muted" style="line-height:1.45"><b>Saran Pembenahan:</b> ' + esc(d.rekomendasi || '-') + '</div>' +
+              '</div>';
+            }).join('') +
+          '</div>'
+        : '<div class="card mb-16 text-sm text-muted" style="background:var(--bg-subtle);padding:12px 14px">Belum ada butir <b>Skala Penilaian</b> yang diisi untuk menghitung indeks dimensi (0–100).</div>';
+
+      var nonScaleAnswered = qItems.filter(function (q) {
+        if (q.tipe_pertanyaan === 'Skala_Penilaian') return false;
+        if (q.tipe_pertanyaan === 'Isian') return Array.isArray(q.isian) && q.isian.length > 0;
+        return q.distribusi && Object.keys(q.distribusi).length > 0;
+      });
+      var nonScaleHtml = nonScaleAnswered.length
+        ? '<div class="card mb-16" style="padding:12px 14px">' +
+            '<h4 style="margin:0 0 8px">Ringkasan Jawaban Non-Skala (PG / Isian)</h4>' +
+            nonScaleAnswered.map(function (q) {
+              var ansTxt = q.tipe_pertanyaan === 'Isian'
+                ? q.isian.map(function (it) { return it.jawaban; }).join(', ')
+                : Object.keys(q.distribusi || {}).join(', ');
+              return '<div class="text-sm" style="padding:6px 0;border-bottom:1px solid var(--border-color)"><b>' + q.nomor_urut + '.</b> ' + esc(q.teks_pertanyaan) + '<div class="text-muted">Jawaban Anda: <code>' + esc(ansTxt) + '</code></div></div>';
+            }).join('') +
+          '</div>'
+        : '';
+
+      openModal(
+        'Hasil Penskoran Uji Coba ' + (isSvKarScore ? 'Survei Karakter' : 'Survei Lingkungan') + ' (Non-DB)',
+        '<div class="badge badge-warn mb-16" style="padding:10px 14px;border-radius:10px;white-space:normal;display:flex">' +
+          '<b>Mode Uji Coba Non-DB (' + esc(curRoleLbl) + '):</b> Skor di bawah dihitung untuk pratinjau simulasi dan <b>TIDAK disimpan ke database</b> maupun memengaruhi Rapor Pendidikan sekolah.' +
+        '</div>' +
+        '<div class="card mb-16" style="background:var(--bg-subtle);padding:14px">' +
+          '<div class="grid-3" style="text-align:center;gap:10px">' +
+            '<div><div class="text-sm text-muted">Butir Terjawab</div><strong style="font-size:22px">' + esc(sd.total_terjawab) + '/' + esc(sd.total_butir) + '</strong></div>' +
+            '<div><div class="text-sm text-muted">Indeks Rata-rata</div><strong style="font-size:24px;color:var(--brand-accent)">' + (hasOverall ? (esc(sd.indeks_rata_rata) + '/100') : '-') + '</strong></div>' +
+            '<div><div class="text-sm text-muted">Predikat Simulasi</div><div style="margin-top:4px">' + (hasOverall ? '<span class="badge ' + ovBadgeCls + '">' + esc(ovKat) + '</span>' : '<span class="badge badge-draft">Belum Dinilai</span>') + '</div></div>' +
           '</div>' +
-          '<div class="row" style="gap:10px">' +
-            '<button type="button" class="btn" onclick="document.getElementById(\'modalCloseBtn\').click()" style="flex:1">Lanjutkan Cek</button>' +
-            '<button type="button" class="btn btn-primary" id="btnExitSvPrevModal" style="flex:1">' + (isGuruPrev ? 'Keluar Mode Uji Coba' : 'Tutup Pratinjau') + '</button>' +
-          '</div>',
-          null, false
-        );
-        document.getElementById('btnExitSvPrevModal').onclick = function () {
+        '</div>' +
+        dimCardsHtml +
+        nonScaleHtml +
+        '<div class="row" style="gap:10px;flex-wrap:wrap">' +
+          '<button type="button" class="btn" id="btnBackSvTrialEdit" style="flex:1;min-width:160px">Kembali Ubah Jawaban</button>' +
+          '<button type="button" class="btn btn-primary" id="btnExitSvPrevModal" style="flex:1;min-width:160px">Selesai &amp; Keluar Uji Coba</button>' +
+        '</div>',
+        null,
+        true
+      );
+
+      var backEditBtn = document.getElementById('btnBackSvTrialEdit');
+      if (backEditBtn) {
+        backEditBtn.onclick = function () { closeModal(); };
+      }
+      var exitSvBtn = document.getElementById('btnExitSvPrevModal');
+      if (exitSvBtn) {
+        exitSvBtn.onclick = function () {
           closeModal();
-          toast(isGuruPrev ? 'Uji coba survei selesai (tidak masuk ke database).' : 'Mode pratinjau CBT selesai.', 'info');
+          toast('Uji coba survei selesai (tidak masuk ke database).', 'info');
           detachOnlineSyncListeners();
           stopBackgroundTimers();
           state.surveyRun = null;
           renderAppShell();
         };
+      }
+    }
+
+    function openFinalSubmitDialog(autoExpired) {
+      var sr = state.surveyRun;
+      if (!sr || sr.isSubmitting) return;
+      if (sr.isPreview) {
+        openSurveyTrialScoreModal();
         return;
       }
 
@@ -6619,7 +6770,7 @@
           '<div><strong>' + esc(sr.survei.judul_survei) + '</strong>' +
             '<div style="font-size:12px;opacity:.85">' +
               (sr.isPreview
-                ? ('<span class="badge badge-warn" style="margin-right:6px">' + (isGuruRoleRun ? 'MODE UJI COBA GURU (TIDAK DISIMPAN KE DB)' : 'PRATINJAU ADMIN') + '</span>')
+                ? ('<span class="badge badge-warn" style="margin-right:6px">' + (isGuruRoleRun ? 'UJI COBA GURU (TIDAK DISIMPAN KE DB)' : 'UJI COBA ADMIN (TIDAK DISIMPAN KE DB)') + '</span>')
                 : ('<span class="badge badge-info" style="margin-right:6px">' + (isSvKarRun ? 'SURVEI KARAKTER' : 'SULINGJAR CBT') + '</span>')) +
               'Mode: ' + esc(sr.survei.mode_rahasia || 'Anonim') + ' • ' + sr.pertanyaan.length + ' Butir' +
             '</div>' +
@@ -6646,7 +6797,7 @@
               '<button class="btn btn-amber" id="btnSvDoubt" ' + (sr.timeExpired ? 'disabled' : '') + '>' + (isDoubt ? 'Batal Ragu-Ragu' : 'Tandai Ragu-Ragu') + '</button>' +
               (sr.idx < sr.pertanyaan.length - 1
                 ? '<button class="btn btn-primary" id="btnSvNext">Selanjutnya →</button>'
-                : '<button class="btn btn-success" id="btnSvFinish" ' + (sr.isSubmitting ? 'disabled' : '') + '>' + (sr.isSubmitting ? 'Mengumpulkan...' : (sr.isPreview ? (isGuruRoleRun ? 'Selesai Uji Coba' : 'Tutup Pratinjau') : 'Selesai &amp; Kumpulkan')) + '</button>') +
+                : '<button class="btn btn-success" id="btnSvFinish" ' + (sr.isSubmitting ? 'disabled' : '') + '>' + (sr.isSubmitting ? (sr.isPreview ? 'Menghitung Skor...' : 'Mengumpulkan...') : (sr.isPreview ? 'Selesai &amp; Lihat Skor' : 'Selesai &amp; Kumpulkan')) + '</button>') +
             '</div>' +
           '</div>' +
           '<div class="card" style="height:fit-content">' +
@@ -6663,7 +6814,7 @@
             '<div class="text-sm text-muted mb-16" style="font-size:11.5px;display:flex;gap:10px;flex-wrap:wrap">' +
               '<span>🟩 Terjawab</span><span>🟨 Ragu</span><span>⬜ Kosong</span>' +
             '</div>' +
-            '<button type="button" class="btn btn-success mb-12" id="btnSvFinishSide" style="width:100%" ' + (sr.isSubmitting ? 'disabled' : '') + '>' + (sr.isSubmitting ? 'Mengumpulkan...' : (sr.isPreview ? (isGuruRoleRun ? 'Selesai Uji Coba' : 'Selesai Pratinjau') : 'Kumpulkan Survei')) + '</button>' +
+            '<button type="button" class="btn btn-success mb-12" id="btnSvFinishSide" style="width:100%" ' + (sr.isSubmitting ? 'disabled' : '') + '>' + (sr.isSubmitting ? (sr.isPreview ? 'Menghitung Skor...' : 'Mengumpulkan...') : (sr.isPreview ? 'Selesai &amp; Lihat Skor' : 'Kumpulkan Survei')) + '</button>' +
             '<button type="button" class="btn btn-sm" id="svExitBtn" style="width:100%" ' + (sr.isSubmitting ? 'disabled' : '') + '>' + (sr.isPreview ? 'Kembali ke Menu Survei' : 'Simpan &amp; Lanjutkan Nanti') + '</button>' +
           '</div>' +
         '</div>';
@@ -6976,6 +7127,7 @@
             '<button class="btn btn-sm" data-sv-edit="' + esc(sv.id_survei) + '">Pengaturan</button>' +
             '<button class="btn btn-navy btn-sm" data-sv-qs="' + esc(sv.id_survei) + '">Kelola / Impor Soal</button>' +
             '<button class="btn btn-sm" data-sv-pv="' + esc(sv.id_survei) + '" title="Pratinjau Tampilan Siswa (Desktop / HP)">Pratinjau</button>' +
+            '<button class="btn btn-primary btn-sm" data-sv-trial-run="' + esc(sv.id_survei) + '"' + (!sv.jumlah_pertanyaan ? ' disabled' : '') + ' title="Coba kerjakan survei &amp; lihat skor tanpa masuk database">Uji Coba</button>' +
             '<button class="btn btn-danger btn-sm" data-sv-del="' + esc(sv.id_survei) + '">Hapus</button>' +
           '</div></td>' +
         '</tr>';
@@ -7036,11 +7188,16 @@
         }
         openSurveiPreviewModal(svObj, r.data, {
           titlePrefix: 'Pratinjau Layar Siswa',
-          launchLabel: 'Buka Mode CBT Penuh',
+          launchLabel: 'Uji Coba &amp; Lihat Skor (Non-DB)',
           onLaunchFullscreen: function () {
             launchSurveyRunner({ survei: svObj, pertanyaan: r.data, jawaban: {}, progres_persen: 0 }, true);
           }
         });
+      };
+    });
+    body.querySelectorAll('[data-sv-trial-run]').forEach(function (b) {
+      b.onclick = function () {
+        startSurveyTrialById(surveis, b.getAttribute('data-sv-trial-run'), b, 'Menyiapkan...');
       };
     });
     body.querySelectorAll('[data-sv-del]').forEach(function (b) {
@@ -7635,7 +7792,7 @@
     var pdfSchoolLabel = (user.nama_sekolah && user.id_sekolah !== 'PUSAT') ? user.nama_sekolah : getSettings().identitas_sekolah;
     c.innerHTML =
       '<div class="card mb-20"><div class="row between">' +
-        '<div><h3 style="font-size:18px">Rekapitulasi, Analisis Butir &amp; Ekspor Nilai TKA</h3><p class="text-sm text-muted" style="margin:2px 0 0">' + (isSuper ? 'Data seluruh sekolah peserta, terpisah dari Survei Lingkungan Belajar.' : 'Rekap nilai resmi siswa ' + esc(user.nama_sekolah || 'sekolah Anda') + ' (simulasi Guru disimpan terpisah di Paket &amp; Simulasi).') + '</p></div>' +
+        '<div><h3 style="font-size:18px">Rekapitulasi, Analisis Butir &amp; Ekspor Nilai TKA</h3><p class="text-sm text-muted" style="margin:2px 0 0">' + (isSuper ? 'Data seluruh sekolah peserta, terpisah dari Survei Lingkungan Belajar.' : 'Rekap nilai resmi siswa ' + esc(user.nama_sekolah || 'sekolah Anda') + ' (uji coba simulasi Guru/Admin bersifat Non-DB dan tidak tercatat ke rekap).') + '</p></div>' +
         '<div class="row"><button class="btn btn-success btn-sm" id="btnLapXls"><i data-lucide="file-spreadsheet"></i> Unduh Excel</button><button class="btn btn-navy btn-sm" id="btnLapPdf"><i data-lucide="file-text"></i> Unduh PDF</button></div>' +
       '</div></div>' +
       '<div class="card mb-20">' +
@@ -10805,8 +10962,8 @@
           num: 2,
           category: 'Simulasi Guru',
           icon: 'play-circle',
-          title: 'Coba Soal di Mode Simulasi Guru',
-          desc: 'Buka menu <b>Paket &amp; Simulasi Ujian</b>, pilih Try Out atau Prediksi TKA, lalu klik <b>Coba Kerjakan Soal (Simulasi Guru)</b>. Skor simulasi terpisah dari nilai siswa dan langsung menampilkan kunci &amp; pembahasan.',
+          title: 'Coba Soal di Mode Uji Coba (Non-DB)',
+          desc: 'Buka menu <b>Paket &amp; Simulasi Ujian</b>, pilih Try Out atau Prediksi TKA, lalu klik <b>Coba Kerjakan Soal (Uji Coba Non-DB)</b>. Hasil tidak masuk ke database siswa dan langsung menampilkan skor, kunci &amp; pembahasan.',
           route: 'paket_ujian',
           btnText: 'Coba Simulasi'
         },
@@ -10898,8 +11055,8 @@
       },
       {
         idx: 1,
-        q: '2. Apakah skor Simulasi Guru tercampur dengan nilai siswa?',
-        a: 'Tidak. Skor simulasi Guru disimpan terpisah dan langsung menampilkan kunci jawaban beserta pembahasan setelah Guru selesai mengerjakan.'
+        q: '2. Apakah uji coba simulasi Guru atau Admin masuk ke database dan nilai siswa?',
+        a: 'Tidak. Mode uji coba Guru maupun Admin untuk soal TKA serta Survei Lingkungan &amp; Karakter bersifat <b>Non-DB</b>: tetap menghitung penskoran nilai &amp; pembahasan, namun tidak disimpan ke database.'
       },
       {
         idx: 2,
