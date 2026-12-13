@@ -290,7 +290,50 @@ window.ReportExporter = (function () {
 
       if (q.tipe_soal === 'Isian_Singkat') {
         bodyParts.push(docxPara('Jawaban Singkat: ________________________________________', { sizeHalfPt: 20, color: '334155', left: 360, before: 40, after: 80 }));
+      } else if (q.tipe_soal === 'PGK_Kategori') {
+        var useSesuaiDocx = /(SESUAI|TIDAK|\bTS\b)/i.test(String(q.kunci_jawaban || ''));
+        var lbl1Docx = useSesuaiDocx ? 'Sesuai' : 'Benar';
+        var lbl2Docx = useSesuaiDocx ? 'Tidak Sesuai' : 'Salah';
+        var stmtsDocx = [
+          { k: 'A', v: q.opsi_a },
+          { k: 'B', v: q.opsi_b },
+          { k: 'C', v: q.opsi_c },
+          { k: 'D', v: q.opsi_d }
+        ].filter(function (o) { return String(o.v || '').trim() !== ''; });
+        bodyParts.push(docxPara('Tentukan ' + lbl1Docx + ' atau ' + lbl2Docx + ' untuk setiap pernyataan berikut:', { sizeHalfPt: 19, italic: true, color: '475569', left: 360, before: 20, after: 40 }));
+        var katTblBdr = '<w:tblBorders>' +
+          '<w:top w:val="single" w:sz="4" w:space="0" w:color="94A3B8"/>' +
+          '<w:left w:val="single" w:sz="4" w:space="0" w:color="94A3B8"/>' +
+          '<w:bottom w:val="single" w:sz="4" w:space="0" w:color="94A3B8"/>' +
+          '<w:right w:val="single" w:sz="4" w:space="0" w:color="94A3B8"/>' +
+          '<w:insideH w:val="single" w:sz="4" w:space="0" w:color="CBD5E1"/>' +
+          '<w:insideV w:val="single" w:sz="4" w:space="0" w:color="CBD5E1"/>' +
+        '</w:tblBorders>';
+        function makeKatWordCell(txt, wDxa, hdr, center) {
+          var shd = hdr ? '<w:shd w:val="clear" w:color="auto" w:fill="F1F5F9"/>' : '';
+          var jc = center ? '<w:jc w:val="center"/>' : '';
+          var rPr = '<w:rPr>' + (hdr ? '<w:b/>' : '') + '<w:sz w:val="19"/></w:rPr>';
+          return '<w:tc><w:tcPr><w:tcW w:w="' + wDxa + '" w:type="dxa"/>' + shd + '</w:tcPr><w:p><w:pPr>' + jc + '<w:spacing w:before="40" w:after="40"/></w:pPr><w:r>' + rPr + '<w:t xml:space="preserve">' + xmlDocxEsc(txt) + '</w:t></w:r></w:p></w:tc>';
+        }
+        var katRowsXml = '<w:tr>' +
+          makeKatWordCell('No', 650, true, true) +
+          makeKatWordCell('Pernyataan', 6300, true, false) +
+          makeKatWordCell(lbl1Docx, 1300, true, true) +
+          makeKatWordCell(lbl2Docx, 1450, true, true) +
+        '</w:tr>' + stmtsDocx.map(function (st, si) {
+          return '<w:tr>' +
+            makeKatWordCell(String(si + 1), 650, false, true) +
+            makeKatWordCell(String(st.v || ''), 6300, false, false) +
+            makeKatWordCell('☐', 1300, false, true) +
+            makeKatWordCell('☐', 1450, false, true) +
+          '</w:tr>';
+        }).join('');
+        bodyParts.push('<w:tbl><w:tblPr><w:tblW w:w="9700" w:type="dxa"/><w:tblInd w:w="360" w:type="dxa"/>' + katTblBdr + '</w:tblPr><w:tblGrid><w:gridCol w:w="650"/><w:gridCol w:w="6300"/><w:gridCol w:w="1300"/><w:gridCol w:w="1450"/></w:tblGrid>' + katRowsXml + '</w:tbl>');
       } else {
+        var isMcmaDocx = (q.tipe_soal === 'PG_Kompleks');
+        if (isMcmaDocx) {
+          bodyParts.push(docxPara('(Pilih lebih dari 1 jawaban yang benar)', { sizeHalfPt: 18, italic: true, color: '475569', left: 360, before: 10, after: 30 }));
+        }
         [
           { k: 'A', v: q.opsi_a, img: q.gambar_opsi_a },
           { k: 'B', v: q.opsi_b, img: q.gambar_opsi_b },
@@ -298,7 +341,8 @@ window.ReportExporter = (function () {
           { k: 'D', v: q.opsi_d, img: q.gambar_opsi_d }
         ].forEach(function (o) {
           if (!String(o.v || '').trim() && !String(o.img || '').trim()) return;
-          var txt = o.k + '. ' + (String(o.v || '').trim() || '[Lihat Gambar Opsi]');
+          var pfx = isMcmaDocx ? ('☐ ' + o.k + '. ') : (o.k + '. ');
+          var txt = pfx + (String(o.v || '').trim() || '[Lihat Gambar Opsi]');
           bodyParts.push(docxPara(txt, { sizeHalfPt: 20, left: 440, before: 15, after: 25 }));
           if (o.img) {
             bodyParts.push(docxPara('[Gambar Opsi ' + o.k + ': ' + o.img + ']', { sizeHalfPt: 18, italic: true, color: '2563EB', left: 640, before: 0, after: 25 }));
@@ -387,15 +431,28 @@ window.ReportExporter = (function () {
       var opsHtml = '';
       if (q.tipe_soal === 'Isian_Singkat') {
         opsHtml = '<div style="margin-top:8px;color:#334155">Jawaban: _______________________________</div>';
+      } else if (q.tipe_soal === 'PGK_Kategori') {
+        var useSesuaiPrt = /(SESUAI|TIDAK|\bTS\b)/i.test(String(q.kunci_jawaban || ''));
+        var lbl1Prt = useSesuaiPrt ? 'Sesuai' : 'Benar';
+        var lbl2Prt = useSesuaiPrt ? 'Tidak Sesuai' : 'Salah';
+        var stmtsPrt = [q.opsi_a, q.opsi_b, q.opsi_c, q.opsi_d].filter(function (v) { return String(v || '').trim() !== ''; });
+        opsHtml = '<div style="font-size:11.5px;color:#475569;margin:6px 0 4px"><i>Tentukan ' + escHtmlSafe(lbl1Prt) + ' atau ' + escHtmlSafe(lbl2Prt) + ' untuk setiap pernyataan:</i></div>' +
+          '<table style="margin-top:4px"><thead><tr><th style="width:32px;text-align:center">No</th><th>Pernyataan</th><th style="width:88px;text-align:center">' + escHtmlSafe(lbl1Prt) + '</th><th style="width:94px;text-align:center">' + escHtmlSafe(lbl2Prt) + '</th></tr></thead><tbody>' +
+          stmtsPrt.map(function (stTxt, si) {
+            return '<tr><td style="text-align:center">' + (si + 1) + '</td><td>' + escHtmlSafe(stTxt) + '</td><td style="text-align:center;font-size:15px">&#9744;</td><td style="text-align:center;font-size:15px">&#9744;</td></tr>';
+          }).join('') +
+          '</tbody></table>';
       } else {
+        var isMcmaPrt = (q.tipe_soal === 'PG_Kompleks');
         var ops = [
           { k: 'A', v: q.opsi_a, img: q.gambar_opsi_a },
           { k: 'B', v: q.opsi_b, img: q.gambar_opsi_b },
           { k: 'C', v: q.opsi_c, img: q.gambar_opsi_c },
           { k: 'D', v: q.opsi_d, img: q.gambar_opsi_d }
         ].filter(function (o) { return String(o.v || '').trim() !== '' || String(o.img || '').trim() !== ''; });
-        opsHtml = '<div class="ops-list">' + ops.map(function (o) {
-          return '<div class="op-row"><span class="op-k">' + escHtmlSafe(o.k) + '.</span><div class="op-v">' +
+        opsHtml = (isMcmaPrt ? '<div style="font-size:11.5px;color:#475569;margin:6px 0 2px"><i>(Pilih lebih dari 1 jawaban benar)</i></div>' : '') +
+          '<div class="ops-list">' + ops.map(function (o) {
+          return '<div class="op-row"><span class="op-k">' + (isMcmaPrt ? '&#9744; ' : '') + escHtmlSafe(o.k) + '.</span><div class="op-v">' +
             (o.v ? '<span>' + escHtmlSafe(o.v) + '</span>' : '') +
             (o.img ? '<div style="margin-top:4px"><img src="' + escHtmlSafe(o.img) + '" style="max-width:220px;max-height:150px;border:1px solid #E2E8F0;border-radius:6px"></div>' : '') +
           '</div></div>';

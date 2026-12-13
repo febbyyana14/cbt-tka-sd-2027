@@ -2590,6 +2590,215 @@
     };
   }
 
+  function parseTkaKategoriMeta(qOrKunci, explicitPair) {
+    if (Array.isArray(explicitPair) && explicitPair.length >= 2) {
+      var l1 = String(explicitPair[0] || 'Benar');
+      var l2 = String(explicitPair[1] || 'Salah');
+      var isS = /sesuai/i.test(l1);
+      return {
+        label1: l1,
+        label2: l2,
+        val1: isS ? 'Sesuai' : 'B',
+        val2: isS ? 'Tidak Sesuai' : 'S',
+        useSesuai: isS
+      };
+    }
+    var rawK = (qOrKunci && typeof qOrKunci === 'object') ? (qOrKunci.kunci_jawaban || '') : String(qOrKunci || '');
+    var useSesuai = /(SESUAI|TIDAK|\bTS\b)/i.test(String(rawK));
+    return {
+      label1: useSesuai ? 'Sesuai' : 'Benar',
+      label2: useSesuai ? 'Tidak Sesuai' : 'Salah',
+      val1: useSesuai ? 'Sesuai' : 'B',
+      val2: useSesuai ? 'Tidak Sesuai' : 'S',
+      useSesuai: useSesuai
+    };
+  }
+
+  function normalizeTkaKategoriPick(rawVal, useSesuai) {
+    var up = String(rawVal || '').trim().toUpperCase().replace(/\s+/g, ' ');
+    if (!up) return '';
+    if (useSesuai) {
+      if (up.indexOf('TIDAK') > -1 || up === 'TS' || up === 'T' || up === '0') return 'Tidak Sesuai';
+      if (up.indexOf('SESUAI') > -1 || up === 'S' || up === '1' || up === 'YA') return 'Sesuai';
+      return String(rawVal).trim();
+    }
+    if (up === 'B' || up === 'BENAR' || up === 'TRUE' || up === '1' || up === 'YA') return 'B';
+    if (up === 'S' || up === 'SALAH' || up === 'FALSE' || up === '0' || up === 'TIDAK') return 'S';
+    return up;
+  }
+
+  function getTkaTypeMeta(tipe, qObj) {
+    var t = String(tipe || 'PG');
+    if (t === 'PGK_Kategori') {
+      var km = parseTkaKategoriMeta(qObj, qObj && qObj.kategori_opsi);
+      return {
+        badge: 'PGK Kategori',
+        hint: 'Tentukan "' + km.label1 + '" atau "' + km.label2 + '" untuk setiap pernyataan di bawah ini.'
+      };
+    }
+    if (t === 'PG_Kompleks') {
+      return {
+        badge: 'PG Kompleks (MCMA)',
+        hint: 'Pilih lebih dari 1 jawaban yang benar (dapat mencentang beberapa pilihan).'
+      };
+    }
+    if (t === 'Benar_Salah') {
+      return {
+        badge: 'Benar / Salah',
+        hint: 'Pilih Benar atau Salah untuk pernyataan berikut.'
+      };
+    }
+    if (t === 'Isian_Singkat') {
+      return {
+        badge: 'Isian Singkat',
+        hint: 'Ketik jawaban singkat Anda pada kolom di bawah.'
+      };
+    }
+    return {
+      badge: 'Pilihan Ganda',
+      hint: 'Pilih 1 jawaban yang paling tepat.'
+    };
+  }
+
+  function splitStimulusAndQuestion(q) {
+    var imgUrl = String((q && q.url_gambar_drive) || '').trim();
+    var rawTxt = String((q && q.pertanyaan_html) || '').trim();
+    var normTxt = rawTxt.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+    var paras = normTxt.split(/\n{2,}/).map(function (p) { return p.trim(); }).filter(Boolean);
+    if (paras.length < 2 && normTxt.length >= 220) {
+      var lineParas = normTxt.split(/\n/).map(function (p) { return p.trim(); }).filter(Boolean);
+      if (lineParas.length >= 2) paras = lineParas;
+    }
+    if (imgUrl) {
+      if (paras.length >= 2 && normTxt.length >= 180) {
+        return {
+          useSplit: true,
+          imgUrl: imgUrl,
+          stimulusHtml: paras.slice(0, -1).join('\n\n'),
+          questionHtml: paras[paras.length - 1]
+        };
+      }
+      return {
+        useSplit: true,
+        imgUrl: imgUrl,
+        stimulusHtml: '',
+        questionHtml: normTxt
+      };
+    }
+    if (paras.length >= 2 && normTxt.length >= 220) {
+      return {
+        useSplit: true,
+        imgUrl: '',
+        stimulusHtml: paras.slice(0, -1).join('\n\n'),
+        questionHtml: paras[paras.length - 1]
+      };
+    }
+    return {
+      useSplit: false,
+      imgUrl: '',
+      stimulusHtml: '',
+      questionHtml: normTxt
+    };
+  }
+
+  function getTkaStatementsList(q) {
+    if (Array.isArray(q && q.opsi)) {
+      return q.opsi.map(function (o) {
+        return { k: o.kode, v: o.teks || '', img: o.gambar || '' };
+      });
+    }
+    return [
+      { k: 'A', v: (q && q.opsi_a) || '', img: (q && q.gambar_opsi_a) || '' },
+      { k: 'B', v: (q && q.opsi_b) || '', img: (q && q.gambar_opsi_b) || '' },
+      { k: 'C', v: (q && q.opsi_c) || '', img: (q && q.gambar_opsi_c) || '' },
+      { k: 'D', v: (q && q.opsi_d) || '', img: (q && q.gambar_opsi_d) || '' }
+    ].filter(function (o) { return String(o.v || '').trim() !== '' || String(o.img || '').trim() !== ''; });
+  }
+
+  function renderPgkKategoriTableHtml(q, opts) {
+    var o = opts || {};
+    var km = parseTkaKategoriMeta(q, q && q.kategori_opsi);
+    var stmts = getTkaStatementsList(q);
+    var kTokens = o.showKey
+      ? String((q && q.kunci_jawaban) || '').split(/[,;|]+/).map(function (x) { return normalizeTkaKategoriPick(x, km.useSesuai); })
+      : [];
+    var curMap = (o.curAns && typeof o.curAns === 'object' && !Array.isArray(o.curAns)) ? o.curAns : {};
+    var fontSt = o.fontSize ? ('font-size:' + Math.max(13, o.fontSize - 1) + 'px') : '';
+
+    return '<div class="pgk-kat-wrap">' +
+      '<table class="pgk-kat-table" style="' + fontSt + '">' +
+        '<thead><tr>' +
+          '<th style="width:42px;text-align:center">No</th>' +
+          '<th>Pernyataan</th>' +
+          '<th class="is-col-choice">' + esc(km.label1) + '</th>' +
+          '<th class="is-col-choice">' + esc(km.label2) + '</th>' +
+        '</tr></thead>' +
+        '<tbody>' +
+          stmts.map(function (st, si) {
+            var selVal = o.interactive
+              ? normalizeTkaKategoriPick(curMap[st.k], km.useSesuai)
+              : (o.showKey ? (kTokens[si] || '') : '');
+            var is1 = (selVal === km.val1);
+            var is2 = (selVal === km.val2);
+            var disAttr = (!o.interactive || o.disabled) ? ' disabled' : '';
+            var dAttr1 = o.interactive ? (' data-kat-row="' + esc(st.k) + '" data-kat-val="' + esc(km.val1) + '"') : '';
+            var dAttr2 = o.interactive ? (' data-kat-row="' + esc(st.k) + '" data-kat-val="' + esc(km.val2) + '"') : '';
+            return '<tr>' +
+              '<td style="text-align:center;font-weight:700">' + (si + 1) + '</td>' +
+              '<td>' +
+                (st.v ? '<div>' + esc(st.v) + '</div>' : '') +
+                (st.img ? '<div style="margin-top:6px"><img src="' + esc(st.img) + '" class="opsi-mini-img" alt="Pernyataan ' + (si + 1) + '"></div>' : '') +
+              '</td>' +
+              '<td class="pgk-kat-cell-choice">' +
+                '<button type="button" class="pgk-kat-btn ' + (is1 ? 'selected' : '') + '"' + dAttr1 + disAttr + '>' +
+                  (is1 ? '✓ ' : '') + esc(km.label1) +
+                '</button>' +
+              '</td>' +
+              '<td class="pgk-kat-cell-choice">' +
+                '<button type="button" class="pgk-kat-btn ' + (is2 ? 'selected' : '') + '"' + dAttr2 + disAttr + '>' +
+                  (is2 ? '✓ ' : '') + esc(km.label2) +
+                '</button>' +
+              '</td>' +
+            '</tr>';
+          }).join('') +
+        '</tbody>' +
+      '</table>' +
+    '</div>';
+  }
+
+  function renderPgOrMcmaOptionsHtml(q, opts) {
+    var o = opts || {};
+    var isMcma = (q && q.tipe_soal === 'PG_Kompleks');
+    var ops = getTkaStatementsList(q);
+    var kunciArr = o.showKey ? String((q && q.kunci_jawaban) || '').toUpperCase().split(/[,;\s]+/).filter(Boolean) : [];
+    var fontSz = o.fontSize || 15;
+    var qNo = o.qNo || 1;
+    var zoomAttr = o.isExam ? 'data-zoom-examimg' : 'data-zoom-s';
+
+    return ops.map(function (op) {
+      var selected = false;
+      if (o.interactive) {
+        selected = isMcma
+          ? (Array.isArray(o.curAns) && o.curAns.indexOf(op.k) > -1)
+          : (String(o.curAns || '') === op.k);
+      } else if (o.showKey) {
+        selected = kunciArr.indexOf(op.k) > -1;
+      }
+      var clickAttr = o.interactive ? (' data-opt="' + esc(op.k) + '"') : '';
+      var cursSt = o.interactive ? '' : 'cursor:default';
+      return '<div class="option-card ' + (isMcma ? 'is-mcma ' : '') + (selected ? 'selected' : '') + '"' + clickAttr + ' style="' + cursSt + '">' +
+        '<div class="opt-shape" aria-hidden="true">' +
+          (isMcma ? '<i data-lucide="check"></i>' : '<span class="opt-shape-dot"></span>') +
+        '</div>' +
+        '<div class="option-key">' + esc(op.k) + '</div>' +
+        '<div style="flex:1;min-width:0">' +
+          (op.v ? '<div style="font-size:' + fontSz + 'px">' + esc(op.v) + (!o.interactive && selected ? ' <span class="badge badge-ok" style="margin-left:6px">Kunci ✓</span>' : '') + '</div>' : (!o.interactive && selected ? '<span class="badge badge-ok mb-12">Kunci ✓</span>' : '')) +
+          (op.img ? '<div style="' + (op.v ? 'margin-top:8px' : '') + '"><img src="' + esc(op.img) + '" class="option-img" loading="lazy" ' + zoomAttr + '="' + esc(op.img) + '" data-zoom-lbl="Opsi ' + esc(op.k) + ' (Soal No. ' + qNo + ')" alt="Opsi ' + esc(op.k) + '"><button type="button" class="btn btn-sm" ' + zoomAttr + '="' + esc(op.img) + '" data-zoom-lbl="Opsi ' + esc(op.k) + ' (Soal No. ' + qNo + ')" style="margin-top:6px;height:26px;font-size:11px">🔍 Perbesar</button></div>' : '') +
+        '</div>' +
+      '</div>';
+    }).join('');
+  }
+
   function openPaketPreviewModal(paket, pktSoal) {
     if (!pktSoal || !pktSoal.length) {
       toast('Paket ini belum memiliki soal untuk dipratinjau.', 'info');
@@ -2601,7 +2810,8 @@
     function drawPvBody() {
       var q = pktSoal[pvIdx];
       var dev = state.paketUI.previewDevice || 'desktop';
-      var kunciArr = String(q.kunci_jawaban || '').toUpperCase().split(/[,;\s]+/).filter(Boolean);
+      var tMeta = getTkaTypeMeta(q.tipe_soal, q);
+      var split = splitStimulusAndQuestion(q);
 
       var navNumsHtml =
         '<div class="row mb-12" style="gap:5px;flex-wrap:wrap">' +
@@ -2615,24 +2825,29 @@
         opsHtml = showKey
           ? '<div class="mt-12"><span class="badge badge-ok">Kunci Isian: ' + esc(q.kunci_jawaban) + '</span></div>'
           : '<div class="field mt-12"><label>Kolom Jawaban Siswa:</label><input class="input" disabled placeholder="Ketik jawaban singkat..."></div>';
+      } else if (q.tipe_soal === 'PGK_Kategori') {
+        opsHtml = renderPgkKategoriTableHtml(q, { interactive: false, showKey: showKey, fontSize: 14 });
       } else {
-        var ops = [
-          { k: 'A', v: q.opsi_a, img: q.gambar_opsi_a },
-          { k: 'B', v: q.opsi_b, img: q.gambar_opsi_b },
-          { k: 'C', v: q.opsi_c, img: q.gambar_opsi_c },
-          { k: 'D', v: q.opsi_d, img: q.gambar_opsi_d }
-        ].filter(function (o) { return String(o.v || '').trim() !== '' || String(o.img || '').trim() !== ''; });
-        opsHtml = ops.map(function (o) {
-          var isK = showKey && kunciArr.indexOf(o.k) > -1;
-          return '<div class="option-card ' + (isK ? 'selected' : '') + '" style="cursor:default">' +
-            '<div class="option-key">' + esc(o.k) + '</div>' +
-            '<div style="flex:1;min-width:0">' +
-              (o.v ? '<div style="font-size:15px">' + esc(o.v) + (isK ? ' <span class="badge badge-ok" style="margin-left:6px">Kunci ✓</span>' : '') + '</div>' : (isK ? '<span class="badge badge-ok mb-12">Kunci ✓</span>' : '')) +
-              (o.img ? '<div style="' + (o.v ? 'margin-top:8px' : '') + '"><img src="' + esc(o.img) + '" class="option-img" data-zoom-s="' + esc(o.img) + '" data-zoom-lbl="Opsi ' + esc(o.k) + ' (Soal No. ' + (pvIdx + 1) + ')" alt="Opsi ' + esc(o.k) + '"><button type="button" class="btn btn-sm" data-zoom-s="' + esc(o.img) + '" data-zoom-lbl="Opsi ' + esc(o.k) + ' (Soal No. ' + (pvIdx + 1) + ')" style="margin-top:6px;height:26px;font-size:11px">🔍 Perbesar</button></div>' : '') +
-            '</div>' +
-          '</div>';
-        }).join('');
+        opsHtml = renderPgOrMcmaOptionsHtml(q, { interactive: false, showKey: showKey, fontSize: 15, qNo: pvIdx + 1 });
       }
+
+      var cardMainHtml = split.useSplit
+        ? '<div class="exam-split-grid">' +
+            '<div class="exam-stim-pane">' +
+              '<div class="exam-stim-head"><i data-lucide="book-open-text"></i> Stimulus / Bacaan Soal</div>' +
+              renderZoomableImg(split.imgUrl, 'soal-img-exam', 'Gambar Soal No. ' + (pvIdx + 1), split.stimulusHtml ? 'mb-12' : '') +
+              (split.stimulusHtml ? '<div class="soal-text-body" style="font-size:14.5px">' + formatSoalText(split.stimulusHtml) + '</div>' : '') +
+            '</div>' +
+            '<div class="exam-q-pane">' +
+              '<div class="tka-type-hint"><i data-lucide="info"></i><span>' + esc(tMeta.hint) + '</span></div>' +
+              (split.questionHtml ? '<div class="soal-text-body" style="font-size:15px;margin-bottom:14px">' + formatSoalText(split.questionHtml) + '</div>' : '') +
+              '<div>' + opsHtml + '</div>' +
+            '</div>' +
+          '</div>'
+        : renderZoomableImg(q.url_gambar_drive, 'soal-img-exam', 'Gambar Soal No. ' + (pvIdx + 1), 'mb-16') +
+          '<div class="tka-type-hint"><i data-lucide="info"></i><span>' + esc(tMeta.hint) + '</span></div>' +
+          '<div class="soal-text-body" style="font-size:15px;margin-bottom:16px">' + formatSoalText(q.pertanyaan_html) + '</div>' +
+          '<div>' + opsHtml + '</div>';
 
       var bodyEl = document.getElementById('modalBody');
       if (!bodyEl) return;
@@ -2652,11 +2867,9 @@
           '<div class="card">' +
             '<div class="row between mb-12">' +
               '<strong>Soal No. ' + (pvIdx + 1) + ' <span class="text-sm text-muted">dari ' + pktSoal.length + '</span></strong>' +
-              '<span class="badge badge-info">' + esc((q.tipe_soal || 'PG').replace('_', ' ')) + '</span>' +
+              '<span class="badge badge-info">' + esc(tMeta.badge) + '</span>' +
             '</div>' +
-            renderZoomableImg(q.url_gambar_drive, 'soal-img-exam', 'Gambar Soal No. ' + (pvIdx + 1), 'mb-16') +
-            '<div class="soal-text-body" style="font-size:15px;margin-bottom:16px">' + formatSoalText(q.pertanyaan_html) + '</div>' +
-            '<div>' + opsHtml + '</div>' +
+            cardMainHtml +
             (showKey && q.pembahasan ? '<div class="text-sm text-muted mt-12" style="padding:10px 12px;border-radius:10px;background:var(--bg-subtle)"><b>Pembahasan:</b> ' + esc(q.pembahasan) + '</div>' : '') +
             '<div class="row between mt-12" style="padding-top:14px;border-top:1px solid var(--border-color)">' +
               '<button type="button" class="btn btn-sm" id="pvPrevBtn" ' + (pvIdx === 0 ? 'disabled' : '') + '>← Sebelumnya</button>' +
@@ -3007,9 +3220,12 @@
 
         wrap.innerHTML = shown.map(function (s, idx) {
           var kunci = String(s.kunci_jawaban || '').toUpperCase().split(/[,;\s]+/);
+          var tBadge = getTkaTypeMeta(s.tipe_soal, s).badge;
           var opsiHtml = '';
           if (s.tipe_soal === 'Isian_Singkat') {
             opsiHtml = '<div class="text-sm mt-12"><span class="badge badge-ok">Kunci Isian: ' + esc(s.kunci_jawaban) + '</span></div>';
+          } else if (s.tipe_soal === 'PGK_Kategori') {
+            opsiHtml = '<div class="mt-12">' + renderPgkKategoriTableHtml(s, { interactive: false, showKey: true, fontSize: 13 }) + '</div>';
           } else {
             var ops = [
               { k: 'A', v: s.opsi_a, img: s.gambar_opsi_a },
@@ -3020,7 +3236,7 @@
             opsiHtml = '<div class="opsi-grid-mini">' + ops.map(function (o) {
               var isK = kunci.indexOf(o.k) > -1;
               return '<div class="opsi-mini ' + (isK ? 'is-key' : '') + '">' +
-                '<div><b>' + o.k + '.</b> ' + esc(o.v || '') + (isK ? ' ✓' : '') + '</div>' +
+                '<div><b>' + (s.tipe_soal === 'PG_Kompleks' ? '☐ ' : '') + o.k + '.</b> ' + esc(o.v || '') + (isK ? ' ✓' : '') + '</div>' +
                 (o.img ? '<img src="' + esc(o.img) + '" class="opsi-mini-img" loading="lazy" data-zoom-s="' + esc(o.img) + '" data-zoom-lbl="Opsi ' + o.k + ' (Soal No. ' + (idx + 1) + ')" alt="Opsi ' + o.k + '">' : '') +
               '</div>';
             }).join('') + '</div>';
@@ -3037,7 +3253,7 @@
             '<div class="row between mb-12">' +
               '<div class="row" style="gap:6px">' +
                 '<span class="badge badge-info">No. ' + (idx + 1) + '</span>' +
-                '<span class="badge badge-draft">' + esc(s.tipe_soal.replace('_', ' ')) + '</span>' +
+                '<span class="badge badge-draft">' + esc(tBadge) + '</span>' +
                 (s.topik_kd && s.topik_kd !== 'Umum' ? '<span class="text-sm text-muted">• ' + esc(s.topik_kd) + '</span>' : '') +
               '</div>' +
               actBtnsHtml +
@@ -3361,12 +3577,16 @@
     };
     var pasteTargetSlot = 'soal';
 
-    function optInputCard(ltr) {
+    function optInputCard(ltr, idxNum) {
       var lo = ltr.toLowerCase();
       var txtVal = s['opsi_' + lo] || '';
       var imgVal = s['gambar_opsi_' + lo] || '';
+      var isKatInit = (s.tipe_soal === 'PGK_Kategori');
+      var lblTxt = isKatInit
+        ? ('Pernyataan ' + idxNum + (idxNum <= 2 ? ' (Wajib)' : ' (Opsional)'))
+        : ('Opsi ' + ltr + ' (teks opsional jika pakai gambar)');
       return '<div class="card" style="padding:10px;background:var(--bg-subtle)" id="sfOptCard' + ltr + '">' +
-        '<div class="field" style="margin-bottom:6px"><label>Opsi ' + ltr + ' (teks opsional jika pakai gambar)</label><input class="input" id="sf' + ltr + '" value="' + esc(txtVal) + '" placeholder="Teks pilihan ' + ltr + '"></div>' +
+        '<div class="field" style="margin-bottom:6px"><label id="sfOptLbl' + ltr + '">' + lblTxt + '</label><input class="input" id="sf' + ltr + '" value="' + esc(txtVal) + '" placeholder="' + (isKatInit ? ('Tulis pernyataan ' + idxNum + '...') : ('Teks pilihan ' + ltr)) + '"></div>' +
         '<div class="row" style="gap:6px;flex-wrap:wrap">' +
           '<label class="btn btn-sm" style="height:26px;font-size:11px;padding:0 8px;cursor:pointer">+ Gambar ' + ltr + '<input type="file" accept="image/*" hidden data-sf-optfile="' + ltr + '"></label>' +
           '<button type="button" class="btn btn-sm" style="height:26px;font-size:11px;padding:0 8px" data-sf-pastetgt="' + ltr + '">Ctrl+V ke ' + ltr + '</button>' +
@@ -3377,16 +3597,24 @@
       '</div>';
     }
 
+    var initKatMeta = parseTkaKategoriMeta(s);
+
     openModal(
       soal ? 'Edit Soal' : ('Tambah Soal ke: ' + (targetPaket ? targetPaket.nama_paket : 'Paket')),
       (targetPaket && !soal ? '<div class="badge badge-info mb-12" style="padding:8px 12px;border-radius:10px">Soal otomatis masuk ke paket: <b>' + esc(targetPaket.nama_paket) + '</b> (' + esc(targetPaket.mapel) + ')</div>' : '') +
       '<form id="soalForm">' +
         '<div class="grid-3">' +
-          '<div class="field"><label>Tipe Soal</label><select class="select" id="sfTipe"><option value="PG" ' + (s.tipe_soal === 'PG' ? 'selected' : '') + '>PG (Pilihan Ganda)</option><option value="PG_Kompleks" ' + (s.tipe_soal === 'PG_Kompleks' ? 'selected' : '') + '>PG Kompleks (Multi)</option><option value="Benar_Salah" ' + (s.tipe_soal === 'Benar_Salah' ? 'selected' : '') + '>Benar / Salah</option><option value="Isian_Singkat" ' + (s.tipe_soal === 'Isian_Singkat' ? 'selected' : '') + '>Isian Singkat</option></select></div>' +
+          '<div class="field"><label>Tipe Soal</label><select class="select" id="sfTipe">' +
+            '<option value="PG" ' + (s.tipe_soal === 'PG' ? 'selected' : '') + '>PG (Pilihan Ganda)</option>' +
+            '<option value="PG_Kompleks" ' + (s.tipe_soal === 'PG_Kompleks' ? 'selected' : '') + '>PG Kompleks (MCMA &gt;1)</option>' +
+            '<option value="PGK_Kategori" ' + (s.tipe_soal === 'PGK_Kategori' ? 'selected' : '') + '>PGK Kategori (Tabel Pernyataan)</option>' +
+            '<option value="Benar_Salah" ' + (s.tipe_soal === 'Benar_Salah' ? 'selected' : '') + '>Benar / Salah (1 Pernyataan)</option>' +
+            '<option value="Isian_Singkat" ' + (s.tipe_soal === 'Isian_Singkat' ? 'selected' : '') + '>Isian Singkat</option>' +
+          '</select></div>' +
           '<div class="field"><label>Topik / Materi</label><input class="input" id="sfTopik" value="' + esc(s.topik_kd) + '" placeholder="Mis. Ide Pokok / Pecahan"></div>' +
           '<div class="field"><label>Bobot Skor</label><input class="input" id="sfBobot" type="number" min="1" value="' + esc(s.bobot_skor || 1) + '"></div>' +
         '</div>' +
-        '<div class="field"><label>Pertanyaan (Bisa pakai Enter untuk paragraf baru)</label><textarea class="textarea" id="sfTanya" rows="4" placeholder="Ketik soal di sini...">' + esc(s.pertanyaan_html) + '</textarea></div>' +
+        '<div class="field"><label>Pertanyaan / Stimulus (Pakai baris kosong Enter 2x antara bacaan &amp; pertanyaan agar tampil Split-Screen di desktop)</label><textarea class="textarea" id="sfTanya" rows="4" placeholder="Ketik wacana dan/atau pertanyaan di sini...">' + esc(s.pertanyaan_html) + '</textarea></div>' +
         '<div class="card mb-16 paste-slot-active" id="sfSoalImgCard" style="padding:12px;background:var(--bg-subtle)">' +
           '<div class="row between" style="gap:8px;flex-wrap:wrap">' +
             '<b>Gambar Badan Soal (Opsional)</b>' +
@@ -3400,11 +3628,21 @@
           '<input type="hidden" id="sfGambarUrl" value="' + esc(s.url_gambar_drive) + '">' +
           '<div id="sfGambarPrev" class="mt-12">' + renderZoomableImg(s.url_gambar_drive, 'soal-img-admin', 'Gambar Badan Soal', '') + '</div>' +
         '</div>' +
-        '<div class="grid-2 mb-16">' +
-          optInputCard('A') + optInputCard('B') + optInputCard('C') + optInputCard('D') +
+        '<div class="grid-2 mb-16" id="sfOptsGrid">' +
+          optInputCard('A', 1) + optInputCard('B', 2) + optInputCard('C', 3) + optInputCard('D', 4) +
+        '</div>' +
+        '<div id="sfKatKeyWrap" class="card mb-16 ' + (s.tipe_soal === 'PGK_Kategori' ? '' : 'hidden') + '" style="padding:14px;background:var(--bg-subtle)">' +
+          '<div class="row between mb-12" style="gap:8px;flex-wrap:wrap">' +
+            '<div><b>Pengaturan Kunci PGK Kategori (Tabel Pernyataan)</b><div class="text-xs text-muted">Pilih pasangan label kategori lalu klik jawaban benar untuk tiap pernyataan terisi.</div></div>' +
+            '<select class="select" id="sfKatModeSel" style="max-width:220px;height:34px;font-size:12.5px">' +
+              '<option value="BS"' + (!initKatMeta.useSesuai ? ' selected' : '') + '>Benar / Salah</option>' +
+              '<option value="STS"' + (initKatMeta.useSesuai ? ' selected' : '') + '>Sesuai / Tidak Sesuai</option>' +
+            '</select>' +
+          '</div>' +
+          '<div id="sfKatKeyRows"></div>' +
         '</div>' +
         '<div class="grid-2">' +
-          '<div class="field"><label>Kunci Jawaban (Mis. B, atau A,C untuk PG Kompleks)</label><input class="input" id="sfKunci" value="' + esc(s.kunci_jawaban) + '" required></div>' +
+          '<div class="field"><label id="sfKunciLbl">Kunci Jawaban (Mis. B, atau A,C untuk PG Kompleks)</label><input class="input" id="sfKunci" value="' + esc(s.kunci_jawaban) + '" required></div>' +
           '<div class="field"><label>Pembahasan (Opsional)</label><input class="input" id="sfBahas" value="' + esc(s.pembahasan) + '"></div>' +
         '</div>' +
         '<div class="row between mb-12" style="gap:8px">' +
@@ -3458,6 +3696,7 @@
           document.getElementById('sfDelOptImg' + slot).classList.remove('hidden');
         }
         toast('Gambar berhasil diunggah!');
+        if (typeof syncSoalEditorMode === 'function') syncSoalEditorMode();
       } catch (err) {
         toast(err.message, 'err');
       }
@@ -3486,6 +3725,89 @@
         toast('Silakan tekan Ctrl+V untuk menempel gambar ke ' + (pasteTargetSlot === 'soal' ? 'Badan Soal' : ('Opsi ' + pasteTargetSlot)), 'info');
       };
     });
+    function syncSoalEditorMode() {
+      var tipeEl = document.getElementById('sfTipe');
+      var katWrap = document.getElementById('sfKatKeyWrap');
+      var katRowsEl = document.getElementById('sfKatKeyRows');
+      var katModeSel = document.getElementById('sfKatModeSel');
+      var kunciLbl = document.getElementById('sfKunciLbl');
+      var kunciInp = document.getElementById('sfKunci');
+      if (!tipeEl || !katWrap || !katRowsEl || !katModeSel || !kunciInp) return;
+
+      var tp = tipeEl.value;
+      var isKat = (tp === 'PGK_Kategori');
+      ['A', 'B', 'C', 'D'].forEach(function (ltr, idx) {
+        var lblEl = document.getElementById('sfOptLbl' + ltr);
+        var inpEl = document.getElementById('sf' + ltr);
+        if (lblEl) {
+          lblEl.textContent = isKat
+            ? ('Pernyataan ' + (idx + 1) + (idx < 2 ? ' (Wajib)' : ' (Opsional)'))
+            : ('Opsi ' + ltr + ' (teks opsional jika pakai gambar)');
+        }
+        if (inpEl) {
+          inpEl.placeholder = isKat ? ('Tulis pernyataan ' + (idx + 1) + '...') : ('Teks pilihan ' + ltr);
+        }
+      });
+
+      katWrap.classList.toggle('hidden', !isKat);
+      if (kunciLbl) {
+        kunciLbl.textContent = isKat
+          ? 'Kunci Kategori (otomatis terisi dari pilihan di atas)'
+          : (tp === 'PG_Kompleks'
+            ? 'Kunci PG Kompleks (pisahkan dengan koma, mis. A,C)'
+            : (tp === 'Isian_Singkat' ? 'Kunci Jawaban Singkat' : 'Kunci Jawaban (A / B / C / D)'));
+      }
+      if (!isKat) return;
+
+      var useSesuai = (katModeSel.value === 'STS');
+      var lbl1 = useSesuai ? 'Sesuai' : 'Benar';
+      var lbl2 = useSesuai ? 'Tidak Sesuai' : 'Salah';
+      var val1 = useSesuai ? 'Sesuai' : 'B';
+      var val2 = useSesuai ? 'Tidak Sesuai' : 'S';
+
+      var activeStmts = ['A', 'B', 'C', 'D'].map(function (ltr, idx) {
+        var txt = (document.getElementById('sf' + ltr) || {}).value || '';
+        var img = (document.getElementById('sfOptImgUrl' + ltr) || {}).value || '';
+        return { k: ltr, num: idx + 1, txt: txt.trim(), img: img.trim() };
+      }).filter(function (st) { return st.txt !== '' || st.img !== ''; });
+
+      if (!activeStmts.length) {
+        activeStmts = [
+          { k: 'A', num: 1, txt: '(Isi Pernyataan 1)', img: '' },
+          { k: 'B', num: 2, txt: '(Isi Pernyataan 2)', img: '' }
+        ];
+      }
+
+      var curVals = String(kunciInp.value || '').split(/[,;|]+/).map(function (tok) {
+        var n = normalizeTkaKategoriPick(tok, useSesuai);
+        return (n === val1 || n === val2) ? n : '';
+      });
+      while (curVals.length < activeStmts.length) curVals.push(val1);
+      curVals = curVals.slice(0, activeStmts.length);
+      kunciInp.value = curVals.join(',');
+
+      katRowsEl.innerHTML = activeStmts.map(function (st, ri) {
+        var cVal = curVals[ri] || val1;
+        return '<div class="row between" style="gap:8px;padding:7px 10px;border-radius:9px;background:var(--bg-surface);border:1px solid var(--border-color);margin-bottom:6px">' +
+          '<div style="flex:1;min-width:140px;font-size:12.5px"><b>' + (ri + 1) + '.</b> ' + esc(st.txt || ('Gambar Pernyataan ' + st.num)) + '</div>' +
+          '<div class="row" style="gap:6px;flex-shrink:0">' +
+            '<button type="button" class="btn btn-sm ' + (cVal === val1 ? 'btn-primary' : '') + '" data-sf-katpick="' + ri + '" data-val="' + esc(val1) + '">' + esc(lbl1) + '</button>' +
+            '<button type="button" class="btn btn-sm ' + (cVal === val2 ? 'btn-primary' : '') + '" data-sf-katpick="' + ri + '" data-val="' + esc(val2) + '">' + esc(lbl2) + '</button>' +
+          '</div>' +
+        '</div>';
+      }).join('');
+
+      katRowsEl.querySelectorAll('[data-sf-katpick]').forEach(function (b) {
+        b.onclick = function () {
+          var idxPick = Number(b.getAttribute('data-sf-katpick'));
+          var nextV = b.getAttribute('data-val');
+          curVals[idxPick] = nextV;
+          kunciInp.value = curVals.join(',');
+          syncSoalEditorMode();
+        };
+      });
+    }
+
     ['A', 'B', 'C', 'D'].forEach(function (ltr) {
       var delBtn = document.getElementById('sfDelOptImg' + ltr);
       if (delBtn) {
@@ -3493,10 +3815,16 @@
           document.getElementById('sfOptImgUrl' + ltr).value = '';
           document.getElementById('sfOptImgPrev' + ltr).innerHTML = '';
           delBtn.classList.add('hidden');
+          syncSoalEditorMode();
         };
       }
       var txtInp = document.getElementById('sf' + ltr);
-      if (txtInp) txtInp.onfocus = function () { setActivePasteTarget(ltr); };
+      if (txtInp) {
+        txtInp.onfocus = function () { setActivePasteTarget(ltr); };
+        txtInp.oninput = function () {
+          if (document.getElementById('sfTipe').value === 'PGK_Kategori') syncSoalEditorMode();
+        };
+      }
     });
     document.getElementById('sfTanya').onfocus = function () { setActivePasteTarget('soal'); };
 
@@ -3505,29 +3833,73 @@
         if (!document.getElementById('sfA').value.trim()) document.getElementById('sfA').value = 'Benar';
         if (!document.getElementById('sfB').value.trim()) document.getElementById('sfB').value = 'Salah';
       }
+      syncSoalEditorMode();
     };
+    var sfKatModeEl = document.getElementById('sfKatModeSel');
+    if (sfKatModeEl) {
+      sfKatModeEl.onchange = function () {
+        var useS = (sfKatModeEl.value === 'STS');
+        var curTokens = String(document.getElementById('sfKunci').value || '').split(/[,;|]+/).filter(Boolean);
+        document.getElementById('sfKunci').value = curTokens.map(function (tk) {
+          var up = tk.trim().toUpperCase();
+          var isTrueSide = (up === 'B' || up === 'BENAR' || up === 'SESUAI' || up === 'TRUE' || up === '1');
+          return useS ? (isTrueSide ? 'Sesuai' : 'Tidak Sesuai') : (isTrueSide ? 'B' : 'S');
+        }).join(',');
+        syncSoalEditorMode();
+      };
+    }
+    syncSoalEditorMode();
+
     document.getElementById('btnPrevSingleSoal').onclick = function () {
       var tp = document.getElementById('sfTipe').value;
       var qTxt = document.getElementById('sfTanya').value;
       var gUrl = document.getElementById('sfGambarUrl').value;
-      var ops = ['A', 'B', 'C', 'D'].map(function (ltr) {
-        return {
-          k: ltr,
-          v: FileImporter.cleanOptionText(document.getElementById('sf' + ltr).value, ltr),
-          img: document.getElementById('sfOptImgUrl' + ltr).value
-        };
-      }).filter(function (o) { return o.v !== '' || o.img !== ''; });
+      var kVal = document.getElementById('sfKunci').value;
+      var fakeQ = {
+        tipe_soal: tp,
+        pertanyaan_html: qTxt,
+        url_gambar_drive: gUrl,
+        opsi_a: FileImporter.cleanOptionText(document.getElementById('sfA').value, 'A'),
+        opsi_b: FileImporter.cleanOptionText(document.getElementById('sfB').value, 'B'),
+        opsi_c: FileImporter.cleanOptionText(document.getElementById('sfC').value, 'C'),
+        opsi_d: FileImporter.cleanOptionText(document.getElementById('sfD').value, 'D'),
+        gambar_opsi_a: document.getElementById('sfOptImgUrlA').value,
+        gambar_opsi_b: document.getElementById('sfOptImgUrlB').value,
+        gambar_opsi_c: document.getElementById('sfOptImgUrlC').value,
+        gambar_opsi_d: document.getElementById('sfOptImgUrlD').value,
+        kunci_jawaban: kVal
+      };
+      var tMeta = getTkaTypeMeta(tp, fakeQ);
+      var splitPv = splitStimulusAndQuestion(fakeQ);
+      var previewOptsHtml = tp === 'Isian_Singkat'
+        ? '<div class="mt-12"><span class="badge badge-ok">Kunci Isian: ' + esc(kVal) + '</span></div>'
+        : (tp === 'PGK_Kategori'
+          ? renderPgkKategoriTableHtml(fakeQ, { interactive: false, showKey: true, fontSize: 13.5 })
+          : renderPgOrMcmaOptionsHtml(fakeQ, { interactive: false, showKey: true, fontSize: 14.5, qNo: 1 }));
       var pvEl = document.getElementById('sfLivePreview');
       pvEl.innerHTML =
         '<div class="soal-card-item mt-12">' +
-          '<div class="text-sm text-muted mb-12"><b>Pratinjau Tampilan di Layar Siswa:</b></div>' +
-          renderZoomableImg(gUrl, 'soal-img-exam', 'Pratinjau Gambar Soal', 'mb-12') +
-          '<div class="soal-text-body">' + formatSoalText(qTxt) + '</div>' +
-          (tp !== 'Isian_Singkat' ? '<div class="opsi-grid-mini">' + ops.map(function (o) {
-            return '<div class="opsi-mini"><div><b>' + o.k + '.</b> ' + esc(o.v) + '</div>' + (o.img ? '<img src="' + esc(o.img) + '" class="opsi-mini-img" data-zoom-s="' + esc(o.img) + '" data-zoom-lbl="Opsi ' + o.k + '" alt="Opsi">' : '') + '</div>';
-          }).join('') + '</div>' : '') +
+          '<div class="row between mb-12"><span class="text-sm text-muted"><b>Pratinjau Tampilan di Layar Siswa:</b></span><span class="badge badge-info">' + esc(tMeta.badge) + '</span></div>' +
+          (splitPv.useSplit
+            ? '<div class="exam-split-grid">' +
+                '<div class="exam-stim-pane">' +
+                  '<div class="exam-stim-head"><i data-lucide="book-open-text"></i> Stimulus / Bacaan</div>' +
+                  renderZoomableImg(splitPv.imgUrl, 'soal-img-exam', 'Pratinjau Gambar Soal', splitPv.stimulusHtml ? 'mb-12' : '') +
+                  (splitPv.stimulusHtml ? '<div class="soal-text-body" style="font-size:14px">' + formatSoalText(splitPv.stimulusHtml) + '</div>' : '') +
+                '</div>' +
+                '<div class="exam-q-pane">' +
+                  '<div class="tka-type-hint"><i data-lucide="info"></i><span>' + esc(tMeta.hint) + '</span></div>' +
+                  (splitPv.questionHtml ? '<div class="soal-text-body mb-12">' + formatSoalText(splitPv.questionHtml) + '</div>' : '') +
+                  previewOptsHtml +
+                '</div>' +
+              '</div>'
+            : renderZoomableImg(gUrl, 'soal-img-exam', 'Pratinjau Gambar Soal', 'mb-12') +
+              '<div class="tka-type-hint"><i data-lucide="info"></i><span>' + esc(tMeta.hint) + '</span></div>' +
+              '<div class="soal-text-body mb-12">' + formatSoalText(qTxt) + '</div>' +
+              previewOptsHtml) +
         '</div>';
       bindZoomImgs(pvEl);
+      refreshIcons();
     };
 
     var mb = document.getElementById('modalBody');
@@ -3702,10 +4074,32 @@
           var d = r.data;
           var imgSrc = d._imageBase64 || d.url_gambar_drive;
           var isMulti = d.tipe_soal === 'PG_Kompleks';
-          var kunciArr = String(d.kunci_jawaban || '').split(',').filter(Boolean);
+          var isKatImp = d.tipe_soal === 'PGK_Kategori';
+          var kunciArr = String(d.kunci_jawaban || '').toUpperCase().split(/[,;\s]+/).filter(Boolean);
           var keyHtml = '';
           if (d.tipe_soal === 'Isian_Singkat') {
             keyHtml = '<input class="input" style="height:30px;width:105px" data-imp-k="' + idx + '" value="' + esc(d.kunci_jawaban) + '" placeholder="Jawaban">';
+          } else if (isKatImp) {
+            var kmImp = parseTkaKategoriMeta(d);
+            var katStmts = ['A', 'B', 'C', 'D'].filter(function (ltr) {
+              var lo = ltr.toLowerCase();
+              return !!(String(d['opsi_' + lo] || '').trim() || d['_imgOpt' + ltr] || d['gambar_opsi_' + lo]);
+            });
+            var kPartsImp = String(d.kunci_jawaban || '').split(',').map(function (x) {
+              return normalizeTkaKategoriPick(x, kmImp.useSesuai);
+            });
+            keyHtml =
+              '<div style="display:grid;gap:4px">' +
+                katStmts.map(function (ltr, ri) {
+                  var kv = kPartsImp[ri] || '';
+                  return '<div class="row" style="gap:4px;align-items:center">' +
+                    '<span class="text-xs text-muted" style="min-width:18px">P' + (ri + 1) + ':</span>' +
+                    '<button type="button" class="btn btn-sm ' + (kv === kmImp.val1 ? 'btn-primary' : '') + '" style="height:24px;font-size:10.5px;padding:0 7px" data-imp-katpick="' + idx + '" data-krow="' + ri + '" data-kval="' + esc(kmImp.val1) + '">' + esc(kmImp.useSesuai ? 'Sesuai' : 'B') + '</button>' +
+                    '<button type="button" class="btn btn-sm ' + (kv === kmImp.val2 ? 'btn-primary' : '') + '" style="height:24px;font-size:10.5px;padding:0 7px" data-imp-katpick="' + idx + '" data-krow="' + ri + '" data-kval="' + esc(kmImp.val2) + '">' + esc(kmImp.useSesuai ? 'T.Sesuai' : 'S') + '</button>' +
+                  '</div>';
+                }).join('') +
+                '<button type="button" class="btn btn-sm" style="height:22px;font-size:10px;padding:0 6px;margin-top:2px" data-imp-katmode="' + idx + '">' + (kmImp.useSesuai ? 'Ubah ke Benar/Salah' : 'Ubah ke Sesuai/T.Sesuai') + '</button>' +
+              '</div>';
           } else {
             var letters = d.tipe_soal === 'Benar_Salah' ? ['A', 'B'] : ['A', 'B', 'C', 'D'];
             keyHtml = '<div class="key-pill-group">' + letters.map(function (k) {
@@ -3716,13 +4110,13 @@
 
           var opsEditHtml = d.tipe_soal === 'Isian_Singkat' ? '' : (
             '<div class="grid-2" style="gap:6px;margin-top:6px">' +
-              ['A', 'B', 'C', 'D'].slice(0, d.tipe_soal === 'Benar_Salah' ? 2 : 4).map(function (ltr) {
+              ['A', 'B', 'C', 'D'].slice(0, d.tipe_soal === 'Benar_Salah' ? 2 : 4).map(function (ltr, ltrIdx) {
                 var lo = ltr.toLowerCase();
                 var val = d['opsi_' + lo] || '';
                 var optImg = d['_imgOpt' + ltr] || d['gambar_opsi_' + lo] || '';
                 var isActSlot = (activePaste.idx === idx && activePaste.slot === ltr);
                 return '<div style="padding:6px;border-radius:8px;border:1px solid var(--border-color);background:var(--bg-surface)" class="' + (isActSlot ? 'paste-slot-active' : '') + '">' +
-                  '<input class="input" style="height:26px;font-size:12px;margin-bottom:4px" data-imp-opt="' + idx + '" data-opt-ltr="' + ltr + '" value="' + esc(val) + '" placeholder="Opsi ' + ltr + ' (opsional jika gbr)">' +
+                  '<input class="input" style="height:26px;font-size:12px;margin-bottom:4px" data-imp-opt="' + idx + '" data-opt-ltr="' + ltr + '" value="' + esc(val) + '" placeholder="' + (isKatImp ? ('Pernyataan ' + (ltrIdx + 1)) : ('Opsi ' + ltr + ' (opsional jika gbr)')) + '">' +
                   (optImg ? '<div style="margin-bottom:4px"><img src="' + esc(optImg) + '" class="img-thumb-preview" style="height:44px" data-zoom-optimg="' + idx + '" data-opt-ltr="' + ltr + '"></div>' : '') +
                   '<div class="row" style="gap:3px">' +
                     '<label class="btn btn-sm" style="height:22px;font-size:10.5px;padding:0 6px">' + (optImg ? 'Ganti' : '+ Gbr ' + ltr) + '<input type="file" accept="image/*" hidden data-imp-optimg="' + idx + '" data-opt-ltr="' + ltr + '"></label>' +
@@ -3738,21 +4132,23 @@
           var isCardOpen = expandAllCards || !!expandedCards[idx];
           var cardPreviewHtml = isCardOpen
             ? '<tr><td colspan="6" style="background:var(--bg-surface)"><div class="soal-card-item">' +
-                '<div class="row between mb-12"><span class="badge badge-info">Pratinjau Siswa — Soal #' + r.rowNum + ' (' + esc(d.tipe_soal.replace('_', ' ')) + ')</span><button type="button" class="btn btn-sm" data-imp-prev="' + idx + '">Tutup Pratinjau</button></div>' +
+                '<div class="row between mb-12"><span class="badge badge-info">Pratinjau Siswa — Soal #' + r.rowNum + ' (' + esc(getTkaTypeMeta(d.tipe_soal, d).badge) + ')</span><button type="button" class="btn btn-sm" data-imp-prev="' + idx + '">Tutup Pratinjau</button></div>' +
                 renderZoomableImg(imgSrc, 'soal-img-admin', 'Pratinjau Gambar Soal #' + r.rowNum, 'mb-12') +
                 '<div class="soal-text-body">' + formatSoalText(d.pertanyaan_html) + '</div>' +
-                (d.tipe_soal !== 'Isian_Singkat'
-                  ? '<div class="opsi-grid-mini">' + ['A', 'B', 'C', 'D'].map(function (ltr) {
-                      var lo = ltr.toLowerCase();
-                      var ov = d['opsi_' + lo];
-                      var oImg = d['_imgOpt' + ltr] || d['gambar_opsi_' + lo];
-                      if (!ov && !oImg) return '';
-                      var isK = kunciArr.indexOf(ltr) > -1;
-                      return '<div class="opsi-mini ' + (isK ? 'is-key' : '') + '"><div><b>' + ltr + '.</b> ' + esc(ov || '') + (isK ? ' ✓' : '') + '</div>' +
-                        (oImg ? '<img src="' + esc(oImg) + '" class="opsi-mini-img" data-zoom-s="' + esc(oImg) + '" data-zoom-lbl="Opsi ' + ltr + ' (Soal #' + r.rowNum + ')" alt="Opsi">' : '') +
-                      '</div>';
-                    }).join('') + '</div>'
-                  : '<div class="mt-12"><span class="badge badge-ok">Kunci Isian: ' + esc(d.kunci_jawaban) + '</span></div>') +
+                (d.tipe_soal === 'Isian_Singkat'
+                  ? '<div class="mt-12"><span class="badge badge-ok">Kunci Isian: ' + esc(d.kunci_jawaban) + '</span></div>'
+                  : (isKatImp
+                    ? '<div class="mt-12">' + renderPgkKategoriTableHtml(d, { interactive: false, showKey: true, fontSize: 13 }) + '</div>'
+                    : '<div class="opsi-grid-mini">' + ['A', 'B', 'C', 'D'].map(function (ltr) {
+                        var lo = ltr.toLowerCase();
+                        var ov = d['opsi_' + lo];
+                        var oImg = d['_imgOpt' + ltr] || d['gambar_opsi_' + lo];
+                        if (!ov && !oImg) return '';
+                        var isK = kunciArr.indexOf(ltr) > -1;
+                        return '<div class="opsi-mini ' + (isK ? 'is-key' : '') + '"><div><b>' + (isMulti ? '☐ ' : '') + ltr + '.</b> ' + esc(ov || '') + (isK ? ' ✓' : '') + '</div>' +
+                          (oImg ? '<img src="' + esc(oImg) + '" class="opsi-mini-img" data-zoom-s="' + esc(oImg) + '" data-zoom-lbl="Opsi ' + ltr + ' (Soal #' + r.rowNum + ')" alt="Opsi">' : '') +
+                        '</div>';
+                      }).join('') + '</div>')) +
                 (d.pembahasan ? '<div class="text-sm text-muted mt-12"><b>Pembahasan:</b> ' + esc(d.pembahasan) + '</div>' : '') +
               '</div></td></tr>'
             : '';
@@ -3774,7 +4170,7 @@
             '</td>' +
             '<td style="min-width:130px">' +
               '<select class="select mb-12" style="height:30px;font-size:12px" data-imp-t="' + idx + '">' +
-                ['PG', 'PG_Kompleks', 'Benar_Salah', 'Isian_Singkat'].map(function (tp) {
+                ['PG', 'PG_Kompleks', 'PGK_Kategori', 'Benar_Salah', 'Isian_Singkat'].map(function (tp) {
                   return '<option value="' + tp + '" ' + (d.tipe_soal === tp ? 'selected' : '') + '>' + tp + '</option>';
                 }).join('') +
               '</select>' +
@@ -3911,7 +4307,23 @@
       area.querySelectorAll('[data-imp-t]').forEach(function (sel) {
         sel.onchange = function () {
           var i = Number(sel.getAttribute('data-imp-t'));
-          parsedRows[i].data.tipe_soal = sel.value;
+          var rowD = parsedRows[i].data;
+          rowD.tipe_soal = sel.value;
+          if (sel.value === 'PGK_Kategori') {
+            var stCnt = ['A', 'B', 'C', 'D'].filter(function (ltr) {
+              var lo = ltr.toLowerCase();
+              return !!(String(rowD['opsi_' + lo] || '').trim() || rowD['_imgOpt' + ltr] || rowD['gambar_opsi_' + lo]);
+            }).length || 2;
+            var curKs = String(rowD.kunci_jawaban || '').split(',').filter(Boolean);
+            var validAlready = curKs.length === stCnt && curKs.every(function (tk) {
+              return ['B', 'S', 'Sesuai', 'Tidak Sesuai'].indexOf(tk) > -1;
+            });
+            if (!validAlready) {
+              var defs = [];
+              for (var sIdx = 0; sIdx < stCnt; sIdx++) defs.push(sIdx % 2 === 0 ? 'B' : 'S');
+              rowD.kunci_jawaban = defs.join(',');
+            }
+          }
           revalidate(i);
         };
       });
@@ -3919,6 +4331,44 @@
         inp.onchange = function () {
           var i = Number(inp.getAttribute('data-imp-k'));
           parsedRows[i].data.kunci_jawaban = inp.value.trim();
+          revalidate(i);
+        };
+      });
+      area.querySelectorAll('[data-imp-katpick]').forEach(function (btn) {
+        btn.onclick = function (ev) {
+          ev.stopPropagation();
+          var i = Number(btn.getAttribute('data-imp-katpick'));
+          var rIdx = Number(btn.getAttribute('data-krow'));
+          var nextV = btn.getAttribute('data-kval');
+          var rowD = parsedRows[i].data;
+          var km = parseTkaKategoriMeta(rowD);
+          var stCnt = ['A', 'B', 'C', 'D'].filter(function (ltr) {
+            var lo = ltr.toLowerCase();
+            return !!(String(rowD['opsi_' + lo] || '').trim() || rowD['_imgOpt' + ltr] || rowD['gambar_opsi_' + lo]);
+          }).length || 2;
+          var cur = String(rowD.kunci_jawaban || '').split(',').map(function (x) {
+            return normalizeTkaKategoriPick(x, km.useSesuai);
+          });
+          while (cur.length < stCnt) cur.push(km.val1);
+          cur = cur.slice(0, stCnt);
+          cur[rIdx] = nextV;
+          rowD.kunci_jawaban = cur.join(',');
+          revalidate(i);
+        };
+      });
+      area.querySelectorAll('[data-imp-katmode]').forEach(function (btn) {
+        btn.onclick = function (ev) {
+          ev.stopPropagation();
+          var i = Number(btn.getAttribute('data-imp-katmode'));
+          var rowD = parsedRows[i].data;
+          var wasSesuai = parseTkaKategoriMeta(rowD).useSesuai;
+          var nextSesuai = !wasSesuai;
+          var cur = String(rowD.kunci_jawaban || '').split(',').filter(Boolean);
+          rowD.kunci_jawaban = cur.map(function (tk) {
+            var up = String(tk || '').trim().toUpperCase();
+            var isT = (up === 'B' || up === 'BENAR' || up === 'SESUAI' || up === 'TRUE' || up === '1');
+            return nextSesuai ? (isT ? 'Sesuai' : 'Tidak Sesuai') : (isT ? 'B' : 'S');
+          }).join(',');
           revalidate(i);
         };
       });
@@ -4471,19 +4921,42 @@
     if (!obj || typeof obj !== 'object') return out;
     Object.keys(obj).forEach(function (k) {
       var v = obj[k];
-      out[k] = Array.isArray(v) ? v.slice() : v;
+      if (Array.isArray(v)) out[k] = v.slice();
+      else if (v && typeof v === 'object') out[k] = Object.assign({}, v);
+      else out[k] = v;
     });
     return out;
   }
 
   function hasNonEmptyAnswer(val) {
-    return Array.isArray(val) ? val.length > 0 : String(val !== undefined && val !== null ? val : '').trim() !== '';
+    if (Array.isArray(val)) return val.length > 0;
+    if (val && typeof val === 'object') {
+      return Object.keys(val).some(function (k) { return String(val[k] || '').trim() !== ''; });
+    }
+    return String(val !== undefined && val !== null ? val : '').trim() !== '';
+  }
+
+  function isExamItemComplete(item, val) {
+    if (item && item.tipe_soal === 'PGK_Kategori') {
+      if (!val || typeof val !== 'object' || Array.isArray(val)) return false;
+      var ops = Array.isArray(item.opsi) ? item.opsi : [];
+      return ops.length > 0 && ops.every(function (op) { return String(val[op.kode] || '').trim() !== ''; });
+    }
+    return hasNonEmptyAnswer(val);
+  }
+
+  function serializeAnswerVal(v) {
+    if (Array.isArray(v)) return JSON.stringify(v.slice().sort());
+    if (v && typeof v === 'object') {
+      var norm = {};
+      Object.keys(v).sort().forEach(function (k) { norm[k] = v[k]; });
+      return JSON.stringify(norm);
+    }
+    return String(v !== undefined && v !== null ? v : '');
   }
 
   function answersDiffer(a, b) {
-    var sa = Array.isArray(a) ? a.slice().sort().join('|') : String(a !== undefined && a !== null ? a : '');
-    var sb = Array.isArray(b) ? b.slice().sort().join('|') : String(b !== undefined && b !== null ? b : '');
-    return sa !== sb;
+    return serializeAnswerVal(a) !== serializeAnswerVal(b);
   }
 
   function hasAnswerMapChanges(baseMap, candMap) {
@@ -4768,22 +5241,52 @@
       var isDoubt = !!ex.ragu[q.id_soal];
       var pillInfo = getExamSyncBadgeInfo();
 
+      var tMeta = getTkaTypeMeta(q.tipe_soal, q);
+      var split = splitStimulusAndQuestion(q);
+
       var optionsHtml = '';
       if (q.tipe_soal === 'Isian_Singkat') {
         optionsHtml = '<div class="field"><label>Jawaban Singkat Anda:</label><input class="input" id="isianInput" value="' + esc(curAns || '') + '" placeholder="Ketik jawaban singkat..." ' + (ex.timeExpired ? 'disabled' : '') + '></div>';
+      } else if (q.tipe_soal === 'PGK_Kategori') {
+        var filledKatCnt = (curAns && typeof curAns === 'object' && !Array.isArray(curAns))
+          ? (q.opsi || []).filter(function (op) { return String(curAns[op.kode] || '').trim() !== ''; }).length
+          : 0;
+        var totalKatCnt = (q.opsi || []).length;
+        optionsHtml = renderPgkKategoriTableHtml(q, {
+          interactive: true,
+          disabled: ex.timeExpired,
+          curAns: curAns || {},
+          fontSize: ex.fontSize
+        }) + (filledKatCnt > 0 && filledKatCnt < totalKatCnt
+          ? '<div class="text-xs text-muted mt-12">Terisi <b>' + filledKatCnt + '/' + totalKatCnt + '</b> pernyataan — lengkapi semua baris pernyataan.</div>'
+          : '');
       } else {
-        var isMulti = q.tipe_soal === 'PG_Kompleks';
-        optionsHtml = (q.opsi || []).map(function (o) {
-          var selected = isMulti ? (Array.isArray(curAns) && curAns.indexOf(o.kode) > -1) : (String(curAns || '') === o.kode);
-          return '<div class="option-card ' + (selected ? 'selected' : '') + '" data-opt="' + esc(o.kode) + '">' +
-            '<div class="option-key">' + esc(o.kode) + '</div>' +
-            '<div style="flex:1;min-width:0">' +
-              (o.teks ? '<div style="font-size:' + ex.fontSize + 'px">' + esc(o.teks) + '</div>' : '') +
-              (o.gambar ? '<div style="' + (o.teks ? 'margin-top:8px' : '') + '"><img src="' + esc(o.gambar) + '" class="option-img" loading="lazy" data-zoom-examimg="' + esc(o.gambar) + '" data-zoom-lbl="Opsi ' + esc(o.kode) + ' (Soal No. ' + (ex.idx + 1) + ')" alt="Opsi ' + esc(o.kode) + '"><button type="button" class="btn btn-sm" data-zoom-examimg="' + esc(o.gambar) + '" data-zoom-lbl="Opsi ' + esc(o.kode) + ' (Soal No. ' + (ex.idx + 1) + ')" style="margin-top:6px;height:26px;font-size:11px">🔍 Perbesar</button></div>' : '') +
-            '</div>' +
-          '</div>';
-        }).join('');
+        optionsHtml = renderPgOrMcmaOptionsHtml(q, {
+          interactive: true,
+          curAns: curAns,
+          fontSize: ex.fontSize,
+          qNo: ex.idx + 1,
+          isExam: true
+        });
       }
+
+      var mainQuestionHtml = split.useSplit
+        ? '<div class="exam-split-grid">' +
+            '<div class="exam-stim-pane">' +
+              '<div class="exam-stim-head"><i data-lucide="book-open-text"></i> Stimulus / Bacaan Soal</div>' +
+              renderZoomableImg(split.imgUrl, 'soal-img-exam', 'Gambar Soal No. ' + (ex.idx + 1), split.stimulusHtml ? 'mb-12' : '') +
+              (split.stimulusHtml ? '<div class="soal-text-body" style="font-size:' + ex.fontSize + 'px">' + formatSoalText(split.stimulusHtml) + '</div>' : '') +
+            '</div>' +
+            '<div class="exam-q-pane">' +
+              '<div class="tka-type-hint"><i data-lucide="info"></i><span>' + esc(tMeta.hint) + '</span></div>' +
+              (split.questionHtml ? '<div class="soal-text-body" style="font-size:' + ex.fontSize + 'px;margin-bottom:16px">' + formatSoalText(split.questionHtml) + '</div>' : '') +
+              '<div>' + optionsHtml + '</div>' +
+            '</div>' +
+          '</div>'
+        : renderZoomableImg(q.url_gambar_drive, 'soal-img-exam', 'Gambar Soal No. ' + (ex.idx + 1), 'mb-16') +
+          '<div class="tka-type-hint"><i data-lucide="info"></i><span>' + esc(tMeta.hint) + '</span></div>' +
+          '<div class="soal-text-body" style="font-size:' + ex.fontSize + 'px;margin-bottom:20px">' + formatSoalText(q.pertanyaan_html) + '</div>' +
+          '<div>' + optionsHtml + '</div>';
 
       root.innerHTML =
         '<div class="exam-bar">' +
@@ -4799,15 +5302,13 @@
             '<div class="exam-timer" id="examTimerTxt">' + fmtTime(ex.sisaDetik) + '</div>' +
           '</div>' +
         '</div>' +
-        '<div class="exam-layout">' +
+        '<div class="exam-layout' + (split.useSplit ? ' has-split' : '') + '">' +
           '<div class="card">' +
             '<div class="row between mb-16">' +
               '<h2 style="font-size:18px">Soal No. ' + (ex.idx + 1) + ' <span class="text-sm text-muted">dari ' + ex.soal.length + '</span></h2>' +
-              '<span class="badge badge-info">' + esc(q.tipe_soal.replace('_', ' ')) + '</span>' +
+              '<span class="badge badge-info">' + esc(tMeta.badge) + '</span>' +
             '</div>' +
-            renderZoomableImg(q.url_gambar_drive, 'soal-img-exam', 'Gambar Soal No. ' + (ex.idx + 1), 'mb-16') +
-            '<div class="soal-text-body" style="font-size:' + ex.fontSize + 'px;margin-bottom:20px">' + formatSoalText(q.pertanyaan_html) + '</div>' +
-            '<div>' + optionsHtml + '</div>' +
+            mainQuestionHtml +
             '<div class="row between mt-12" style="padding-top:16px;border-top:1px solid var(--border-color)">' +
               '<button class="btn" id="btnPrevQ" ' + (ex.idx === 0 ? 'disabled' : '') + '>← Sebelumnya</button>' +
               '<button class="btn btn-amber" id="btnDoubtQ" ' + (ex.timeExpired ? 'disabled' : '') + '>' + (isDoubt ? 'Batal Ragu-Ragu' : 'Tandai Ragu-Ragu') + '</button>' +
@@ -4821,10 +5322,12 @@
             '<div class="q-map-grid mb-16">' +
               ex.soal.map(function (item, idx) {
                 var a = ex.jawaban[item.id_soal];
-                var hasAns = Array.isArray(a) ? a.length > 0 : String(a || '') !== '';
+                var hasAny = hasNonEmptyAnswer(a);
+                var isFull = isExamItemComplete(item, a);
                 var cls = idx === ex.idx ? 'current ' : '';
                 if (ex.ragu[item.id_soal]) cls += 'doubt';
-                else if (hasAns) cls += 'answered';
+                else if (isFull) cls += 'answered';
+                else if (hasAny) cls += 'partial';
                 return '<button class="q-tile ' + cls + '" data-jump-q="' + idx + '">' + (idx + 1) + '</button>';
               }).join('') +
             '</div>' +
@@ -4849,6 +5352,21 @@
           drawRunner();
         };
       });
+      root.querySelectorAll('[data-kat-row]').forEach(function (btn) {
+        btn.onclick = function () {
+          if (!state.exam || state.exam.isSubmitting || state.exam.timeExpired) return;
+          var code = btn.getAttribute('data-kat-row');
+          var val = btn.getAttribute('data-kat-val');
+          var curObj = (ex.jawaban[q.id_soal] && typeof ex.jawaban[q.id_soal] === 'object' && !Array.isArray(ex.jawaban[q.id_soal]))
+            ? Object.assign({}, ex.jawaban[q.id_soal])
+            : {};
+          curObj[code] = val;
+          ex.jawaban[q.id_soal] = curObj;
+          markExamMutated();
+          drawRunner();
+        };
+      });
+      refreshIcons();
 
       bindZoomImgs(root);
       root.querySelectorAll('[data-zoom-examimg]').forEach(function (btn) {

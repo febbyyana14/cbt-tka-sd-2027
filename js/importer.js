@@ -39,16 +39,49 @@ window.FileImporter = (function () {
 
   function normalizeTipeSoal(raw) {
     var s = String(raw || 'PG').trim().toUpperCase();
+    if (/KATEGORI|PGK_?KAT|TABEL|PERNYATAAN|SESUAI|BS_?TABEL|MAJEMUK/.test(s)) return 'PGK_Kategori';
     if (s.indexOf('KOMPLEKS') > -1 || s === 'MCMA' || s.indexOf('MULTI') > -1) return 'PG_Kompleks';
     if (s.indexOf('BENAR') > -1 || s === 'BS' || s === 'B/S') return 'Benar_Salah';
     if (s.indexOf('ISIAN') > -1 || s.indexOf('SINGKAT') > -1) return 'Isian_Singkat';
     return 'PG';
   }
 
+  function resolveEffectiveTipe(rawTipe, kRaw) {
+    var t = normalizeTipeSoal(rawTipe);
+    var kStr = String(kRaw || '').trim();
+    if ((t === 'Benar_Salah' || t === 'PG') && /[,;|]/.test(kStr) && /(BENAR|SALAH|SESUAI|TIDAK|\bB\b|\bS\b|\bTS\b)/i.test(kStr)) {
+      if (t === 'Benar_Salah' || /(BENAR|SALAH|SESUAI|TIDAK|\bS\b|\bTS\b)/i.test(kStr)) {
+        return 'PGK_Kategori';
+      }
+    }
+    return t;
+  }
+
   function normalizeKunciSoal(raw, tipe) {
     var s = cleanMultilineText(raw);
     if (!s) return '';
     if (tipe === 'Isian_Singkat') return s;
+    if (tipe === 'PGK_Kategori') {
+      var useSesuai = /(SESUAI|TIDAK|\bTS\b)/i.test(s);
+      var rawParts = /[,;\n|]/.test(s)
+        ? s.split(/[,;\n|]+/)
+        : s.split(/\s+/);
+      var outKat = [];
+      rawParts.forEach(function (part) {
+        var up = String(part || '').trim().toUpperCase().replace(/\s+/g, ' ');
+        if (!up) return;
+        if (useSesuai) {
+          if (up.indexOf('TIDAK') > -1 || up === 'TS' || up === 'T' || up === '0') outKat.push('Tidak Sesuai');
+          else if (up.indexOf('SESUAI') > -1 || up === 'S' || up === 'YA' || up === '1') outKat.push('Sesuai');
+          else outKat.push(String(part).trim());
+        } else {
+          if (up === 'B' || up === 'BENAR' || up === 'TRUE' || up === 'YA' || up === '1') outKat.push('B');
+          else if (up === 'S' || up === 'SALAH' || up === 'FALSE' || up === 'TIDAK' || up === '0') outKat.push('S');
+          else outKat.push(up);
+        }
+      });
+      return outKat.join(',');
+    }
     var up = s.toUpperCase();
     if (tipe === 'Benar_Salah') {
       if (up === 'BENAR' || up === 'TRUE' || up === 'YA') return 'A';
@@ -119,6 +152,18 @@ window.FileImporter = (function () {
         ks.forEach(function (k) {
           if (!hasOpt(k)) errs.push('Opsi ' + k + ' kosong tetapi tercantum di kunci');
         });
+      }
+    } else if (tipe === 'PGK_Kategori') {
+      var stLetters = ['A', 'B', 'C', 'D'].filter(hasOpt);
+      if (stLetters.length < 2) errs.push('PGK Kategori minimal memiliki 2 pernyataan (Opsi A dan B)');
+      var ksKat = String(row.kunci_jawaban || '').split(',').map(function (x) { return x.trim(); }).filter(Boolean);
+      var invalidKat = ksKat.some(function (tok) {
+        return ['B', 'S', 'Sesuai', 'Tidak Sesuai'].indexOf(tok) === -1;
+      });
+      if (row.kunci_jawaban && invalidKat) {
+        errs.push('Kunci PGK Kategori harus berisi B/S (atau Sesuai/Tidak Sesuai) dipisah koma');
+      } else if (row.kunci_jawaban && ksKat.length !== stLetters.length) {
+        errs.push('Jumlah kunci PGK Kategori (' + ksKat.length + ') harus sama dengan jumlah pernyataan (' + stLetters.length + ')');
       }
     } else if (tipe === 'Benar_Salah') {
       if (row.kunci_jawaban && row.kunci_jawaban !== 'A' && row.kunci_jawaban !== 'B') {
@@ -568,7 +613,8 @@ window.FileImporter = (function () {
           cells[key] = extractDocxCellContent(tds[ci], docxImages);
         }
 
-        var tipe = normalizeTipeSoal(cells.tipe ? cells.tipe.text : 'PG');
+        var kRaw = cells.kunci ? cells.kunci.text : '';
+        var tipe = resolveEffectiveTipe(cells.tipe ? cells.tipe.text : 'PG', kRaw);
         var qObj = cells.pertanyaan || { text: '', image: null };
         var gSoalObj = (cells.gambar_soal && cells.gambar_soal.image) ? cells.gambar_soal.image : qObj.image;
         var optAObj = cells.optA || { text: '', image: null };
@@ -579,7 +625,6 @@ window.FileImporter = (function () {
         var imgBObj = (cells.imgB && cells.imgB.image) ? cells.imgB.image : optBObj.image;
         var imgCObj = (cells.imgC && cells.imgC.image) ? cells.imgC.image : optCObj.image;
         var imgDObj = (cells.imgD && cells.imgD.image) ? cells.imgD.image : optDObj.image;
-        var kRaw = cells.kunci ? cells.kunci.text : '';
 
         if (!qObj.text && !gSoalObj && !optAObj.text && !imgAObj && !kRaw) continue;
         // Abaikan baris contoh jika user mengisi di bawah? Biarkan masuk pratinjau agar user bisa hapus atau cek
@@ -708,7 +753,7 @@ window.FileImporter = (function () {
         if (!qClean && !qImg && !optTxt.A.length && !optImg.A) return;
         var mapelRaw = mapelMatch ? mapelMatch[1].trim() : (defaultMapel || 'Bahasa Indonesia');
         var mapel = /matematika/i.test(mapelRaw) ? 'Matematika' : 'Bahasa Indonesia';
-        var tipe = normalizeTipeSoal(tipeMatch ? tipeMatch[1] : 'PG');
+        var tipe = resolveEffectiveTipe(tipeMatch ? tipeMatch[1] : 'PG', kunciRaw);
         var oA = cleanOptionText(optTxt.A.join(' '), 'A');
         var oB = cleanOptionText(optTxt.B.join(' '), 'B');
         var oC = cleanOptionText(optTxt.C.join(' '), 'C');
@@ -817,12 +862,12 @@ window.FileImporter = (function () {
       var urlOptD = normalizeDriveUrl(r.Gambar_Opsi_D || r.gambar_opsi_d || '');
 
       var qTxt = cleanMultilineText(r.Pertanyaan || r.pertanyaan || r.pertanyaan_html || r.Soal || r.soal || '');
-      var tipe = normalizeTipeSoal(r.Tipe_Soal || r.tipe_soal || r.Tipe || r.tipe || 'PG');
       var oA = cleanOptionText(r.Opsi_A || r.opsi_a || r.A || '', 'A');
       var oB = cleanOptionText(r.Opsi_B || r.opsi_b || r.B || '', 'B');
       var oC = cleanOptionText(r.Opsi_C || r.opsi_c || r.C || '', 'C');
       var oD = cleanOptionText(r.Opsi_D || r.opsi_d || r.D || '', 'D');
       var kunciRaw = String(r.Kunci_Jawaban !== undefined ? r.Kunci_Jawaban : (r.kunci_jawaban !== undefined ? r.kunci_jawaban : (r.Kunci !== undefined ? r.Kunci : (r.kunci || ''))));
+      var tipe = resolveEffectiveTipe(r.Tipe_Soal || r.tipe_soal || r.Tipe || r.tipe || 'PG', kunciRaw);
 
       var hasAnyContent = !!(qTxt || imgUrl || rowImgs.soal || oA || oB || rowImgs.imgA || rowImgs.imgB || urlOptA || urlOptB || kunciRaw.trim());
       if (!hasAnyContent) continue;
@@ -969,21 +1014,27 @@ window.FileImporter = (function () {
           },
           {
             No: 2, Tipe_Soal: 'PG_Kompleks', Topik_Materi: 'Bangun Datar', Tingkat_Kesulitan: 'Sedang',
-            Pertanyaan: 'Perhatikan sifat-sifat bangun datar Persegi dengan sisi 10 cm.\nPilih DUA pernyataan yang benar di bawah ini!',
-            Opsi_A: 'Keliling persegi adalah 40 cm', Opsi_B: 'Luas persegi adalah 40 cm2', Opsi_C: 'Luas persegi adalah 100 cm2', Opsi_D: 'Memiliki 3 buah sisi sama panjang',
+            Pertanyaan: 'Perhatikan sifat bangun datar Persegi dengan sisi 10 cm.\nPilih DUA pernyataan yang benar di bawah ini!',
+            Opsi_A: 'Keliling persegi adalah 40 cm', Opsi_B: 'Luas persegi adalah 40 cm2', Opsi_C: 'Luas persegi adalah 100 cm2', Opsi_D: 'Memiliki 3 sisi sama panjang',
             Kunci_Jawaban: 'A,C', Bobot: 2, Pembahasan: 'Keliling = 4 x 10 = 40 cm dan Luas = 10 x 10 = 100 cm2.'
           },
           {
-            No: 3, Tipe_Soal: 'Benar_Salah', Topik_Materi: 'Pecahan & Desimal', Tingkat_Kesulitan: 'Mudah',
-            Pertanyaan: 'Pernyataan: Nilai pecahan 3/4 sama dengan 75% atau 0,75.\nTentukan apakah pernyataan tersebut Benar atau Salah!',
-            Opsi_A: 'Benar', Opsi_B: 'Salah', Opsi_C: '', Opsi_D: '',
-            Kunci_Jawaban: 'A', Bobot: 1, Pembahasan: '3 dibagi 4 = 0,75 = 75/100 = 75%.'
+            No: 3, Tipe_Soal: 'PGK_Kategori', Topik_Materi: 'Pecahan & Persen', Tingkat_Kesulitan: 'Sedang',
+            Pertanyaan: 'Ibu membeli 2 bungkus tepung masing-masing 3/4 kg, lalu digunakan 1/2 kg untuk membuat kue.\nTentukan Benar atau Salah untuk setiap pernyataan berikut!',
+            Opsi_A: 'Berat total tepung yang dibeli Ibu adalah 1,5 kg', Opsi_B: 'Sisa tepung Ibu setelah dipakai adalah 1/4 kg', Opsi_C: 'Sisa tepung lebih berat daripada tepung yang digunakan', Opsi_D: '',
+            Kunci_Jawaban: 'B,S,B', Bobot: 2, Pembahasan: 'Total 1,5 kg (Benar); sisa 1,5 - 0,5 = 1 kg bukan 1/4 kg (Salah); 1 kg > 0,5 kg (Benar).'
           },
           {
-            No: 4, Tipe_Soal: 'Isian_Singkat', Topik_Materi: 'Rata-rata Data', Tingkat_Kesulitan: 'Sedang',
+            No: 4, Tipe_Soal: 'PGK_Kategori', Topik_Materi: 'Pengukuran Waktu', Tingkat_Kesulitan: 'Sedang',
+            Pertanyaan: 'Ujian TKA dimulai pukul 08.00 WIB dan berlangsung selama 75 menit.\nTentukan Sesuai atau Tidak Sesuai untuk setiap pernyataan berikut!',
+            Opsi_A: 'Ujian selesai tepat pukul 09.15 WIB', Opsi_B: 'Lama waktu 75 menit sama dengan 1 jam 25 menit', Opsi_C: 'Jika siswa selesai pukul 09.00, ia menyelesaikan 15 menit lebih cepat', Opsi_D: '',
+            Kunci_Jawaban: 'Sesuai,Tidak Sesuai,Sesuai', Bobot: 2, Pembahasan: '08.00 + 75 mnt = 09.15 (Sesuai); 75 mnt = 1 jam 15 mnt (Tidak Sesuai); 09.15 - 09.00 = 15 mnt (Sesuai).'
+          },
+          {
+            No: 5, Tipe_Soal: 'Isian_Singkat', Topik_Materi: 'Rata-rata Data', Tingkat_Kesulitan: 'Sedang',
             Pertanyaan: 'Nilai ulangan Matematika Rina adalah 80, 90, 85, dan 85.\nBerapakah nilai rata-rata Rina? (Tulis angka saja)',
             Opsi_A: '', Opsi_B: '', Opsi_C: '', Opsi_D: '',
-            Kunci_Jawaban: '85', Bobot: 2, Pembahasan: 'Jumlah = 340 dibagi 4 ulangan = 85.'
+            Kunci_Jawaban: '85', Bobot: 1, Pembahasan: 'Jumlah = 340 dibagi 4 ulangan = 85.'
           }
         ]
       : [
@@ -1000,13 +1051,19 @@ window.FileImporter = (function () {
             Kunci_Jawaban: 'B,D', Bobot: 2, Pembahasan: 'Kalimat A dan C tidak efektif karena pemborosan kata ("para murid-murid" dan "agar supaya").'
           },
           {
-            No: 3, Tipe_Soal: 'Benar_Salah', Topik_Materi: 'Ciri-ciri Pantun', Tingkat_Kesulitan: 'Mudah',
-            Pertanyaan: 'Pernyataan: Pada pantun bersajak a-b-a-b, baris ke-1 dan ke-2 disebut sampiran, sedangkan baris ke-3 dan ke-4 merupakan isi pantun.\nApakah pernyataan ini Benar atau Salah?',
-            Opsi_A: 'Benar', Opsi_B: 'Salah', Opsi_C: '', Opsi_D: '',
-            Kunci_Jawaban: 'A', Bobot: 1, Pembahasan: 'Struktur baku pantun terdiri atas 2 baris sampiran dan 2 baris isi.'
+            No: 3, Tipe_Soal: 'PGK_Kategori', Topik_Materi: 'Pemahaman Teks Informasi', Tingkat_Kesulitan: 'Sedang',
+            Pertanyaan: 'Bacalah teks berikut!\n"Terumbu karang menjadi tempat berlindung ikan-ikan kecil dari pemangsa besar. Penangkapan ikan menggunakan pukat harimau dapat merusak terumbu karang dalam hitungan hari, padahal pemulihannya memakan waktu puluhan tahun."\n\nTentukan Sesuai atau Tidak Sesuai dengan isi teks untuk setiap pernyataan berikut!',
+            Opsi_A: 'Terumbu karang berperan sebagai tempat perlindungan bagi ikan-ikan kecil', Opsi_B: 'Penggunaan pukat harimau terbukti membantu melestarikan terumbu karang', Opsi_C: 'Kerusakan terumbu karang membutuhkan waktu lama untuk pulih kembali', Opsi_D: '',
+            Kunci_Jawaban: 'Sesuai,Tidak Sesuai,Sesuai', Bobot: 2, Pembahasan: 'Pernyataan 1 dan 3 tertulis jelas di teks, sedangkan pukat harimau justru merusak terumbu karang.'
           },
           {
-            No: 4, Tipe_Soal: 'Isian_Singkat', Topik_Materi: 'Sinonim & Makna Kata', Tingkat_Kesulitan: 'Mudah',
+            No: 4, Tipe_Soal: 'PGK_Kategori', Topik_Materi: 'Struktur Pantun', Tingkat_Kesulitan: 'Mudah',
+            Pertanyaan: 'Perhatikan pantun berikut:\nPergi ke pasar membeli mangga,\nJangan lupa membeli duku.\nRajinlah membaca sejak muda,\nKelak berguna di masa depanmu.\n\nTentukan Benar atau Salah pernyataan mengenai pantun di atas!',
+            Opsi_A: 'Baris kesatu dan kedua disebut sampiran', Opsi_B: 'Pantun tersebut bersajak a-a-a-a', Opsi_C: 'Amanat pantun mengajak rajin membaca sejak muda', Opsi_D: '',
+            Kunci_Jawaban: 'B,S,B', Bobot: 2, Pembahasan: 'Sajak pantun adalah a-b-a-b (mangga/duku/muda/depanmu), sehingga pernyataan ke-2 salah.'
+          },
+          {
+            No: 5, Tipe_Soal: 'Isian_Singkat', Topik_Materi: 'Sinonim & Makna Kata', Tingkat_Kesulitan: 'Mudah',
             Pertanyaan: 'Anton berlatih soal matematika dengan tekun agar meraih nilai terbaik.\nKata yang bermakna sama (sinonim) dengan kata "gigih" pada teks di atas adalah... (tulis satu kata)',
             Opsi_A: '', Opsi_B: '', Opsi_C: '', Opsi_D: '',
             Kunci_Jawaban: 'tekun', Bobot: 1, Pembahasan: 'Gigih memiliki persamaan arti dengan tekun atau rajin berusaha.'
@@ -1089,7 +1146,7 @@ window.FileImporter = (function () {
 
     var titleText = 'TEMPLATE IMPORT SOAL CBT TKA SD 2027 — ' + (isMtk ? 'MATEMATIKA' : 'BAHASA INDONESIA');
     var guide1 = 'CARA PENGISIAN: 1) Tempel (Ctrl+V / Insert Picture) gambar langsung di dalam kolom "Pertanyaan" atau langsung di dalam kotak "Opsi A / B / C / D".';
-    var guide2 = '2) Jika opsi berupa gambar saja, teks Opsi A..D boleh dikosongkan. 3) Tipe: PG | PG_Kompleks (kunci pisah koma A,C) | Benar_Salah (A=Benar, B=Salah) | Isian_Singkat.';
+    var guide2 = '2) Opsi A-D menjadi Pernyataan 1-4 pada soal PGK_Kategori. Tipe: PG | PG_Kompleks (kunci A,C) | PGK_Kategori (kunci B,S,B atau Sesuai,Tidak Sesuai,Sesuai) | Isian_Singkat.';
 
     var docXml =
       '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
@@ -1157,12 +1214,12 @@ window.FileImporter = (function () {
     });
 
     var guideRows = [
-      { Kolom: 'Tipe_Soal', Aturan_Pengisian: 'Isi persis salah satu: PG | PG_Kompleks | Benar_Salah | Isian_Singkat' },
-      { Kolom: 'Pertanyaan', Aturan_Pengisian: 'Gunakan Alt + Enter di Excel untuk membuat baris baru/paragraf agar teks bacaan tampil rapi di layar siswa.' },
+      { Kolom: 'Tipe_Soal', Aturan_Pengisian: 'Isi salah satu: PG | PG_Kompleks | PGK_Kategori (Tabel Benar/Salah atau Sesuai/Tidak Sesuai) | Isian_Singkat | Benar_Salah' },
+      { Kolom: 'Pertanyaan', Aturan_Pengisian: 'Gunakan Alt + Enter di Excel untuk membuat paragraf bacaan/stimulus dan pertanyaan agar tampil rapi (termasuk split-screen bacaan di desktop).' },
       { Kolom: 'Gambar_Soal (Insert Langsung)', Aturan_Pengisian: 'Di Excel klik Insert -> Pictures lalu taruh gambar tepat di kolom Gambar_Soal pada baris soalnya. Untuk soal penuh gambar, Template Word (.docx) lebih disarankan.' },
-      { Kolom: 'Opsi_A s/d Opsi_D', Aturan_Pengisian: 'Isi teks jawaban saja TANPA menulis awalan "A. " atau "B. ". Jika opsi berupa gambar saja, kolom teks Opsi_A..D boleh dikosongkan.' },
+      { Kolom: 'Opsi_A s/d Opsi_D', Aturan_Pengisian: 'Untuk PG/PG_Kompleks: teks pilihan tanpa awalan "A. ". Untuk PGK_Kategori: isi 2 s/d 4 butir pernyataan di Opsi_A s/d Opsi_D (kosongkan yang tidak dipakai).' },
       { Kolom: 'Gambar_Opsi_A s/d D', Aturan_Pengisian: 'Sisipkan gambar pilihan A, B, C, atau D langsung di kolom Gambar_Opsi_A..D pada baris soal yang sama.' },
-      { Kolom: 'Kunci_Jawaban', Aturan_Pengisian: 'PG: A/B/C/D | PG_Kompleks: pisah koma mis. A,C | Benar_Salah: A (Benar) atau B (Salah) | Isian_Singkat: tulis kata/angka jawaban.' }
+      { Kolom: 'Kunci_Jawaban', Aturan_Pengisian: 'PG: A/B/C/D | PG_Kompleks: A,C | PGK_Kategori: B,S,B (untuk Benar/Salah) atau Sesuai,Tidak Sesuai,Sesuai | Isian_Singkat: teks jawaban.' }
     ];
 
     var ws = window.XLSX.utils.json_to_sheet(rows);
@@ -1173,7 +1230,7 @@ window.FileImporter = (function () {
       { wch: 18 }, { wch: 18 }, { wch: 18 }, { wch: 18 },
       { wch: 14 }, { wch: 8 }, { wch: 36 }
     ];
-    ws['!rows'] = [{ hpt: 24 }, { hpt: 52 }, { hpt: 52 }, { hpt: 52 }, { hpt: 52 }];
+    ws['!rows'] = [{ hpt: 24 }, { hpt: 52 }, { hpt: 52 }, { hpt: 68 }, { hpt: 68 }, { hpt: 48 }];
 
     var wsGuide = window.XLSX.utils.json_to_sheet(guideRows);
     wsGuide['!cols'] = [{ wch: 28 }, { wch: 96 }];
