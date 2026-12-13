@@ -1408,9 +1408,7 @@
     return /karakter/i.test(String((sv && sv.id_survei) || '') + ' ' + String((sv && sv.judul_survei) || ''));
   }
 
-  function surveiRouteOf(sv, role) {
-    var effRole = role || (state.boot && state.boot.user && state.boot.user.role) || '';
-    if (effRole === 'Super Admin') return 'survei';
+  function surveiRouteOf(sv) {
     return isKarakterSurvei(sv) ? 'survei_karakter' : 'survei_lingkungan';
   }
 
@@ -1430,12 +1428,8 @@
     if (role === 'Siswa') {
       items.push({ id: 'ujian_siswa', label: 'Ujian TKA', icon: 'file-edit', group: 'Ujian & Evaluasi' });
     }
-    if (role === 'Super Admin') {
-      items.push({ id: 'survei', label: 'Survei Karakter', shortLabel: 'Survei', icon: 'clipboard-check', group: 'Ujian & Evaluasi' });
-    } else {
-      items.push({ id: 'survei_lingkungan', label: 'Survei Lingkungan Belajar', shortLabel: 'Lingkungan', icon: 'school', group: 'Ujian & Evaluasi' });
-      items.push({ id: 'survei_karakter', label: 'Survei Karakter', shortLabel: 'Karakter', icon: 'heart-handshake', group: 'Ujian & Evaluasi' });
-    }
+    items.push({ id: 'survei_lingkungan', label: 'Survei Lingkungan Belajar', shortLabel: 'Lingkungan', icon: 'school', group: 'Ujian & Evaluasi' });
+    items.push({ id: 'survei_karakter', label: 'Survei Karakter', shortLabel: 'Karakter', icon: 'heart-handshake', group: 'Ujian & Evaluasi' });
     if (role === 'Super Admin' || role === 'Guru' || role === 'Siswa') {
       items.push({ id: 'laporan', label: role === 'Siswa' ? 'Hasil Nilai' : 'Rekap & Grafik', icon: 'bar-chart-3', group: 'Ujian & Evaluasi' });
     }
@@ -1939,10 +1933,8 @@
           '<span class="text-sm" style="font-weight:700">Survei Lingkungan &amp; Karakter</span>' +
           '<div class="dash-section-actions">' +
             '<span class="badge badge-purple" style="font-size:10.5px">' + activeSurveis + ' Aktif / ' + sortedSurveis.length + ' Total</span>' +
-            (isSuper
-              ? '<button class="btn btn-sm dash-mini-btn" type="button" data-goto="survei">Kelola</button>'
-              : '<button class="btn btn-sm dash-mini-btn" type="button" data-goto="survei_lingkungan">Lingkungan</button>' +
-                '<button class="btn btn-sm dash-mini-btn" type="button" data-goto="survei_karakter">Karakter</button>') +
+            '<button class="btn btn-sm dash-mini-btn" type="button" data-goto="survei_lingkungan">Lingkungan</button>' +
+            '<button class="btn btn-sm dash-mini-btn" type="button" data-goto="survei_karakter">Karakter</button>' +
           '</div>' +
         '</div>' +
         (sortedSurveis.length
@@ -10732,7 +10724,7 @@
             category: 'Monitoring, Survei & Backup',
             icon: 'activity',
             title: 'Pantau Sekolah Nasional, Survei & Backup',
-            desc: 'Gunakan <b>Monitoring Ujian</b> untuk memantau sesi per sekolah atau nasional, kelola <b>Survei Lingkungan &amp; Karakter</b>, dan lakukan pencadangan berkala di tab <b>F. Backup &amp; Pemulihan</b>.',
+            desc: 'Gunakan <b>Monitoring Ujian</b> untuk memantau sesi per sekolah atau nasional, kelola <b>Survei Lingkungan Belajar</b> &amp; <b>Survei Karakter</b> secara terpisah, dan lakukan pencadangan berkala di tab <b>F. Backup &amp; Pemulihan</b>.',
             route: 'proktor',
             btnText: 'Monitoring Nasional'
           }
