@@ -902,7 +902,7 @@
                 '</div>' +
                 '<div class="login-ann-item">' +
                   '<div class="login-ann-ico"><i data-lucide="shield-check" aria-hidden="true"></i></div>' +
-                  '<div class="login-ann-body"><strong>Survei Lingkungan Belajar</strong><span>Modul survei digital terpisah dengan penyimpanan aman dan jaminan kerahasiaan responden.</span></div>' +
+                  '<div class="login-ann-body"><strong>Survei Lingkungan &amp; Karakter</strong><span>Modul survei digital terpisah dengan penyimpanan aman dan jaminan kerahasiaan responden.</span></div>' +
                 '</div>' +
                 '<div class="login-ann-item">' +
                   '<div class="login-ann-ico"><i data-lucide="key-round" aria-hidden="true"></i></div>' +
@@ -5927,6 +5927,7 @@
       return;
     }
 
+    var svLabelJenis = isKarakterSurvei(sv) ? 'Survei Karakter' : 'Survei Lingkungan Belajar';
     openModal(
       'Konfirmasi Data Peserta — Simulasi Survei CBT',
       '<div class="badge badge-info mb-16" style="padding:10px 14px;border-radius:10px;white-space:normal;display:flex">' +
@@ -5946,7 +5947,7 @@
         (sv.wajib_token ? '<div class="field"><label>Token Survei (Minta kepada Guru/Pengawas)</label><input class="input" id="svTokInp" placeholder="Masukkan token survei..." style="text-transform:uppercase;font-weight:700" required></div>' : '') +
         '<label class="mb-16" style="display:flex;align-items:flex-start;gap:8px;cursor:pointer;font-size:13.5px">' +
           '<input type="checkbox" id="svReadyChk" required style="margin-top:3px">' +
-          '<span>Data peserta di atas sudah benar dan saya siap mengisi Survei Lingkungan Belajar secara jujur.</span>' +
+          '<span>Data peserta di atas sudah benar dan saya siap mengisi ' + esc(svLabelJenis) + ' secara jujur.</span>' +
         '</label>' +
         '<div id="svTokErr" class="field-err mb-12"></div>' +
         '<button class="btn btn-primary" id="svStartConfirmBtn" type="submit" style="width:100%">Mulai Mengerjakan</button>' +
@@ -6417,6 +6418,7 @@
         return;
       }
 
+      var svEndJenis = isKarakterSurvei(sr.survei) ? 'Survei Karakter' : 'Survei Lingkungan Belajar';
       openModal(
         'Konfirmasi Pengumpulan Survei',
         '<div class="card mb-16" style="background:var(--bg-subtle);padding:14px">' +
@@ -6429,7 +6431,7 @@
         '<form id="svFinalChkForm">' +
           '<label class="mb-16" style="display:flex;align-items:flex-start;gap:8px;cursor:pointer;font-size:13.5px">' +
             '<input type="checkbox" id="svConfirmEndChk" required style="margin-top:3px">' +
-            '<span>Saya telah memeriksa seluruh jawaban dan yakin untuk mengakhiri Survei Lingkungan Belajar ini.</span>' +
+            '<span>Saya telah memeriksa seluruh jawaban dan yakin untuk mengakhiri ' + esc(svEndJenis) + ' ini.</span>' +
           '</label>' +
           '<div class="row" style="gap:10px">' +
             '<button type="button" class="btn" onclick="document.getElementById(\'modalCloseBtn\').click()" style="flex:1">Kembali Cek</button>' +
@@ -6537,13 +6539,14 @@
       }
 
       var isGuruRoleRun = (state.boot && state.boot.user && state.boot.user.role === 'Guru');
+      var isSvKarRun = isKarakterSurvei(sr.survei);
       root.innerHTML =
         '<div class="exam-bar">' +
           '<div><strong>' + esc(sr.survei.judul_survei) + '</strong>' +
             '<div style="font-size:12px;opacity:.85">' +
               (sr.isPreview
                 ? ('<span class="badge badge-warn" style="margin-right:6px">' + (isGuruRoleRun ? 'MODE UJI COBA GURU (TIDAK DISIMPAN KE DB)' : 'PRATINJAU ADMIN') + '</span>')
-                : '<span class="badge badge-info" style="margin-right:6px">SULINGJAR CBT</span>') +
+                : ('<span class="badge badge-info" style="margin-right:6px">' + (isSvKarRun ? 'SURVEI KARAKTER' : 'SULINGJAR CBT') + '</span>')) +
               'Mode: ' + esc(sr.survei.mode_rahasia || 'Anonim') + ' • ' + sr.pertanyaan.length + ' Butir' +
             '</div>' +
           '</div>' +
@@ -7212,7 +7215,7 @@
       document.getElementById('btnAddSvQ').onclick = function () {
         qs.push({
           nomor_urut: qs.length + 1,
-          dimensi_aspek: isKarakter ? 'K.1 Beriman, Bertakwa & Berakhlak Mulia' : 'D.1 Kualitas Pembelajaran',
+          dimensi_aspek: isKarakter ? 'K.1 Beriman & Berakhlak Mulia' : 'D.1 Kualitas Pembelajaran',
           tipe_pertanyaan: 'Skala_Penilaian',
           arah_skor: 'Positif',
           teks_pertanyaan: '',
@@ -10873,7 +10876,7 @@
               '<div class="guide-hero-ico"><i data-lucide="book-open-check"></i></div>' +
               '<div style="min-width:0">' +
                 '<h2 class="guide-hero-title">Pusat Panduan RUANG ADYNA</h2>' +
-                '<p class="guide-hero-desc">Panduan penggunaan interaktif CBT TKA SD 2027 &amp; Survei Lingkungan Belajar untuk Admin Pusat, Guru Sekolah, dan Siswa Peserta.</p>' +
+                '<p class="guide-hero-desc">Panduan penggunaan interaktif CBT TKA SD 2027 serta Survei Lingkungan &amp; Karakter untuk Admin Pusat, Guru Sekolah, dan Siswa Peserta.</p>' +
               '</div>' +
             '</div>' +
             '<span class="guide-ver-pill"><i data-lucide="sparkles"></i> ' + esc(verTxt) + ' • ' + roleDefs.length + ' Panduan Peran</span>' +
