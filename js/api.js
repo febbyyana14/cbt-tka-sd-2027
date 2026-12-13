@@ -26,6 +26,7 @@ window.ApiClient = (function () {
     publicConfig: 10000,
     // Auth & aksi ringan
     login: 15000,
+    loginDemo: 15000,
     registerGuruWithCode: 20000,
     requestPasswordHelp: 15000,
     changeOwnPassword: 15000,
@@ -36,6 +37,7 @@ window.ApiClient = (function () {
     deleteUser: 15000,
     resetUserPassword: 18000,
     saveGlobalRegistrationConfig: 15000,
+    saveDemoConfig: 15000,
     listActivationCodes: 18000,
     createActivationCodes: 22000,
     updateActivationCodeStatus: 15000,
@@ -358,8 +360,8 @@ window.ApiClient = (function () {
     var meta = reqMeta || {};
     var isReadOnly = !!meta.isRead;
     var clientRequestId = meta.clientRequestId || makeClientRequestId(action);
-    var isAuthEndpoint = (action === 'login' || action === 'registerGuruWithCode' || action === 'publicConfig' || action === 'requestPasswordHelp');
-    var isLoginAction = (action === 'login' || action === 'registerGuruWithCode');
+    var isAuthEndpoint = (action === 'login' || action === 'loginDemo' || action === 'registerGuruWithCode' || action === 'publicConfig' || action === 'requestPasswordHelp');
+    var isLoginAction = (action === 'login' || action === 'loginDemo' || action === 'registerGuruWithCode');
     var isLogoutAction = (action === 'logout');
 
     function isStaleRequest() {
