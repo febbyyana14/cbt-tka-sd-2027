@@ -23,6 +23,7 @@
       pengaturan: 'branding',
       laporan: 'nilai',
       guruSiswa: 'users',
+      akunTab: 'users',
       dashChart: 'paket'
     },
     proktorFilterSekolah: '',
@@ -190,6 +191,23 @@
     var src = resolveAvatarSrc(user && user.foto_profil_url);
     if (src) return '<img src="' + esc(src) + '" alt="Avatar">';
     return esc(fallbackInitials || 'U');
+  }
+
+  function normalizeWaDigits(raw) {
+    var digits = String(raw || '').replace(/[^\d]/g, '');
+    if (!digits) return '';
+    if (digits.indexOf('0') === 0) digits = '62' + digits.slice(1);
+    else if (digits.indexOf('8') === 0) digits = '62' + digits;
+    return digits;
+  }
+
+  function buildAdminWaLink(msgText) {
+    var s = getSettings();
+    var num = normalizeWaDigits(s.whatsapp_admin);
+    if (!num || num.length < 9) return '';
+    var appNm = (typeof getLoginBranding === 'function' ? getLoginBranding(s).nama_aplikasi : s.nama_aplikasi) || 'RUANG ADYNA';
+    var txt = msgText || ('Halo Admin ' + appNm + ', saya ingin mendapatkan Kode Aktivasi Akun Guru untuk sekolah kami.');
+    return 'https://wa.me/' + num + '?text=' + encodeURIComponent(txt);
   }
 
   function resizePhotoForUpload(fileOrBlob, maxDim, squareCrop) {
@@ -486,6 +504,7 @@
       pengaturan: 'branding',
       laporan: 'nilai',
       guruSiswa: 'users',
+      akunTab: 'users',
       dashChart: 'paket'
     };
     state.guideUI = null;
@@ -837,6 +856,14 @@
     }
     var elFoot = document.getElementById('loginFooterText');
     if (elFoot) elFoot.textContent = s.teks_footer || '';
+    var regWaWrap = document.getElementById('regWaActionWrap');
+    if (regWaWrap) {
+      var waHref = buildAdminWaLink();
+      regWaWrap.innerHTML = waHref
+        ? '<a class="btn btn-success btn-sm" href="' + esc(waHref) + '" target="_blank" rel="noopener noreferrer"><i data-lucide="message-circle" aria-hidden="true"></i> Hubungi Admin via WA</a>'
+        : '<span class="badge badge-info">Hubungi Admin / Penjual</span>';
+      refreshIcons();
+    }
   }
 
   function renderLoginScreen(bannerErr) {
@@ -925,6 +952,12 @@
                 '<i data-lucide="log-in" aria-hidden="true"></i><span>Masuk Sekarang</span>' +
               '</button>' +
             '</form>' +
+            '<div class="login-register-cta">' +
+              '<span>Belum punya akun sekolah?</span>' +
+              '<button type="button" class="login-register-link" id="btnOpenGuruRegister">' +
+                '<i data-lucide="key-round" aria-hidden="true"></i><span>Daftar dengan Kode Aktivasi</span>' +
+              '</button>' +
+            '</div>' +
           '</section>' +
         '</div>' +
         '<div class="login-footer" id="loginFooterText">' + esc(s.teks_footer || '') + '</div>' +
@@ -984,6 +1017,8 @@
 
     var forgotBtnEl = document.getElementById('btnForgotPw');
     if (forgotBtnEl) forgotBtnEl.onclick = openForgotPasswordModal;
+    var regBtnEl = document.getElementById('btnOpenGuruRegister');
+    if (regBtnEl) regBtnEl.onclick = openRegisterGuruModal;
 
     var loginFormElRef = document.getElementById('loginForm');
     if (!loginFormElRef) return;
@@ -1127,6 +1162,169 @@
         var isNet = res && (res.code === 'OFFLINE' || res.code === 'NETWORK' || res.code === 'SERVER_ERROR' || res.code === 'NO_CONFIG');
         out.innerHTML = '<div class="login-alert ' + (isNet ? 'is-network' : 'is-auth') + '" style="margin-bottom:0"><i data-lucide="' + (isNet ? 'wifi-off' : 'alert-circle') + '" aria-hidden="true"></i><div>' + esc((res && res.message) || 'Gagal mengirim permintaan.') + '</div></div>';
         refreshIcons();
+      }
+    };
+  }
+
+  function openRegisterGuruModal() {
+    var waHref = buildAdminWaLink();
+    var b = getLoginBranding();
+    openModal(
+      'Pendaftaran Akun Guru / Sekolah',
+      '<div class="reg-wa-banner">' +
+        '<div class="reg-wa-banner-copy">' +
+          '<strong>Belum punya Kode Aktivasi sekolah?</strong>' +
+          '<div class="text-xs text-muted">Kode aktivasi berlaku selamanya (1x beli) dan dapat dipakai bersama guru lain dalam 1 sekolah yang sama.</div>' +
+        '</div>' +
+        '<div id="regWaActionWrap">' +
+          (waHref
+            ? '<a class="btn btn-success btn-sm" href="' + esc(waHref) + '" target="_blank" rel="noopener noreferrer"><i data-lucide="message-circle" aria-hidden="true"></i> Hubungi Admin via WA</a>'
+            : '<span class="badge badge-info">Hubungi Admin ' + esc(b.nama_aplikasi) + '</span>') +
+        '</div>' +
+      '</div>' +
+      '<form id="regGuruForm" novalidate>' +
+        '<div class="field">' +
+          '<label for="rgKode">Kode Aktivasi Resmi</label>' +
+          '<input class="input reg-code-input" id="rgKode" placeholder="Contoh: RA-7K4M-9P2R" autocomplete="off" required>' +
+        '</div>' +
+        '<div class="grid-2">' +
+          '<div class="field"><label for="rgSekolah">Nama Sekolah</label><input class="input" id="rgSekolah" placeholder="Mis. SD Negeri 02 Merdeka" required></div>' +
+          '<div class="field"><label for="rgNpsn">NPSN Sekolah (Opsional)</label><input class="input" id="rgNpsn" placeholder="8 digit NPSN" inputmode="numeric" maxlength="12"></div>' +
+        '</div>' +
+        '<div class="field"><label for="rgNama">Nama Lengkap Guru / Operator</label><input class="input" id="rgNama" placeholder="Nama lengkap beserta gelar" required></div>' +
+        '<div class="grid-2">' +
+          '<div class="field"><label for="rgEmail">Email Aktif</label><input class="input" id="rgEmail" type="email" placeholder="Mis. guru@sekolah.sch.id" autocomplete="email" required></div>' +
+          '<div class="field"><label for="rgWa">No. WhatsApp Aktif</label><input class="input" id="rgWa" type="tel" placeholder="Mis. 081234567890" autocomplete="tel" required></div>' +
+        '</div>' +
+        '<div class="field"><label for="rgUser">Username Login</label><input class="input" id="rgUser" placeholder="Mis. budi.sdn02 (min. 3 karakter, tanpa spasi)" autocomplete="username" required></div>' +
+        '<div class="grid-2">' +
+          renderPasswordField('rgPass1', 'Kata Sandi (min. 6 karakter)', 'Buat kata sandi akun Anda', 'minlength="6" autocomplete="new-password" required') +
+          renderPasswordField('rgPass2', 'Ulangi Kata Sandi', 'Ketik ulang kata sandi', 'minlength="6" autocomplete="new-password" required') +
+        '</div>' +
+        '<div id="rgErr" class="login-alert hidden" role="alert" aria-live="assertive"></div>' +
+        '<button class="btn btn-primary btn-lg login-submit-btn" id="rgSubmitBtn" type="submit" aria-busy="false">' +
+          '<i data-lucide="user-plus" aria-hidden="true"></i><span>Aktifkan Akun &amp; Masuk Dashboard</span>' +
+        '</button>' +
+      '</form>',
+      null,
+      true
+    );
+
+    var kodeEl = document.getElementById('rgKode');
+    if (kodeEl) {
+      kodeEl.oninput = function () {
+        var pos = kodeEl.selectionStart;
+        kodeEl.value = kodeEl.value.toUpperCase().replace(/\s+/g, '');
+        try { kodeEl.setSelectionRange(pos, pos); } catch (e) {}
+      };
+    }
+
+    var errEl = document.getElementById('rgErr');
+    var btn = document.getElementById('rgSubmitBtn');
+    var rgForm = document.getElementById('regGuruForm');
+    var isRegBusy = false;
+
+    function showRegErr(msg, isNet) {
+      if (!errEl) return;
+      if (!msg) {
+        errEl.className = 'login-alert hidden';
+        errEl.innerHTML = '';
+        return;
+      }
+      errEl.className = 'login-alert ' + (isNet ? 'is-network' : 'is-auth');
+      errEl.innerHTML = '<i data-lucide="' + (isNet ? 'wifi-off' : 'alert-circle') + '" aria-hidden="true"></i><div>' + esc(msg) + '</div>';
+      refreshIcons();
+    }
+
+    function resetRegBtn() {
+      if (!btn) return;
+      btn.disabled = false;
+      btn.setAttribute('aria-busy', 'false');
+      btn.innerHTML = '<i data-lucide="user-plus" aria-hidden="true"></i><span>Aktifkan Akun &amp; Masuk Dashboard</span>';
+      refreshIcons();
+    }
+
+    if (!rgForm) return;
+    rgForm.onsubmit = async function (e) {
+      e.preventDefault();
+      if (isRegBusy) return;
+
+      var kode = (document.getElementById('rgKode').value || '').trim().toUpperCase();
+      var namaSekolah = (document.getElementById('rgSekolah').value || '').trim();
+      var npsn = (document.getElementById('rgNpsn').value || '').trim();
+      var namaLengkap = (document.getElementById('rgNama').value || '').trim();
+      var email = (document.getElementById('rgEmail').value || '').trim().toLowerCase();
+      var noWaRaw = (document.getElementById('rgWa').value || '').trim();
+      var waDigits = normalizeWaDigits(noWaRaw);
+      var username = (document.getElementById('rgUser').value || '').trim();
+      var p1 = document.getElementById('rgPass1').value || '';
+      var p2 = document.getElementById('rgPass2').value || '';
+
+      showRegErr('');
+      if (!kode) { showRegErr('Masukkan Kode Aktivasi resmi dari Admin.'); return; }
+      if (!namaSekolah) { showRegErr('Nama sekolah wajib diisi.'); return; }
+      if (!namaLengkap) { showRegErr('Nama lengkap guru wajib diisi.'); return; }
+      if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) { showRegErr('Masukkan alamat email yang valid.'); return; }
+      if (!waDigits || waDigits.length < 9 || waDigits.length > 16) { showRegErr('Masukkan nomor WhatsApp aktif yang valid (9–15 digit).'); return; }
+      if (!username || !/^[a-zA-Z0-9._-]{3,32}$/.test(username)) { showRegErr('Username harus 3–32 karakter (huruf, angka, titik, garis bawah, atau tanda hubung, tanpa spasi).'); return; }
+      if (p1.length < 6) { showRegErr('Kata sandi minimal 6 karakter.'); return; }
+      if (p1 !== p2) { showRegErr('Konfirmasi kata sandi tidak cocok.'); return; }
+
+      isRegBusy = true;
+      var myRegReqId = ++loginRequestSeq;
+      activeLoginReqId = myRegReqId;
+      var startEpoch = ApiClient.getSessionEpoch();
+      btn.disabled = true;
+      btn.setAttribute('aria-busy', 'true');
+      btn.innerHTML = '<span class="login-btn-spin" aria-hidden="true"></span><span>Mengaktifkan Akun...</span>';
+
+      var res;
+      try {
+        res = await ApiClient.call('registerGuruWithCode', {
+          kode: kode,
+          nama_sekolah: namaSekolah,
+          npsn: npsn,
+          nama_lengkap: namaLengkap,
+          email: email,
+          no_wa: noWaRaw,
+          username: username,
+          password: p1
+        });
+      } catch (callErr) {
+        res = { success: false, code: 'NETWORK', message: 'Tidak dapat terhubung ke server aplikasi. Periksa koneksi internet Anda.' };
+      }
+
+      if (myRegReqId !== activeLoginReqId || startEpoch !== ApiClient.getSessionEpoch() || ApiClient.getToken() || !document.body.contains(rgForm) || (res && res.stale)) {
+        if (document.body.contains(rgForm)) {
+          isRegBusy = false;
+          resetRegBtn();
+        }
+        return;
+      }
+
+      if (!res || !res.success || !res.data || !res.data.token) {
+        if (activeLoginReqId === myRegReqId) activeLoginReqId = 0;
+        isRegBusy = false;
+        resetRegBtn();
+        var code = res && res.code;
+        var isNet = (code === 'OFFLINE' || code === 'NETWORK' || code === 'SERVER_ERROR' || code === 'NO_CONFIG');
+        showRegErr((res && res.message) ? res.message : 'Pendaftaran gagal. Periksa kembali kode aktivasi dan data Anda.', isNet);
+        return;
+      }
+
+      activeLoginReqId = 0;
+      document.getElementById('rgPass1').value = '';
+      document.getElementById('rgPass2').value = '';
+      var prevSettings = getSettings();
+      resetClientSessionState();
+      state.publicBranding = { branding: prevSettings };
+      ApiClient.setSavedUsername('');
+      ApiClient.setToken(res.data.token, false);
+      closeModal();
+      toast(res.message || ('Selamat datang, ' + res.data.user.nama + '!'));
+      var okBoot = await refreshBoot(false);
+      if (!okBoot && !document.getElementById('bootRetryCard') && !document.getElementById('loginForm')) {
+        isRegBusy = false;
       }
     };
   }
@@ -8044,6 +8242,529 @@
     renderManajemenUser(body, { isGuruMode: false });
   }
 
+  function renderActivationCodesSubtab(body, subTabBarHtml, opts) {
+    var settings = getSettings() || {};
+    var curWa = String(settings.whatsapp_admin || '').trim();
+    var allCodes = Array.isArray(state.boot && state.boot.activationCodes) ? state.boot.activationCodes : [];
+    var curUid = String((state.boot && state.boot.user && state.boot.user.id_user) || '');
+    if (state._actCodeOwnerUid !== curUid) {
+      state._actCodeOwnerUid = curUid;
+      state._lastGeneratedCodes = null;
+      state._actCodeStatusFilter = 'all';
+      state._actCodeSearch = '';
+    }
+    var generatedCodes = Array.isArray(state._lastGeneratedCodes) ? state._lastGeneratedCodes : [];
+    var filterStatus = String(state._actCodeStatusFilter || 'all');
+    var searchQuery = String(state._actCodeSearch || '');
+
+    function fmtCodeDate(iso) {
+      if (!iso) return '-';
+      try {
+        var dt = new Date(iso);
+        if (isNaN(dt.getTime())) return String(iso);
+        return dt.toLocaleDateString('id-ID', { day: '2-digit', month: 'short', year: 'numeric' });
+      } catch (e) {
+        return String(iso);
+      }
+    }
+
+    function copyTextSafe(txt, msg) {
+      var val = String(txt || '').trim();
+      if (!val) return;
+      function fallbackCopy() {
+        try {
+          var ta = document.createElement('textarea');
+          ta.value = val;
+          ta.setAttribute('readonly', '');
+          ta.style.position = 'fixed';
+          ta.style.opacity = '0';
+          document.body.appendChild(ta);
+          ta.select();
+          document.execCommand('copy');
+          document.body.removeChild(ta);
+          toast(msg || ('Disalin: ' + val), 'ok');
+        } catch (err) {
+          toast('Gagal menyalin otomatis. Salin kode secara manual.', 'err');
+        }
+      }
+      if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+        navigator.clipboard.writeText(val).then(function () {
+          toast(msg || ('Disalin: ' + val), 'ok');
+        }).catch(fallbackCopy);
+      } else {
+        fallbackCopy();
+      }
+    }
+
+    var totalAktif = 0;
+    var totalPenuh = 0;
+    var totalDicabut = 0;
+    var totalKlaimGuru = 0;
+    allCodes.forEach(function (c) {
+      var st = String((c && c.status_kode) || 'Aktif');
+      if (st === 'Penuh') totalPenuh++;
+      else if (st === 'Dicabut') totalDicabut++;
+      else totalAktif++;
+      totalKlaimGuru += Number((c && c.terpakai_guru) || 0);
+    });
+
+    var previewWaHref = buildAdminWaLink(curWa);
+    var genOutHtml = '';
+    if (generatedCodes.length) {
+      genOutHtml =
+        '<div id="genCodeOut" class="code-gen-result card" style="padding:14px;background:var(--bg-subtle);border:1px dashed var(--kpi-blue-border)">' +
+          '<div class="row" style="justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">' +
+            '<strong style="font-size:13px">Kode Aktivasi Baru Siap Dibagikan (' + generatedCodes.length + ' kode)</strong>' +
+            '<div class="row" style="gap:6px;flex-wrap:wrap">' +
+              '<button type="button" class="btn btn-primary btn-sm" id="btnCopyAllNewCodes"><i data-lucide="copy"></i> Salin Semua Kode</button>' +
+              '<button type="button" class="btn btn-sm" id="btnClearNewCodes">Tutup</button>' +
+            '</div>' +
+          '</div>' +
+          '<div class="code-gen-pill-grid">' +
+            generatedCodes.map(function (gc) {
+              var codeTxt = String((gc && gc.kode) || '');
+              return '<div class="code-gen-pill">' +
+                '<code>' + esc(codeTxt) + '</code>' +
+                '<button type="button" class="btn btn-sm" data-copy-code="' + esc(codeTxt) + '" title="Salin kode" style="padding:3px 7px;min-height:auto"><i data-lucide="copy"></i></button>' +
+              '</div>';
+            }).join('') +
+          '</div>' +
+        '</div>';
+    }
+
+    body.innerHTML =
+      '<div class="usr-shell">' +
+        subTabBarHtml +
+        '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px">' +
+          '<div class="card" style="padding:14px 16px"><div class="text-xs text-muted">Total Kode Lisensi</div><div style="font-size:22px;font-weight:800;margin-top:4px">' + allCodes.length + '</div><div class="text-xs text-muted">Berlaku selamanya</div></div>' +
+          '<div class="card" style="padding:14px 16px;background:var(--kpi-green-bg);border-color:var(--kpi-green-border)"><div class="text-xs text-muted">Kode Aktif</div><div style="font-size:22px;font-weight:800;margin-top:4px">' + totalAktif + '</div><div class="text-xs text-muted">Siap diklaim sekolah</div></div>' +
+          '<div class="card" style="padding:14px 16px;background:var(--kpi-blue-bg);border-color:var(--kpi-blue-border)"><div class="text-xs text-muted">Total Guru Terklaim</div><div style="font-size:22px;font-weight:800;margin-top:4px">' + totalKlaimGuru + '</div><div class="text-xs text-muted">Akun guru via kode</div></div>' +
+          '<div class="card" style="padding:14px 16px"><div class="text-xs text-muted">Penuh / Dicabut</div><div style="font-size:22px;font-weight:800;margin-top:4px">' + totalPenuh + ' / ' + totalDicabut + '</div><div class="text-xs text-muted">Tutup klaim baru</div></div>' +
+        '</div>' +
+
+        '<div class="grid-2">' +
+          '<div class="card">' +
+            '<div class="usr-head-row" style="margin-bottom:12px">' +
+              '<div class="usr-head-title">' +
+                '<h3>Kontak WhatsApp Admin / Pembelian</h3>' +
+                '<p>Ditampilkan pada tombol <strong>Hubungi Admin via WA</strong> di formulir pendaftaran guru.</p>' +
+              '</div>' +
+            '</div>' +
+            '<form id="waAdminForm">' +
+              '<div class="field">' +
+                '<label for="waAdminInp">Nomor WhatsApp Admin Penjual</label>' +
+                '<input class="input" id="waAdminInp" value="' + esc(curWa) + '" placeholder="Mis. 081234567890 atau 6281234567890" autocomplete="off">' +
+                '<div id="waAdminPreview" class="text-xs text-muted" style="margin-top:6px">' +
+                  (previewWaHref
+                    ? 'Tautan aktif: <a class="usr-contact-wa" href="' + esc(previewWaHref) + '" target="_blank" rel="noopener noreferrer">' + esc(previewWaHref.split('?')[0]) + '</a>'
+                    : 'Belum diisi. Jika kosong, modal daftar menampilkan petunjuk menghubungi Admin.') +
+                '</div>' +
+              '</div>' +
+              '<button type="submit" class="btn btn-success btn-sm" id="btnSaveWaAdmin"><i data-lucide="save"></i> Simpan No. WA Admin</button>' +
+            '</form>' +
+          '</div>' +
+
+          '<div class="card">' +
+            '<div class="usr-head-row" style="margin-bottom:12px">' +
+              '<div class="usr-head-title">' +
+                '<h3>Buat Kode Aktivasi Sekolah</h3>' +
+                '<p>Guru ke-1 membentuk sekolah baru; guru berikutnya pada kode yang sama bergabung ke sekolah tersebut.</p>' +
+              '</div>' +
+            '</div>' +
+            '<form id="genCodeForm">' +
+              '<div class="field">' +
+                '<label for="gcLabel">Label Batch / Nama Pembeli</label>' +
+                '<input class="input" id="gcLabel" maxlength="80" placeholder="Mis. Paket SDN 01 Harapan / Pembelian April">' +
+              '</div>' +
+              '<div class="grid-2">' +
+                '<div class="field">' +
+                  '<label for="gcCount">Jumlah Kode</label>' +
+                  '<input class="input" id="gcCount" type="number" min="1" max="50" value="1" required>' +
+                '</div>' +
+                '<div class="field">' +
+                  '<label for="gcQuota">Kuota Guru per Kode</label>' +
+                  '<select class="input" id="gcQuota">' +
+                    '<option value="0" selected>Tak Terbatas (1 Sekolah)</option>' +
+                    '<option value="1">Maksimal 1 Guru</option>' +
+                    '<option value="3">Maksimal 3 Guru</option>' +
+                    '<option value="5">Maksimal 5 Guru</option>' +
+                    '<option value="10">Maksimal 10 Guru</option>' +
+                    '<option value="25">Maksimal 25 Guru</option>' +
+                  '</select>' +
+                '</div>' +
+              '</div>' +
+              '<button type="submit" class="btn btn-primary btn-sm" id="btnGenCodes"><i data-lucide="plus-circle"></i> Buat Kode Aktivasi</button>' +
+            '</form>' +
+            genOutHtml +
+          '</div>' +
+        '</div>' +
+
+        '<div class="card usr-toolbar-card">' +
+          '<div class="usr-head-row">' +
+            '<div class="usr-head-title">' +
+              '<h3>Daftar Kode Aktivasi &amp; Klaim Sekolah</h3>' +
+              '<p>Pantau sekolah yang mengklaim setiap lisensi beserta kontak WhatsApp dan email guru pendaftar.</p>' +
+            '</div>' +
+            '<div class="usr-actions-group">' +
+              '<button type="button" class="btn btn-navy btn-sm" id="btnExportCodesXls"><i data-lucide="download"></i> Unduh Excel</button>' +
+              '<button type="button" class="btn btn-sm" id="btnRefreshCodes"><i data-lucide="refresh-cw"></i> Segarkan</button>' +
+            '</div>' +
+          '</div>' +
+          '<div class="grid-2" style="margin-bottom:14px">' +
+            '<div class="field" style="margin-bottom:0">' +
+              '<label for="acSearchInp">Cari Kode / Sekolah / Guru / WA / Email</label>' +
+              '<input class="input" id="acSearchInp" value="' + esc(searchQuery) + '" placeholder="Ketik kode RA-..., nama sekolah, NPSN, guru, atau email...">' +
+            '</div>' +
+            '<div class="field" style="margin-bottom:0">' +
+              '<label for="acStatusFilter">Filter Status Kode</label>' +
+              '<select class="input" id="acStatusFilter">' +
+                '<option value="all"' + (filterStatus === 'all' ? ' selected' : '') + '>Semua Status (' + allCodes.length + ')</option>' +
+                '<option value="Aktif"' + (filterStatus === 'Aktif' ? ' selected' : '') + '>Aktif (' + totalAktif + ')</option>' +
+                '<option value="Penuh"' + (filterStatus === 'Penuh' ? ' selected' : '') + '>Penuh (' + totalPenuh + ')</option>' +
+                '<option value="Dicabut"' + (filterStatus === 'Dicabut' ? ' selected' : '') + '>Dicabut (' + totalDicabut + ')</option>' +
+              '</select>' +
+            '</div>' +
+          '</div>' +
+          '<div class="tbl-wrap" id="acTableWrap"></div>' +
+        '</div>' +
+      '</div>';
+
+    body.querySelectorAll('[data-usr-subtab]').forEach(function (tabBtn) {
+      tabBtn.onclick = function () {
+        var nextSub = tabBtn.getAttribute('data-usr-subtab') || 'users';
+        if (state.subTab.akunTab === nextSub) return;
+        state.subTab.akunTab = nextSub;
+        renderManajemenUser(body, opts);
+      };
+    });
+
+    function getFilteredCodes() {
+      var stF = String(state._actCodeStatusFilter || 'all');
+      var qF = String(state._actCodeSearch || '').trim().toLowerCase();
+      return allCodes.filter(function (c) {
+        if (stF !== 'all' && String(c.status_kode || 'Aktif') !== stF) return false;
+        if (!qF) return true;
+        var claimsText = (Array.isArray(c.daftar_klaim) ? c.daftar_klaim : []).map(function (cl) {
+          return [cl.nama || '', cl.username || '', cl.email || '', cl.no_wa || ''].join(' ');
+        }).join(' ');
+        var hay = [c.kode || '', c.label_batch || '', c.nama_sekolah || '', c.id_sekolah || '', c.npsn || '', claimsText].join(' ').toLowerCase();
+        return hay.indexOf(qF) !== -1;
+      });
+    }
+
+    function openCodeStatusConfirm(kodeStr, op) {
+      var isDel = (op === 'delete');
+      var isRev = (op === 'revoke');
+      var title = isDel ? 'Hapus Kode Aktivasi' : (isRev ? 'Cabut Kode Aktivasi' : 'Aktifkan Kembali Kode');
+      var warnTxt = isDel
+        ? 'Kode <strong>' + esc(kodeStr) + '</strong> belum pernah dipakai dan akan dihapus permanen.'
+        : (isRev
+          ? 'Kode <strong>' + esc(kodeStr) + '</strong> akan dinonaktifkan sehingga guru baru tidak bisa mendaftar memakai kode ini. Guru yang sudah terdaftar tetap aktif.'
+          : 'Kode <strong>' + esc(kodeStr) + '</strong> akan diaktifkan kembali sesuai sisa kuota guru yang tersedia.');
+      openModal(
+        title,
+        '<div class="usr-conf-warn ' + (isDel || isRev ? 'is-danger' : '') + '">' +
+          '<i data-lucide="alert-triangle"></i>' +
+          '<div>' + warnTxt + '</div>' +
+        '</div>' +
+        '<div id="acConfErr" class="field-err mb-12"></div>' +
+        '<div class="row" style="justify-content:flex-end;gap:8px;flex-wrap:wrap">' +
+          '<button type="button" class="btn" id="acConfCancelBtn">Batal</button>' +
+          '<button type="button" class="btn ' + (isDel || isRev ? 'btn-danger' : 'btn-primary') + '" id="acConfOkBtn">' + esc(isDel ? 'Ya, Hapus Kode' : (isRev ? 'Ya, Cabut Kode' : 'Aktifkan Kode')) + '</button>' +
+        '</div>',
+        null,
+        false
+      );
+      document.getElementById('acConfCancelBtn').onclick = closeModal;
+      var okBtn = document.getElementById('acConfOkBtn');
+      var errBox = document.getElementById('acConfErr');
+      okBtn.onclick = async function () {
+        var reqEpoch = ApiClient.getSessionEpoch();
+        var reqToken = ApiClient.getToken();
+        okBtn.disabled = true;
+        okBtn.textContent = 'Memproses...';
+        if (errBox) errBox.textContent = '';
+        var r = await ApiClient.call('updateActivationCodeStatus', { kode: kodeStr, op: op });
+        if (isStaleCall(r, reqEpoch, reqToken)) return;
+        if (!r || !r.success) {
+          okBtn.disabled = false;
+          okBtn.textContent = isDel ? 'Ya, Hapus Kode' : (isRev ? 'Ya, Cabut Kode' : 'Aktifkan Kode');
+          var emsg = (r && r.message) ? r.message : 'Gagal memperbarui status kode.';
+          if (document.body.contains(errBox)) errBox.textContent = emsg;
+          toast(emsg, 'err');
+          return;
+        }
+        var listR = await ApiClient.call('listActivationCodes', {});
+        if (isStaleCall(listR, reqEpoch, reqToken)) return;
+        if (listR && listR.success && Array.isArray(listR.data)) {
+          state.boot.activationCodes = listR.data;
+        }
+        closeModal();
+        toast(r.message || 'Status kode berhasil diperbarui.', 'ok');
+        if (document.body.contains(body)) renderManajemenUser(body, opts);
+        refreshBoot(true).catch(function () {});
+      };
+      refreshIcons();
+    }
+
+    function drawCodesTable() {
+      var wrap = document.getElementById('acTableWrap');
+      if (!wrap) return;
+      var rows = getFilteredCodes();
+      if (!rows.length) {
+        wrap.innerHTML = '<div class="empty-state" style="padding:28px 16px"><i data-lucide="key-round"></i><p style="margin-top:8px">Belum ada kode aktivasi yang cocok dengan filter saat ini.</p></div>';
+        refreshIcons();
+        return;
+      }
+      wrap.innerHTML =
+        '<table class="tbl">' +
+          '<thead><tr>' +
+            '<th>Kode &amp; Label</th>' +
+            '<th>Pemakaian</th>' +
+            '<th>Sekolah Terhubung</th>' +
+            '<th>Guru Terklaim</th>' +
+            '<th>Status</th>' +
+            '<th>Aksi</th>' +
+          '</tr></thead>' +
+          '<tbody>' +
+            rows.map(function (c) {
+              var st = String(c.status_kode || 'Aktif');
+              var stCls = (st === 'Aktif') ? 'badge-ok' : (st === 'Penuh' ? 'badge-info' : 'badge-warn');
+              var kuota = Number(c.kuota_guru || 0);
+              var used = Number(c.terpakai_guru || 0);
+              var claims = Array.isArray(c.daftar_klaim) ? c.daftar_klaim : [];
+              var claimsHtml = claims.length
+                ? '<div class="code-claims-list">' + claims.map(function (cl) {
+                    var waDigits = normalizeWaDigits(cl.no_wa || '');
+                    return '<div class="code-claim-item">' +
+                      '<div><strong>' + esc(cl.nama || cl.username || '-') + '</strong> (<code>' + esc(cl.username || '-') + '</code>)</div>' +
+                      '<div class="text-xs text-muted">' +
+                        (waDigits ? '<a class="usr-contact-wa" href="https://wa.me/' + esc(waDigits) + '" target="_blank" rel="noopener noreferrer">' + esc(cl.no_wa || waDigits) + '</a>' : '') +
+                        (waDigits && cl.email ? ' • ' : '') +
+                        (cl.email ? esc(cl.email) : '') +
+                      '</div>' +
+                    '</div>';
+                  }).join('') + '</div>'
+                : '<span class="text-xs text-muted">Belum ada klaim</span>';
+              var sekHtml = c.nama_sekolah
+                ? '<strong>' + esc(c.nama_sekolah) + '</strong><div class="usr-contact-line">ID: <code>' + esc(c.id_sekolah || '-') + '</code>' + (c.npsn ? (' • NPSN: ' + esc(c.npsn)) : '') + '</div>'
+                : '<span class="text-xs text-muted">Belum terikat sekolah</span>';
+              var toggleOp = (st === 'Dicabut') ? 'activate' : 'revoke';
+              var toggleLbl = (st === 'Dicabut') ? 'Aktifkan' : 'Cabut';
+              return '<tr>' +
+                '<td>' +
+                  '<div class="row" style="gap:6px;align-items:center">' +
+                    '<code><strong>' + esc(c.kode) + '</strong></code>' +
+                    '<button type="button" class="btn btn-sm" data-copy-code="' + esc(c.kode) + '" title="Salin kode" style="padding:2px 6px;min-height:auto"><i data-lucide="copy"></i></button>' +
+                  '</div>' +
+                  '<div class="usr-contact-line">' + esc(c.label_batch || '-') + '</div>' +
+                '</td>' +
+                '<td>' +
+                  '<strong>' + used + ' / ' + (kuota > 0 ? kuota : 'Tak Terbatas') + '</strong>' +
+                  '<div class="usr-contact-line">Dibuat: ' + esc(fmtCodeDate(c.created_at)) + '</div>' +
+                '</td>' +
+                '<td>' + sekHtml + '</td>' +
+                '<td>' + claimsHtml + '</td>' +
+                '<td><span class="badge ' + stCls + '">' + esc(st) + '</span></td>' +
+                '<td>' +
+                  '<div class="row" style="gap:6px;flex-wrap:wrap">' +
+                    '<button type="button" class="btn ' + (st === 'Dicabut' ? 'btn-success' : 'btn-amber') + ' btn-sm" data-code-op="' + toggleOp + '" data-code="' + esc(c.kode) + '">' + toggleLbl + '</button>' +
+                    (used === 0 ? '<button type="button" class="btn btn-danger btn-sm" data-code-op="delete" data-code="' + esc(c.kode) + '">Hapus</button>' : '') +
+                  '</div>' +
+                '</td>' +
+              '</tr>';
+            }).join('') +
+          '</tbody>' +
+        '</table>';
+      wrap.querySelectorAll('[data-copy-code]').forEach(function (b) {
+        b.onclick = function () { copyTextSafe(b.getAttribute('data-copy-code')); };
+      });
+      wrap.querySelectorAll('[data-code-op]').forEach(function (b) {
+        b.onclick = function () {
+          openCodeStatusConfirm(b.getAttribute('data-code'), b.getAttribute('data-code-op'));
+        };
+      });
+      refreshIcons();
+    }
+
+    drawCodesTable();
+
+    body.querySelectorAll('#genCodeOut [data-copy-code]').forEach(function (b) {
+      b.onclick = function () { copyTextSafe(b.getAttribute('data-copy-code')); };
+    });
+    var copyAllBtn = document.getElementById('btnCopyAllNewCodes');
+    if (copyAllBtn) {
+      copyAllBtn.onclick = function () {
+        var joined = generatedCodes.map(function (g) { return g.kode; }).filter(Boolean).join('\n');
+        copyTextSafe(joined, generatedCodes.length + ' kode aktivasi berhasil disalin.');
+      };
+    }
+    var clearNewBtn = document.getElementById('btnClearNewCodes');
+    if (clearNewBtn) {
+      clearNewBtn.onclick = function () {
+        state._lastGeneratedCodes = null;
+        renderManajemenUser(body, opts);
+      };
+    }
+
+    var waInp = document.getElementById('waAdminInp');
+    var waPrev = document.getElementById('waAdminPreview');
+    if (waInp && waPrev) {
+      waInp.oninput = function () {
+        var lnk = buildAdminWaLink(waInp.value);
+        waPrev.innerHTML = lnk
+          ? 'Tautan aktif: <a class="usr-contact-wa" href="' + esc(lnk) + '" target="_blank" rel="noopener noreferrer">' + esc(lnk.split('?')[0]) + '</a>'
+          : 'Belum diisi. Jika kosong, modal daftar menampilkan petunjuk menghubungi Admin.';
+      };
+    }
+
+    var waForm = document.getElementById('waAdminForm');
+    if (waForm) {
+      waForm.onsubmit = function (e) {
+        e.preventDefault();
+        var raw = waInp ? waInp.value.trim() : '';
+        var digits = raw ? normalizeWaDigits(raw) : '';
+        if (raw && (digits.length < 9 || digits.length > 16)) {
+          toast('Nomor WhatsApp harus berisi 9–15 digit angka yang valid.', 'err');
+          return;
+        }
+        var btn = document.getElementById('btnSaveWaAdmin');
+        runWithBtnLock(btn, 'Menyimpan...', async function () {
+          var reqEpoch = ApiClient.getSessionEpoch();
+          var reqToken = ApiClient.getToken();
+          var r = await ApiClient.call('saveBrandingSettings', { settings: { whatsapp_admin: digits } });
+          if (isStaleCall(r, reqEpoch, reqToken)) return;
+          if (!r || !r.success) {
+            toast((r && r.message) || 'Gagal menyimpan nomor WhatsApp Admin.', 'err');
+            return;
+          }
+          if (state.boot && state.boot.settings) state.boot.settings.whatsapp_admin = digits;
+          if (state.publicBranding && state.publicBranding.branding) state.publicBranding.branding.whatsapp_admin = digits;
+          if (waInp) waInp.value = digits;
+          updateLoginBrandingDom();
+          toast('Nomor WhatsApp Admin berhasil disimpan.', 'ok');
+          refreshBoot(true).catch(function () {});
+        });
+      };
+    }
+
+    var genForm = document.getElementById('genCodeForm');
+    if (genForm) {
+      genForm.onsubmit = function (e) {
+        e.preventDefault();
+        var labelBatch = (document.getElementById('gcLabel').value || '').trim();
+        var jumlah = Math.floor(Number(document.getElementById('gcCount').value || 1));
+        var kuota = Math.floor(Number(document.getElementById('gcQuota').value || 0));
+        if (isNaN(jumlah) || jumlah < 1 || jumlah > 50) {
+          toast('Jumlah kode harus antara 1 sampai 50.', 'err');
+          return;
+        }
+        var btn = document.getElementById('btnGenCodes');
+        runWithBtnLock(btn, 'Membuat kode...', async function () {
+          var reqEpoch = ApiClient.getSessionEpoch();
+          var reqToken = ApiClient.getToken();
+          var r = await ApiClient.call('createActivationCodes', {
+            jumlah: jumlah,
+            kuota_guru: isNaN(kuota) ? 0 : kuota,
+            label_batch: labelBatch
+          });
+          if (isStaleCall(r, reqEpoch, reqToken)) return;
+          if (!r || !r.success) {
+            toast((r && r.message) || 'Gagal membuat kode aktivasi.', 'err');
+            return;
+          }
+          state._lastGeneratedCodes = (r.data && Array.isArray(r.data.created)) ? r.data.created : [];
+          var listR = await ApiClient.call('listActivationCodes', {});
+          if (isStaleCall(listR, reqEpoch, reqToken)) return;
+          if (listR && listR.success && Array.isArray(listR.data)) {
+            state.boot.activationCodes = listR.data;
+          } else if (state._lastGeneratedCodes.length) {
+            state.boot.activationCodes = state._lastGeneratedCodes.concat(allCodes);
+          }
+          toast(r.message || 'Kode aktivasi berhasil dibuat.', 'ok');
+          if (document.body.contains(body)) renderManajemenUser(body, opts);
+          refreshBoot(true).catch(function () {});
+        });
+      };
+    }
+
+    var srEl = document.getElementById('acSearchInp');
+    var stEl = document.getElementById('acStatusFilter');
+    if (srEl) {
+      srEl.oninput = function () {
+        state._actCodeSearch = srEl.value;
+        drawCodesTable();
+      };
+    }
+    if (stEl) {
+      stEl.onchange = function () {
+        state._actCodeStatusFilter = stEl.value || 'all';
+        drawCodesTable();
+      };
+    }
+
+    var refBtn = document.getElementById('btnRefreshCodes');
+    if (refBtn) {
+      refBtn.onclick = function () {
+        runWithBtnLock(refBtn, 'Memuat...', async function () {
+          var reqEpoch = ApiClient.getSessionEpoch();
+          var reqToken = ApiClient.getToken();
+          var r = await ApiClient.call('listActivationCodes', {});
+          if (isStaleCall(r, reqEpoch, reqToken)) return;
+          if (!r || !r.success) {
+            toast((r && r.message) || 'Gagal memuat daftar kode.', 'err');
+            return;
+          }
+          state.boot.activationCodes = Array.isArray(r.data) ? r.data : [];
+          toast('Daftar kode diperbarui.', 'ok');
+          if (document.body.contains(body)) renderManajemenUser(body, opts);
+        });
+      };
+    }
+
+    var expBtn = document.getElementById('btnExportCodesXls');
+    if (expBtn) {
+      expBtn.onclick = function () {
+        if (typeof XLSX === 'undefined') {
+          toast('Library Excel belum dimuat. Coba muat ulang halaman.', 'err');
+          return;
+        }
+        var rows = getFilteredCodes();
+        if (!rows.length) {
+          toast('Tidak ada data kode untuk diekspor.', 'err');
+          return;
+        }
+        var sheetRows = rows.map(function (c) {
+          var kuota = Number(c.kuota_guru || 0);
+          var claims = (Array.isArray(c.daftar_klaim) ? c.daftar_klaim : []).map(function (cl) {
+            return (cl.nama || cl.username || '-') + ' (' + (cl.username || '-') + ' | WA: ' + (cl.no_wa || '-') + ' | ' + (cl.email || '-') + ')';
+          }).join('; ');
+          return {
+            'Kode Aktivasi': c.kode || '',
+            'Label / Batch': c.label_batch || '',
+            'Status': c.status_kode || 'Aktif',
+            'Terpakai Guru': Number(c.terpakai_guru || 0),
+            'Kuota Guru': kuota > 0 ? kuota : 'Tak Terbatas',
+            'ID Sekolah': c.id_sekolah || '',
+            'Nama Sekolah': c.nama_sekolah || '',
+            'NPSN': c.npsn || '',
+            'Guru Terklaim': claims,
+            'Dibuat Oleh': c.dibuat_oleh || '',
+            'Dibuat Pada': c.created_at || '',
+            'Terakhir Dipakai': c.last_used_at || ''
+          };
+        });
+        var wb = XLSX.utils.book_new();
+        var ws = XLSX.utils.json_to_sheet(sheetRows);
+        XLSX.utils.book_append_sheet(wb, ws, 'Kode_Aktivasi');
+        XLSX.writeFile(wb, 'Kode_Aktivasi_Ruang_Adyna.xlsx');
+        toast('File Excel kode aktivasi diunduh.', 'ok');
+      };
+    }
+
+    refreshIcons();
+  }
+
   function renderManajemenUser(body, opts) {
     closeActiveUsrMenu();
     var isGuruMode = !!(opts && opts.isGuruMode);
@@ -8051,6 +8772,18 @@
     var users = state.boot.users || [];
     var rombels = state.boot.rombels || [];
     var resetReqs = state.boot.resetRequests || [];
+    var actCodes = (!isGuruMode && Array.isArray(state.boot && state.boot.activationCodes)) ? state.boot.activationCodes : [];
+    var activeAkunTab = (!isGuruMode && state.subTab && state.subTab.akunTab === 'codes') ? 'codes' : 'users';
+    var subTabBarHtml = !isGuruMode
+      ? '<div class="seg-pills usr-subtab-bar" role="tablist" aria-label="Submenu Akun dan Keamanan">' +
+          '<button type="button" class="seg-pill ' + (activeAkunTab === 'users' ? 'active' : '') + '" data-usr-subtab="users"><i data-lucide="users"></i> 1. Daftar Pengguna (' + users.length + ')</button>' +
+          '<button type="button" class="seg-pill ' + (activeAkunTab === 'codes' ? 'active' : '') + '" data-usr-subtab="codes"><i data-lucide="key-round"></i> 2. Kode Aktivasi &amp; Kontak WA (' + actCodes.length + ')</button>' +
+        '</div>'
+      : '';
+    if (!isGuruMode && activeAkunTab === 'codes') {
+      renderActivationCodesSubtab(body, subTabBarHtml, opts);
+      return;
+    }
 
     // Kumpulkan daftar kelas unik dari rombel + data pengguna saat ini
     var kelasSet = {};
@@ -8165,6 +8898,7 @@
 
     body.innerHTML =
       '<div class="usr-shell">' +
+        subTabBarHtml +
         reqCardHtml +
         kpiHtml +
         '<div class="card usr-toolbar-card">' +
@@ -8489,7 +9223,7 @@
         if (statusF === 'active' && !u.status_aktif) return false;
         if (statusF === 'inactive' && u.status_aktif) return false;
         if (statusF === 'force_pw' && !u.wajib_ganti_sandi) return false;
-        if (qF && (String(u.nama_lengkap) + ' ' + String(u.username_nisn) + ' ' + String(u.kelas_rombel || '') + ' ' + String(u.nama_sekolah || '')).toLowerCase().indexOf(qF) === -1) return false;
+        if (qF && (String(u.nama_lengkap) + ' ' + String(u.username_nisn) + ' ' + String(u.kelas_rombel || '') + ' ' + String(u.nama_sekolah || '') + ' ' + (!isGuruMode ? ((u.email || '') + ' ' + (u.no_wa || '') + ' ' + (u.npsn || '')) : '')).toLowerCase().indexOf(qF) === -1) return false;
         return true;
       });
 
@@ -8512,11 +9246,22 @@
             var hasResetReq = !!pendingResetMap[uidStr];
             var tokenVer = u.versi_sesi ? ('Token v' + esc(u.versi_sesi)) : 'Tidak tersedia';
 
+            var waDigits = (!isGuruMode && u.no_wa) ? normalizeWaDigits(u.no_wa) : '';
+            var contactLineHtml = (!isGuruMode && (waDigits || u.email))
+              ? '<div class="usr-contact-line">' +
+                  (waDigits ? '<a class="usr-contact-wa" href="https://wa.me/' + esc(waDigits) + '" target="_blank" rel="noopener noreferrer">' + esc(u.no_wa || waDigits) + '</a>' : '') +
+                  (waDigits && u.email ? ' • ' : '') +
+                  (u.email ? esc(u.email) : '') +
+                '</div>'
+              : '';
+            var npsnLineHtml = (!isGuruMode && u.npsn)
+              ? '<div class="usr-contact-line">NPSN: ' + esc(u.npsn) + '</div>'
+              : '';
             return '<tr>' +
               '<td><code>' + esc(u.username_nisn) + '</code></td>' +
-              '<td><div class="usr-name-cell"><strong>' + esc(u.nama_lengkap) + '</strong></div></td>' +
+              '<td><div class="usr-name-cell"><strong>' + esc(u.nama_lengkap) + '</strong>' + contactLineHtml + '</div></td>' +
               '<td><span class="badge ' + roleBadgeCls + '">' + esc(u.peran) + '</span></td>' +
-              (!isGuruMode ? '<td><span class="badge ' + (u.id_sekolah === 'PUSAT' ? 'badge-purple' : 'badge-draft') + '">' + esc(sekLabel) + '</span></td>' : '') +
+              (!isGuruMode ? '<td><span class="badge ' + (u.id_sekolah === 'PUSAT' ? 'badge-purple' : 'badge-draft') + '">' + esc(sekLabel) + '</span>' + npsnLineHtml + '</td>' : '') +
               '<td>' + esc(u.kelas_rombel || '-') + '</td>' +
               '<td><span class="badge ' + (u.status_aktif ? 'badge-ok' : 'badge-bad') + '">' + (u.status_aktif ? 'Aktif' : 'Nonaktif') + '</span></td>' +
               '<td><div class="usr-sec-cell">' +
@@ -8905,6 +9650,15 @@
         refreshIcons();
       };
     }
+
+    body.querySelectorAll('[data-usr-subtab]').forEach(function (tabBtn) {
+      tabBtn.onclick = function () {
+        var nextSub = tabBtn.getAttribute('data-usr-subtab') || 'users';
+        if (state.subTab.akunTab === nextSub) return;
+        state.subTab.akunTab = nextSub;
+        renderManajemenUser(body, opts);
+      };
+    });
   }
 
   function showOneTimeSlipsModal(slips, title) {
@@ -8955,6 +9709,11 @@
                 }).join('') +
               '</select>' +
               '<input class="input" id="ufSekNama" value="' + esc(d.nama_sekolah || '') + '" placeholder="Nama sekolah pembeli, mis. SD Negeri 02 Merdeka" style="display:' + (initSekMode === '__NEW__' ? 'block' : 'none') + '">' +
+            '</div>' +
+            '<div class="field"><label for="ufNpsn">NPSN Sekolah (Opsional)</label><input class="input" id="ufNpsn" value="' + esc(d.npsn || '') + '" placeholder="8 digit NPSN sekolah" inputmode="numeric" maxlength="12"></div>' +
+            '<div class="grid-2">' +
+              '<div class="field"><label for="ufEmail">Email Aktif (Opsional)</label><input class="input" id="ufEmail" type="email" value="' + esc(d.email || '') + '" placeholder="Mis. guru@sekolah.sch.id"></div>' +
+              '<div class="field"><label for="ufWa">No. WhatsApp (Opsional)</label><input class="input" id="ufWa" type="tel" value="' + esc(d.no_wa || '') + '" placeholder="Mis. 081234567890"></div>' +
             '</div>') +
         '<button class="btn btn-primary" type="submit" style="width:100%">Simpan Akun</button>' +
       '</form>',
@@ -8982,6 +9741,21 @@
           kelas_rombel: document.getElementById('ufKelas').value.trim(),
           status_aktif: d.status_aktif
         };
+        if (!isGuruMode) {
+          var emEl = document.getElementById('ufEmail');
+          var waEl = document.getElementById('ufWa');
+          var npsnEl = document.getElementById('ufNpsn');
+          if (emEl) {
+            var emVal = emEl.value.trim().toLowerCase();
+            if (emVal && !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(emVal)) {
+              toast('Format email tidak valid.', 'err');
+              return;
+            }
+            payload.email = emVal;
+          }
+          if (waEl) payload.no_wa = waEl.value.trim();
+          if (npsnEl) payload.npsn = npsnEl.value.trim();
+        }
         if (!isGuruMode) {
           var mode = document.getElementById('ufSekMode').value;
           if (mode === 'PUSAT') {
