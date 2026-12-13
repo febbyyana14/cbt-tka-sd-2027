@@ -563,7 +563,7 @@
       logoutBtnEl.setAttribute('aria-busy', 'true');
       logoutBtnEl.innerHTML = '<span class="login-btn-spin" aria-hidden="true"></span><span>Keluar...</span>';
     }
-    ['helpBtn', 'themeToggleBtn', 'notifBtn', 'btnBootRetry', 'btnBootBackLogin'].forEach(function (id) {
+    ['helpBtn', 'themeToggleBtn', 'notifBtn', 'btnBootRetry', 'btnBootBackLogin', 'btnProfileLogout'].forEach(function (id) {
       var el = document.getElementById(id);
       if (el) el.disabled = true;
     });
@@ -1515,9 +1515,14 @@
     var breadcrumbHtml =
       '<div class="topbar-breadcrumb">' +
         (state.activeRoute !== 'dashboard'
-          ? '<button type="button" class="topbar-bc-link" data-route="dashboard">' + esc(appBrandName) + '</button><span>/</span><span>' + esc(activeMenu.label) + '</span>'
-          : '<span>' + esc(appBrandName) + '</span><span>/</span><span>' + esc(activeMenu.label) + '</span>') +
+          ? '<button type="button" class="topbar-bc-link" data-route="dashboard"><i data-lucide="home" aria-hidden="true"></i><span>' + esc(appBrandName) + '</span></button><span>/</span><span class="topbar-bc-current">' + esc(activeMenu.label) + '</span>'
+          : '<span class="topbar-bc-root"><i data-lucide="home" aria-hidden="true"></i><span>' + esc(appBrandName) + '</span></span><span>/</span><span class="topbar-bc-current">' + esc(activeMenu.label) + '</span>') +
       '</div>';
+
+    var roleSubtitle = esc(user.role) +
+      (user.nama_sekolah ? ' • ' + esc(user.nama_sekolah) : (user.id_sekolah === 'PUSAT' ? ' • Pusat Administrasi' : '')) +
+      (user.kelas_rombel ? ' • Kelas ' + esc(user.kelas_rombel) : '');
+    var academicMetaHtml = '<span class="topbar-ta-pill">TA ' + esc(s.tahun_ajaran_aktif || '2026/2027') + (s.semester_aktif ? ' • ' + esc(s.semester_aktif) : '') + '</span>';
 
     root.innerHTML =
       '<div class="app-shell ' + (state.sidebarCollapsed ? 'sidebar-is-collapsed' : '') + '" id="appShell">' +
@@ -1529,18 +1534,18 @@
               '<button class="icon-btn mobile-toggle" id="menuToggleBtn" type="button" title="Menu Navigasi" aria-label="Buka atau tutup menu navigasi" aria-expanded="false"><i data-lucide="menu"></i></button>' +
               '<div class="topbar-greeting">' +
                 breadcrumbHtml +
-                '<h2>Selamat Datang, ' + esc(user.nama) + ' 👋</h2>' +
-                '<p>' + esc(user.role) + (user.nama_sekolah ? ' • ' + esc(user.nama_sekolah) : (user.id_sekolah === 'PUSAT' ? ' • Pusat' : '')) + (user.kelas_rombel ? ' • Kelas ' + esc(user.kelas_rombel) : '') + ' • TA ' + esc(s.tahun_ajaran_aktif || '2026/2027') + '</p>' +
+                '<div class="topbar-title-row"><h2>Selamat Datang, ' + esc(user.nama) + '</h2>' + (user.role === 'Super Admin' ? '<span class="topbar-role-badge">Administrator</span>' : '') + '</div>' +
+                '<p class="topbar-meta-line"><span>' + roleSubtitle + '</span>' + academicMetaHtml + '</p>' +
               '</div>' +
             '</div>' +
             '<div class="topbar-right">' +
-              '<button class="icon-btn" id="helpBtn" type="button" title="Panduan Penggunaan"><i data-lucide="help-circle"></i></button>' +
-              '<button class="icon-btn" id="themeToggleBtn" type="button" title="Ubah Mode Terang/Gelap"><i data-lucide="sun-moon"></i></button>' +
-              '<button class="icon-btn" id="notifBtn" type="button" title="Pengumuman &amp; Notifikasi">' +
+              '<button class="icon-btn" id="helpBtn" type="button" title="Panduan Penggunaan" aria-label="Panduan Penggunaan"><i data-lucide="help-circle"></i></button>' +
+              '<button class="icon-btn" id="themeToggleBtn" type="button" title="Ubah Mode Terang/Gelap" aria-label="Ubah Mode Terang atau Gelap"><i data-lucide="sun-moon"></i></button>' +
+              '<button class="icon-btn" id="notifBtn" type="button" title="Pengumuman &amp; Notifikasi" aria-label="Pengumuman dan Notifikasi">' +
                 '<i data-lucide="bell"></i>' +
                 (bellCount > 0 ? '<span class="notif-dot">' + bellCount + '</span>' : '') +
               '</button>' +
-              '<div class="user-pill" data-route="profil" tabindex="0" role="button" title="Profil &amp; Sandi">' +
+              '<div class="user-pill" data-route="profil" tabindex="0" role="button" title="Profil &amp; Sandi" aria-label="Buka Profil dan Kata Sandi">' +
                 '<div class="user-avatar" id="topbarUserAvatar">' + renderAvatarHtml(user, initials) + '</div>' +
                 '<div class="user-meta"><strong>' + esc(user.username) + '</strong><small>' + esc(user.role) + '</small></div>' +
               '</div>' +
@@ -1861,32 +1866,33 @@
     var resetReqs = b.resetRequests || [];
 
     var resetBannerHtml = resetReqs.length
-      ? '<div class="card mb-16" style="border-left:4px solid #F59E0B;background:var(--kpi-amber-bg)">' +
-          '<div class="row between" style="gap:10px;flex-wrap:wrap">' +
-            '<div><strong>🔔 Ada ' + resetReqs.length + ' Permintaan Bantuan Lupa Kata Sandi</strong><div class="text-sm text-muted">Pemohon: ' + resetReqs.slice(0, 3).map(function (r) { return esc(r.username_nisn + (r.nama_lengkap ? ' (' + r.nama_lengkap + ')' : '')); }).join(', ') + '</div></div>' +
-            '<button class="btn btn-primary btn-sm" id="btnDashResetGo" type="button">' + (isGuru ? 'Proses di Siswa Sekolah' : 'Proses di Manajemen Akun') + '</button>' +
+      ? '<div class="card dash-alert-banner mb-16">' +
+          '<div class="dash-alert-main">' +
+            '<div class="dash-alert-ico" aria-hidden="true"><i data-lucide="bell-ring"></i></div>' +
+            '<div><strong>Ada ' + resetReqs.length + ' Permintaan Bantuan Lupa Kata Sandi</strong><div class="text-sm text-muted">Pemohon: ' + resetReqs.slice(0, 3).map(function (r) { return esc(r.username_nisn + (r.nama_lengkap ? ' (' + r.nama_lengkap + ')' : '')); }).join(', ') + '</div></div>' +
           '</div>' +
+          '<button class="btn btn-primary btn-sm" id="btnDashResetGo" type="button">' + (isGuru ? 'Proses di Siswa Sekolah' : 'Proses di Manajemen Akun') + '</button>' +
         '</div>'
       : '';
 
     var quickActionsHtml =
-      '<div class="quick-actions-bar">' +
+      '<div class="quick-actions-bar dash-qa-bar">' +
         '<div class="quick-actions-list">' +
-          '<span class="text-sm text-muted quick-actions-label" style="font-weight:700;margin-right:4px">Aksi Cepat:</span>' +
+          '<span class="dash-qa-title quick-actions-label"><i data-lucide="zap" aria-hidden="true"></i>Aksi Cepat</span>' +
           (isSuper
             ? '<button class="btn btn-primary btn-sm" id="qaNewPaket" type="button"><i data-lucide="plus"></i> Buat Paket</button>' +
-              '<button class="btn btn-sm" id="qaImportSoal" type="button"><i data-lucide="upload"></i> Import Soal (.docx/.xlsx)</button>' +
-              '<button class="btn btn-sm" id="qaAddSchool" type="button"><i data-lucide="building-2"></i> + Sekolah / Guru</button>' +
-              '<button class="btn btn-sm" id="qaAddAnn" type="button"><i data-lucide="megaphone"></i> Buat Pengumuman</button>'
+              '<button class="btn btn-sm dash-qa-btn" id="qaImportSoal" type="button"><i data-lucide="upload"></i> Import Soal</button>' +
+              '<button class="btn btn-sm dash-qa-btn" id="qaAddSchool" type="button"><i data-lucide="building-2"></i> Tambah Sekolah / Guru</button>' +
+              '<button class="btn btn-sm dash-qa-btn" id="qaAddAnn" type="button"><i data-lucide="megaphone"></i> Buat Pengumuman</button>'
             : '<button class="btn btn-primary btn-sm" data-goto="paket_ujian" type="button"><i data-lucide="play-circle"></i> Simulasi &amp; Token</button>' +
-              '<button class="btn btn-sm" data-goto="kelola_siswa" type="button"><i data-lucide="user-plus"></i> Kelola Siswa</button>' +
-              '<button class="btn btn-sm" data-goto="proktor" type="button"><i data-lucide="monitor-check"></i> Monitoring Live</button>' +
-              '<button class="btn btn-sm" data-goto="laporan" type="button"><i data-lucide="bar-chart-3"></i> Rekap Nilai</button>') +
+              '<button class="btn btn-sm dash-qa-btn" data-goto="kelola_siswa" type="button"><i data-lucide="user-plus"></i> Kelola Siswa</button>' +
+              '<button class="btn btn-sm dash-qa-btn" data-goto="proktor" type="button"><i data-lucide="monitor-check"></i> Monitoring Live</button>' +
+              '<button class="btn btn-sm dash-qa-btn" data-goto="laporan" type="button"><i data-lucide="bar-chart-3"></i> Rekap Nilai</button>') +
         '</div>' +
-        '<div class="row" style="gap:6px">' +
+        '<div class="dash-qa-status">' +
           (isGuru
             ? '<span class="badge ' + (onlineCount > 0 ? 'badge-ok' : 'badge-draft') + '">' + onlineCount + ' sedang ujian</span>'
-            : '<span class="badge ' + (resetReqs.length > 0 ? 'badge-warn' : 'badge-info') + '">' + (resetReqs.length > 0 ? (resetReqs.length + ' lupa sandi') : (activeSurveis + ' survei aktif')) + '</span>') +
+            : '<span class="badge ' + (resetReqs.length > 0 ? 'badge-warn' : 'badge-info') + '">' + (resetReqs.length > 0 ? (resetReqs.length + ' permohonan sandi') : (activeSurveis + ' survei aktif')) + '</span>') +
         '</div>' +
       '</div>';
 
@@ -1904,33 +1910,50 @@
 
     var jadwalCardItemsHtml =
       '<div class="dash-section-box dash-section-exam">' +
-        '<div class="dash-section-head"><span class="text-sm" style="font-weight:700">Paket Ujian TKA</span><span class="badge badge-info" style="font-size:10.5px">' + activePakets + ' Aktif / ' + sortedPakets.length + ' Total</span></div>' +
+        '<div class="dash-section-head"><span class="dash-section-title">Paket Ujian TKA</span><span class="badge badge-info" style="font-size:10.5px">' + activePakets + ' Aktif / ' + sortedPakets.length + ' Total</span></div>' +
         (sortedPakets.length
           ? sortedPakets.slice(0, 3).map(function (p) {
               var effSt = p.effective_status || p.status_paket || 'Draft';
               var stBadgeCls = effSt === 'Aktif' ? 'badge-ok' : (effSt === 'Terjadwal' ? 'badge-info' : 'badge-draft');
               var isDraft = (effSt === 'Draft');
+              var qCount = p.jumlah_soal !== undefined ? Number(p.jumlah_soal || 0) : parsePaketIds(p).length;
+              var durMnt = Number((p.jadwal_sekolah && p.jadwal_sekolah.durasi_menit) || p.durasi_menit || 60);
+              var jMulai = (p.jadwal_sekolah && p.jadwal_sekolah.jadwal_mulai) || p.jadwal_mulai || '';
+              var jSelesai = (p.jadwal_sekolah && p.jadwal_sekolah.jadwal_selesai) || p.jadwal_selesai || '';
+              var schedTxt = (jMulai || jSelesai)
+                ? ((jMulai ? fmtShortTime(jMulai) : 'Sekarang') + ' – ' + (jSelesai ? fmtShortTime(jSelesai) : 'Selesai'))
+                : 'Tanpa batas jam';
               var tokTxt = p.wajib_token === false ? 'Tanpa Token' : (p.token_ujian || (p.jadwal_sekolah && p.jadwal_sekolah.token_ujian) || 'Belum aktif');
+              var tokHtml = isDraft
+                ? '<span class="text-muted">Belum dipublikasikan</span>'
+                : '<span>' + (p.wajib_token === false ? 'Tanpa Token' : ('Token: <code>' + esc(tokTxt) + '</code>')) + '</span>';
+
               return '<div class="dash-list-row">' +
                 '<div style="min-width:0;flex:1">' +
-                  '<div class="row" style="gap:6px;margin-bottom:3px;flex-wrap:wrap">' +
-                    '<strong style="font-size:13px">' + esc(p.nama_paket) + '</strong>' +
+                  '<div class="row" style="gap:6px;margin-bottom:5px;flex-wrap:wrap">' +
+                    '<strong style="font-size:13.5px">' + esc(p.nama_paket) + '</strong>' +
                     '<span class="badge ' + stBadgeCls + '" style="font-size:10.5px">' + esc(effSt.replace('_', ' ')) + '</span>' +
                   '</div>' +
-                  '<div class="text-sm text-muted">' + esc(p.mapel) + ' • ' + (isDraft ? 'Belum dipublikasikan' : ('Token: <code>' + esc(tokTxt) + '</code>')) + '</div>' +
+                  '<div class="dash-item-meta">' +
+                    '<span class="badge badge-draft" style="font-size:10.5px">' + esc(p.mapel) + '</span>' +
+                    '<span class="dash-meta-chip"><i data-lucide="file-text" aria-hidden="true"></i>' + qCount + ' soal</span>' +
+                    '<span class="dash-meta-chip"><i data-lucide="clock" aria-hidden="true"></i>' + durMnt + ' mnt</span>' +
+                    '<span class="dash-meta-chip"><i data-lucide="calendar" aria-hidden="true"></i>' + esc(schedTxt) + '</span>' +
+                  '</div>' +
+                  '<div class="dash-token-line"><i data-lucide="key-round" aria-hidden="true"></i>' + tokHtml + '</div>' +
                 '</div>' +
                 (isDraft
                   ? '<button class="btn btn-sm" type="button" data-open-pkt="' + esc(p.id_paket) + '" data-open-mapel="' + esc(p.mapel) + '">Kelola</button>'
                   : '<button class="btn btn-sm btn-primary" type="button" data-goto="proktor">Pantau</button>') +
               '</div>';
             }).join('')
-          : '<p class="text-muted text-sm" style="margin:0">Belum ada paket ujian.</p>') +
+          : '<div class="dash-empty-inline"><i data-lucide="clipboard-list" aria-hidden="true"></i><span>Belum ada paket ujian.</span></div>') +
       '</div>';
 
     var surveiDashHtml =
       '<div class="dash-section-box dash-section-survei">' +
         '<div class="dash-section-head">' +
-          '<span class="text-sm" style="font-weight:700">Survei Lingkungan &amp; Karakter</span>' +
+          '<span class="dash-section-title">Survei Lingkungan &amp; Karakter</span>' +
           '<div class="dash-section-actions">' +
             '<span class="badge badge-purple" style="font-size:10.5px">' + activeSurveis + ' Aktif / ' + sortedSurveis.length + ' Total</span>' +
             '<button class="btn btn-sm dash-mini-btn" type="button" data-goto="survei_lingkungan">Lingkungan</button>' +
@@ -1945,21 +1968,29 @@
               var targetRt = surveiRouteOf(sv, user.role);
               return '<div class="dash-list-row">' +
                 '<div style="min-width:0;flex:1">' +
-                  '<div class="row" style="gap:6px;margin-bottom:3px;flex-wrap:wrap">' +
+                  '<div class="row" style="gap:6px;margin-bottom:5px;flex-wrap:wrap">' +
                     '<strong style="font-size:13px">' + esc(sv.judul_survei) + '</strong>' +
                     '<span class="badge ' + svCls + '" style="font-size:10.5px">' + esc(svSt) + '</span>' +
                   '</div>' +
-                  '<div class="text-sm text-muted">' + (isKar ? 'Survei Karakter' : 'Lingkungan Belajar') + ' • ' + (sv.jumlah_pertanyaan || 0) + ' butir • ' + (sv.durasi_menit || 45) + ' mnt • ' + esc(sv.mode_rahasia || 'Anonim') + '</div>' +
+                  '<div class="dash-item-meta">' +
+                    '<span class="badge badge-draft" style="font-size:10.5px">' + (isKar ? 'Survei Karakter' : 'Lingkungan Belajar') + '</span>' +
+                    '<span class="dash-meta-chip"><i data-lucide="list-checks" aria-hidden="true"></i>' + (sv.jumlah_pertanyaan || 0) + ' butir</span>' +
+                    '<span class="dash-meta-chip"><i data-lucide="clock" aria-hidden="true"></i>' + (sv.durasi_menit || 45) + ' mnt</span>' +
+                    '<span class="dash-meta-chip"><i data-lucide="shield" aria-hidden="true"></i>' + esc(sv.mode_rahasia || 'Anonim') + '</span>' +
+                  '</div>' +
                 '</div>' +
                 '<button class="btn btn-sm' + (svSt === 'Aktif' ? ' btn-primary' : '') + '" type="button" data-goto="' + targetRt + '">' + (svSt === 'Aktif' ? (isGuru ? 'Uji Coba' : 'Pantau') : 'Kelola') + '</button>' +
               '</div>';
             }).join('')
-          : '<div class="text-sm text-muted">Belum ada survei aktif.</div>') +
+          : '<div class="dash-empty-inline"><i data-lucide="clipboard-check" aria-hidden="true"></i><span>Belum ada survei aktif.</span></div>') +
       '</div>';
 
     var schoolsMonitorHtml = isSuper
-      ? '<div class="card mt-16">' +
-          '<div class="card-head"><h3>Monitoring Sekolah &amp; Pengguna Se-Indonesia (' + schools.length + ' Sekolah)</h3><button class="btn btn-sm btn-primary" data-goto="pengaturan">Kelola Pembeli / Guru</button></div>' +
+      ? '<div class="card dash-card dash-monitor-card mt-16">' +
+          '<div class="card-head dash-card-head">' +
+            '<div><h3>Monitoring Sekolah &amp; Pengguna Se-Indonesia</h3><p class="text-xs text-muted" style="margin:2px 0 0">' + schools.length + ' sekolah terdaftar • status akun aktif dan pemantauan sesi ujian</p></div>' +
+            '<button class="btn btn-sm btn-primary" data-goto="pengaturan">Kelola Pembeli / Guru</button>' +
+          '</div>' +
           (schools.length
             ? '<div class="tbl-wrap"><table class="tbl"><thead><tr><th>Nama Sekolah</th><th>Kode Sekolah</th><th>Guru</th><th>Siswa</th><th>Akun Aktif</th><th>Aksi</th></tr></thead><tbody>' +
               schools.map(function (sk) {
@@ -1973,10 +2004,13 @@
                 '</tr>';
               }).join('') +
               '</tbody></table></div>'
-            : '<p class="text-muted">Belum ada sekolah terdaftar. Tambahkan akun Guru di Pengaturan &rarr; Akun &amp; Keamanan.</p>') +
+            : '<div class="dash-empty-inline"><i data-lucide="building-2" aria-hidden="true"></i><span>Belum ada sekolah terdaftar. Tambahkan akun Guru di Pengaturan &rarr; Akun &amp; Keamanan.</span></div>') +
         '</div>'
-      : '<div class="card mt-16">' +
-          '<div class="card-head"><h3>Aktivitas Ujian Siswa Sekolah Anda</h3><button class="btn btn-sm btn-primary" data-goto="proktor">Buka Monitoring Penuh</button></div>' +
+      : '<div class="card dash-card dash-monitor-card mt-16">' +
+          '<div class="card-head dash-card-head">' +
+            '<div><h3>Aktivitas Ujian Siswa Sekolah Anda</h3><p class="text-xs text-muted" style="margin:2px 0 0">Daftar status pengerjaan siswa terbaru di sekolah Anda</p></div>' +
+            '<button class="btn btn-sm btn-primary" data-goto="proktor">Buka Monitoring Penuh</button>' +
+          '</div>' +
           (monPeserta.length
             ? '<div class="tbl-wrap"><table class="tbl"><thead><tr><th>Nama Siswa</th><th>Kelas</th><th>Paket</th><th>Status</th><th>Login Terakhir</th></tr></thead><tbody>' +
               monPeserta.slice(0, 6).map(function (m) {
@@ -1984,16 +2018,14 @@
                 return '<tr><td><b>' + esc(m.nama_lengkap) + '</b></td><td>' + esc(m.kelas_rombel || '-') + '</td><td>' + esc(m.nama_paket || '-') + '</td><td><span class="badge ' + stCls + '">' + esc((m.status_sesi || '-').replace('_', ' ')) + '</span></td><td>' + esc(fmtShortTime(m.last_login || m.waktu_mulai)) + '</td></tr>';
               }).join('') +
               '</tbody></table></div>'
-            : '<p class="text-muted text-sm">Belum ada sesi ujian siswa yang berjalan di sekolah Anda.</p>') +
+            : '<div class="dash-empty-inline"><i data-lucide="monitor" aria-hidden="true"></i><span>Belum ada sesi ujian siswa yang berjalan di sekolah Anda.</span></div>') +
         '</div>';
 
     var chartMode = state.subTab.dashChart || 'paket';
     if (!isSuper && chartMode === 'sekolah') chartMode = 'paket';
 
-    c.innerHTML =
-      resetBannerHtml +
-      quickActionsHtml +
-      '<div class="kpi-grid">' +
+    var kpiGridHtml =
+      '<div class="kpi-grid dash-kpi-grid">' +
         (isGuru
           ? '<div class="kpi-card kpi-blue kpi-clickable" data-kpi-go="paket_ujian" tabindex="0" role="button"><div class="kpi-icon"><i data-lucide="book-open"></i></div><div class="kpi-body"><div class="kpi-val">' + pakets.length + '</div><div class="kpi-lbl">Paket Ujian TKA</div><div class="kpi-sub">' + biPaketCount + ' B. Indonesia • ' + mtkPaketCount + ' Matematika</div></div><span class="kpi-go-arrow"><i data-lucide="chevron-right"></i></span></div>'
           : '<div class="kpi-card kpi-blue kpi-clickable" data-kpi-go="paket_ujian" tabindex="0" role="button"><div class="kpi-icon"><i data-lucide="book-open"></i></div><div class="kpi-body"><div class="kpi-val">' + esc(totalSoal) + '</div><div class="kpi-lbl">Soal Bank TKA</div><div class="kpi-sub">' + biSoalCount + ' B. Indonesia • ' + mtkSoalCount + ' Matematika</div></div><span class="kpi-go-arrow"><i data-lucide="chevron-right"></i></span></div>') +
@@ -2002,55 +2034,69 @@
           ? '<div class="kpi-card kpi-amber kpi-clickable" data-kpi-go="pengaturan" data-kpi-tab="akun" tabindex="0" role="button"><div class="kpi-icon"><i data-lucide="building-2"></i></div><div class="kpi-body"><div class="kpi-val">' + schools.length + '</div><div class="kpi-lbl">Sekolah Pembeli</div><div class="kpi-sub">' + guruCount + ' Guru • ' + siswaAktifCount + ' Siswa aktif</div></div><span class="kpi-go-arrow"><i data-lucide="chevron-right"></i></span></div>'
           : '<div class="kpi-card kpi-amber kpi-clickable" data-kpi-go="kelola_siswa" tabindex="0" role="button"><div class="kpi-icon"><i data-lucide="users"></i></div><div class="kpi-body"><div class="kpi-val">' + siswaSekCount + '</div><div class="kpi-lbl">Siswa Sekolah Anda</div><div class="kpi-sub">' + onlineCount + ' sedang ujian • ' + siswaAktifCount + ' aktif</div></div><span class="kpi-go-arrow"><i data-lucide="chevron-right"></i></span></div>') +
         '<div class="kpi-card kpi-purple kpi-clickable" data-kpi-go="laporan" tabindex="0" role="button"><div class="kpi-icon"><i data-lucide="award"></i></div><div class="kpi-body"><div class="kpi-val">' + esc(avg) + '</div><div class="kpi-lbl">Rata-rata Skor TKA</div><div class="kpi-sub">' + (hasil.length ? ('B. Indo: ' + avgBiTxt + ' • Mtk: ' + avgMtkTxt + ' (' + hasil.length + ' submit)') : 'Belum ada pengerjaan selesai') + '</div></div><span class="kpi-go-arrow"><i data-lucide="chevron-right"></i></span></div>' +
-      '</div>' +
-      '<div class="grid-dash">' +
-        '<div class="card">' +
-          '<div class="card-head">' +
-            '<h3>Progres &amp; Statistik TKA</h3>' +
-            '<div class="seg-pills">' +
-              '<button type="button" class="seg-pill ' + (chartMode === 'paket' ? 'active' : '') + '" data-dash-cmode="paket">Per Paket</button>' +
-              '<button type="button" class="seg-pill ' + (chartMode === 'mapel' ? 'active' : '') + '" data-dash-cmode="mapel">Per Mapel</button>' +
-              (isSuper ? '<button type="button" class="seg-pill ' + (chartMode === 'sekolah' ? 'active' : '') + '" data-dash-cmode="sekolah">Per Sekolah</button>' : '') +
-            '</div>' +
-          '</div>' +
-          '<div class="row mb-12" style="gap:8px;flex-wrap:wrap">' +
-            '<span class="badge badge-info">Total Submit: ' + hasil.length + '</span>' +
-            '<span class="badge badge-ok">Skor Tertinggi: ' + esc(maxScore) + '</span>' +
-            '<span class="badge badge-draft">B. Indo: ' + esc(avgBiTxt) + ' (' + biHasil.length + ')</span>' +
-            '<span class="badge badge-draft">Mtk: ' + esc(avgMtkTxt) + ' (' + mtkHasil.length + ')</span>' +
-          '</div>' +
-          '<div style="height:275px;position:relative">' +
-            '<canvas id="dashChart"></canvas>' +
-            (!hasil.length
-              ? '<div class="chart-empty-overlay">' +
-                  '<div class="chart-empty-ico"><i data-lucide="bar-chart-3" style="width:24px;height:24px"></i></div>' +
-                  '<strong style="font-size:14.5px">Belum Ada Pengerjaan Ujian Selesai</strong>' +
-                  '<p class="text-sm text-muted" style="max-width:340px;margin:6px 0 14px">Grafik capaian rata-rata skor dan jumlah peserta per paket, per mapel, maupun per sekolah akan otomatis terbentuk setelah ada siswa mengumpulkan ujian.</p>' +
-                  '<div class="row" style="gap:8px;justify-content:center">' +
-                    '<button type="button" class="btn btn-sm btn-primary" data-goto="' + (isGuru ? 'paket_ujian' : 'proktor') + '">' + (isGuru ? 'Coba Simulasi Soal' : 'Pantau Ujian') + '</button>' +
-                    '<button type="button" class="btn btn-sm" data-goto="laporan">Lihat Rekap Nilai</button>' +
-                  '</div>' +
-                '</div>'
-              : '') +
+      '</div>';
+
+    var chartCardHtml =
+      '<div class="card dash-card">' +
+        '<div class="card-head dash-card-head">' +
+          '<div><h3>Progres &amp; Statistik TKA</h3><p class="text-xs text-muted" style="margin:2px 0 0">Ringkasan rata-rata skor dan jumlah pengumpulan ujian</p></div>' +
+          '<div class="seg-pills">' +
+            '<button type="button" class="seg-pill ' + (chartMode === 'paket' ? 'active' : '') + '" data-dash-cmode="paket">Per Paket</button>' +
+            '<button type="button" class="seg-pill ' + (chartMode === 'mapel' ? 'active' : '') + '" data-dash-cmode="mapel">Per Mapel</button>' +
+            (isSuper ? '<button type="button" class="seg-pill ' + (chartMode === 'sekolah' ? 'active' : '') + '" data-dash-cmode="sekolah">Per Sekolah</button>' : '') +
           '</div>' +
         '</div>' +
-        '<div style="display:grid;gap:18px;align-content:start">' +
-          '<div class="card">' +
-            '<div class="card-head"><h3>' + (isGuru ? 'Jadwal, Token &amp; Survei' : 'Jadwal Ujian &amp; Survei Aktif') + '</h3>' +
-              (isGuru
-                ? '<div class="row" style="gap:6px"><button class="btn btn-sm btn-primary" data-goto="paket_ujian">Simulasi &amp; Token</button><button class="btn btn-sm" data-goto="kelola_siswa">Siswa</button></div>'
-                : '<button class="btn btn-sm" data-goto="paket_ujian">Kelola Paket</button>') +
-            '</div>' +
-            jadwalCardItemsHtml +
-            surveiDashHtml +
-          '</div>' +
-          '<div class="card">' +
-            '<div class="card-head"><h3>Pengumuman Sekolah</h3>' + (isSuper ? '<button class="btn btn-sm" id="btnDashManageAnn" type="button">+ Kelola</button>' : '') + '</div>' +
-            renderAnnCards(anns) +
-          '</div>' +
+        '<div class="dash-stat-strip">' +
+          '<div class="dash-stat-cell"><span>Total Submit</span><strong>' + hasil.length + '</strong></div>' +
+          '<div class="dash-stat-cell"><span>Rata-rata</span><strong>' + esc(avg) + '</strong></div>' +
+          '<div class="dash-stat-cell is-ok"><span>Tertinggi</span><strong>' + esc(maxScore) + '</strong></div>' +
+          '<div class="dash-stat-cell"><span>B. Indo</span><strong>' + esc(avgBiTxt) + ' <small>(' + biHasil.length + ')</small></strong></div>' +
+          '<div class="dash-stat-cell"><span>Matematika</span><strong>' + esc(avgMtkTxt) + ' <small>(' + mtkHasil.length + ')</small></strong></div>' +
         '</div>' +
-      '</div>' +
-      schoolsMonitorHtml;
+        '<div class="dash-chart-stage">' +
+          '<canvas id="dashChart"></canvas>' +
+          (!hasil.length
+            ? '<div class="chart-empty-overlay">' +
+                '<div class="chart-empty-ico"><i data-lucide="bar-chart-3" style="width:24px;height:24px"></i></div>' +
+                '<strong style="font-size:14.5px">Belum Ada Pengerjaan Ujian Selesai</strong>' +
+                '<p class="text-sm text-muted" style="max-width:340px;margin:6px 0 14px">Grafik capaian rata-rata skor dan jumlah peserta per paket, per mapel, maupun per sekolah akan otomatis terbentuk setelah ada siswa mengumpulkan ujian.</p>' +
+                '<div class="row" style="gap:8px;justify-content:center;flex-wrap:wrap">' +
+                  '<button type="button" class="btn btn-sm btn-primary" data-goto="' + (isGuru ? 'paket_ujian' : 'proktor') + '">' + (isGuru ? 'Coba Simulasi Soal' : 'Pantau Ujian') + '</button>' +
+                  '<button type="button" class="btn btn-sm" data-goto="laporan">Lihat Rekap Nilai</button>' +
+                '</div>' +
+              '</div>'
+            : '') +
+        '</div>' +
+      '</div>';
+
+    var scheduleCardHtml =
+      '<div class="card dash-card">' +
+        '<div class="card-head dash-card-head"><h3>' + (isGuru ? 'Jadwal, Token &amp; Survei' : 'Jadwal Ujian &amp; Survei Aktif') + '</h3>' +
+          (isGuru
+            ? '<div class="row" style="gap:6px"><button class="btn btn-sm btn-primary" data-goto="paket_ujian">Simulasi &amp; Token</button><button class="btn btn-sm" data-goto="kelola_siswa">Siswa</button></div>'
+            : '<button class="btn btn-sm" data-goto="paket_ujian">Kelola Paket</button>') +
+        '</div>' +
+        jadwalCardItemsHtml +
+        surveiDashHtml +
+      '</div>';
+
+    var annSummaryCardHtml =
+      '<div class="card dash-card">' +
+        '<div class="card-head dash-card-head"><h3>Pengumuman Sekolah</h3>' + (isSuper ? '<button class="btn btn-sm" id="btnDashManageAnn" type="button">+ Kelola</button>' : '') + '</div>' +
+        '<div class="dash-ann-list">' + renderAnnCards(anns) + '</div>' +
+      '</div>';
+
+    c.innerHTML =
+      '<div class="dash-pro">' +
+        resetBannerHtml +
+        quickActionsHtml +
+        kpiGridHtml +
+        '<div class="grid-dash dash-main-grid">' +
+          chartCardHtml +
+          '<div class="dash-col-stack">' + scheduleCardHtml + annSummaryCardHtml + '</div>' +
+        '</div>' +
+        schoolsMonitorHtml +
+      '</div>';
 
     var rstBtn = document.getElementById('btnDashResetGo');
     if (rstBtn) {
@@ -2243,7 +2289,7 @@
             yAxisID: 'y',
             backgroundColor: barColors,
             borderRadius: 8,
-            maxBarThickness: 40
+            maxBarThickness: 38
           },
           {
             label: 'Jumlah Peserta Submit',
@@ -2251,7 +2297,7 @@
             yAxisID: 'y1',
             backgroundColor: isDark ? 'rgba(147, 197, 253, 0.72)' : '#93C5FD',
             borderRadius: 8,
-            maxBarThickness: 40
+            maxBarThickness: 38
           }
         ]
       },
@@ -2266,7 +2312,7 @@
               color: tickColor,
               usePointStyle: true,
               pointStyle: 'rectRounded',
-              padding: 14,
+              padding: 12,
               font: { family: 'Inter, system-ui, sans-serif', size: 12, weight: '600' }
             }
           },
@@ -10586,6 +10632,9 @@
             '<p><b>Peran:</b> <span class="badge badge-info">' + esc(u.role) + '</span></p>' +
             '<p><b>Sekolah / Unit:</b> ' + esc(u.nama_sekolah || (u.id_sekolah === 'PUSAT' ? 'Admin Pusat' : (u.id_sekolah || '-'))) + (u.id_sekolah ? ' (<code>' + esc(u.id_sekolah) + '</code>)' : '') + '</p>' +
             (u.kelas_rombel ? '<p><b>Kelas:</b> ' + esc(u.kelas_rombel) + '</p>' : '') +
+            '<div class="mt-12" style="padding-top:12px;border-top:1px solid var(--border-color)">' +
+              '<button type="button" class="btn btn-danger btn-sm" id="btnProfileLogout" style="width:100%"><i data-lucide="log-out" aria-hidden="true"></i> Keluar dari Akun</button>' +
+            '</div>' +
           '</div>' +
         '</div>' +
         '<div class="card" style="height:fit-content"><h3 class="mb-12">Ubah Kata Sandi Mandiri</h3>' +
@@ -10600,6 +10649,11 @@
 
     bindPasswordToggles(c);
     refreshIcons();
+
+    var profLogoutBtn = document.getElementById('btnProfileLogout');
+    if (profLogoutBtn) {
+      profLogoutBtn.onclick = performSafeLogout;
+    }
 
     var isAvatarSaving = false;
     async function applyAvatarChange(payload, triggerBtn) {
