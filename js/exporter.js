@@ -194,15 +194,19 @@ window.ReportExporter = (function () {
     doc.save('Laporan_Survei_Karakter_Lingkungan_2027.pdf');
   }
 
-  function exportPasswordSlipsPdf(slips, schoolName, title) {
-    var headers = ['No', 'Username / NISN', 'Nama Lengkap', 'Kelas', 'Sandi Sementara (Sekali Pakai)'];
-    var body = (slips || []).map(function (s, idx) {
+  function exportPasswordSlipsPdf(slips, schoolName, title, opts) {
+    var list = Array.isArray(slips) ? slips : [];
+    var noForce = (opts && opts.noForceChange !== undefined)
+      ? !!opts.noForceChange
+      : (list.length > 0 && list.every(function (s) { return s.wajib_ganti_sandi === false || s.peran === 'Siswa'; }));
+    var headers = ['No', 'Username / NISN', 'Nama Lengkap', 'Kelas', noForce ? 'Kata Sandi Login' : 'Sandi Sementara (Sekali Pakai)'];
+    var body = list.map(function (s, idx) {
       return [idx + 1, s.username_nisn, s.nama_lengkap, s.kelas_rombel || '-', s.oneTimeTempPassword || s.temp_password];
     });
     exportPdfTable(
-      'Slip_Sandi_Sementara_CBT_TKA_2027.pdf',
-      title || 'Slip Kata Sandi Sementara (Wajib Ganti Saat Login Pertama)',
-      (schoolName || 'CBT TKA SD 2027') + ' • Rahasia - Segera bagikan kepada pengguna terkait',
+      noForce ? 'Kartu_Login_Siswa_CBT_TKA_2027.pdf' : 'Slip_Sandi_Sementara_CBT_TKA_2027.pdf',
+      title || (noForce ? 'Kartu Akses Login Siswa CBT TKA SD' : 'Slip Kata Sandi Sementara (Wajib Ganti Saat Login Pertama)'),
+      (schoolName || 'CBT TKA SD 2027') + (noForce ? ' • Kartu login resmi - siswa dapat langsung masuk tanpa ganti sandi' : ' • Rahasia - Segera bagikan kepada pengguna terkait'),
       headers,
       body
     );

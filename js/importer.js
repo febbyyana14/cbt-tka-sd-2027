@@ -996,6 +996,7 @@ window.FileImporter = (function () {
         nama_lengkap: String(r.nama_lengkap || r.Nama || '').trim(),
         peran: String(r.peran || r.Role || 'Siswa').trim(),
         kelas_rombel: String(r.kelas_rombel || r.Kelas || '').trim(),
+        password: String(r.password || r.Password || r.kata_sandi || r.Kata_Sandi || r.sandi || r.Sandi || '').trim(),
         id_sekolah: String(r.id_sekolah || r.ID_Sekolah || '').trim(),
         nama_sekolah: String(r.nama_sekolah || r.Sekolah || r.Nama_Sekolah || '').trim()
       };

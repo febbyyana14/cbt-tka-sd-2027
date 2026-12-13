@@ -1805,7 +1805,7 @@
     renderRoutePage();
     refreshIcons();
 
-    if (user.wajib_ganti_sandi) {
+    if (user.wajib_ganti_sandi && user.role !== 'Siswa') {
       showForcedPasswordModal();
     }
   }
@@ -4943,14 +4943,15 @@
       });
       body.querySelectorAll('[data-rst-pw]').forEach(function (b) {
         b.onclick = function () {
-          if (!confirm('Buat sandi sementara baru (8 karakter) untuk siswa ini?')) return;
+          if (!confirm('Buat kata sandi baru (acak 8 karakter) untuk siswa ini? Siswa langsung dapat login tanpa diminta mengganti sandi.')) return;
           runWithBtnLock(b, 'Memproses...', async function () {
             var reqEpoch = ApiClient.getSessionEpoch();
             var reqToken = ApiClient.getToken();
             var r = await ApiClient.call('resetUserPassword', { id_user: b.getAttribute('data-rst-pw') });
             if (isStaleCall(r, reqEpoch, reqToken)) return;
             if (r && r.success) {
-              showOneTimeSlipsModal([r.data], 'Kata Sandi Sementara (Sekali Tampil)');
+              var noForceProk = !!(r.data && r.data.wajib_ganti_sandi === false);
+              showOneTimeSlipsModal([r.data], noForceProk ? 'Kartu Login Siswa (Sandi Baru)' : 'Kata Sandi Sementara (Sekali Tampil)', { noForceChange: noForceProk });
               await refreshBoot(true);
               if (!isStaleCall(null, reqEpoch, reqToken) && document.getElementById('proktorBody')) loadMonitor();
             } else toast((r && r.message) || 'Gagal mereset kata sandi.', 'err');
@@ -9861,6 +9862,7 @@
           '<div class="usr-conf-row"><span>Peran &amp; Kelas</span><strong>' + esc(u.peran) + (u.kelas_rombel ? (' • ' + esc(u.kelas_rombel)) : '') + '</strong></div>' +
           (!isGuruMode ? '<div class="usr-conf-row"><span>Sekolah</span><strong>' + esc(sekName) + '</strong></div>' : '') +
         '</div>' +
+        (cfg.extraHtml || '') +
         (cfg.requireCheckLabel
           ? '<label class="usr-conf-check"><input type="checkbox" id="usrActAckChk"><span>' + esc(cfg.requireCheckLabel) + '</span></label>'
           : '') +
@@ -9883,12 +9885,19 @@
       var errEl = document.getElementById('usrActConfErr');
       confBtn.onclick = async function () {
         if (cfg.requireCheckLabel && ackEl && !ackEl.checked) return;
+        errEl.textContent = '';
+        if (typeof cfg.onValidate === 'function') {
+          var vErr = cfg.onValidate();
+          if (vErr) {
+            errEl.textContent = vErr;
+            return;
+          }
+        }
         var reqEpoch = ApiClient.getSessionEpoch();
         var reqToken = ApiClient.getToken();
         confBtn.disabled = true;
         var origText = confBtn.textContent;
         confBtn.textContent = 'Memproses...';
-        errEl.textContent = '';
         var r = await cfg.onConfirm();
         if (isStaleCall(r, reqEpoch, reqToken)) return;
         confBtn.disabled = cfg.requireCheckLabel ? !(ackEl && ackEl.checked) : false;
@@ -9905,17 +9914,37 @@
     }
 
     function executeIndividualReset(u) {
+      var isTargetSiswa = (String(u.peran || '') === 'Siswa');
       openAccountActionConfirmModal({
-        title: 'Konfirmasi Reset Kata Sandi',
+        title: isTargetSiswa ? 'Reset / Atur Kata Sandi Siswa' : 'Konfirmasi Reset Kata Sandi',
         user: u,
         danger: false,
-        confirmLabel: 'Ya, Reset Sandi',
-        warningHtml: 'Sistem akan membuat <b>kata sandi sementara baru (8 karakter)</b>, mewajibkan pengguna mengganti sandi saat login berikutnya, dan mencabut sesi token yang aktif.',
+        confirmLabel: 'Simpan & Reset Sandi',
+        warningHtml: isTargetSiswa
+          ? 'Anda dapat <b>menentukan sendiri kata sandi baru</b> untuk siswa ini atau mengosongkannya agar dibuat otomatis (8 karakter acak). Siswa langsung login tanpa diminta ganti sandi.'
+          : 'Sistem akan membuat <b>kata sandi sementara baru (8 karakter)</b> jika dikosongkan, mewajibkan pengguna mengganti sandi saat login berikutnya, dan mencabut sesi token yang aktif.',
+        extraHtml: renderPasswordField(
+          'rstCustomPassInp',
+          isTargetSiswa ? 'Kata Sandi Baru untuk Siswa (Opsional, min. 6 karakter)' : 'Kata Sandi Baru (Opsional, min. 6 karakter)',
+          'Ketik sandi pilihan Anda atau kosongkan untuk acak otomatis',
+          'autocomplete="new-password"'
+        ),
+        onValidate: function () {
+          var v = String((document.getElementById('rstCustomPassInp') || {}).value || '').trim();
+          if (v && v.length < 6) return 'Kata sandi baru minimal 6 karakter (atau kosongkan untuk acak otomatis).';
+          return '';
+        },
         onConfirm: function () {
-          return ApiClient.call('resetUserPassword', { id_user: u.id_user });
+          var v = String((document.getElementById('rstCustomPassInp') || {}).value || '').trim();
+          return ApiClient.call('resetUserPassword', { id_user: u.id_user, newPassword: v });
         },
         onSuccess: async function (r) {
-          showOneTimeSlipsModal([r.data], 'Kata Sandi Sementara (Sekali Tampil)');
+          var noForce = !!(r.data && r.data.wajib_ganti_sandi === false);
+          showOneTimeSlipsModal(
+            [r.data],
+            noForce ? 'Kartu Login Siswa (Sandi Baru)' : 'Kata Sandi Sementara (Sekali Tampil)',
+            { noForceChange: noForce }
+          );
           await refreshBoot(true);
           renderRoutePage();
         }
@@ -10295,6 +10324,7 @@
             : '<div class="badge badge-info mb-12" style="padding:8px 12px;border-radius:10px;white-space:normal">Sekolah Anda: <b>' + esc(curUser.nama_sekolah || curUser.id_sekolah) + '</b></div>') +
           '<div class="field"><label for="rmkKelas">Pilih Kelas / Rombel</label><div id="rmkKelasWrap"></div></div>' +
           '<div id="rmkPreviewArea"></div>' +
+          renderPasswordField('rmkNewPass', 'Kata Sandi Baru Seragam untuk Kelas Ini (Opsional)', 'Min. 6 karakter (mis. sdn01tka) — kosongkan untuk sandi acak unik per siswa', 'autocomplete="new-password"') +
           '<label class="usr-conf-check">' +
             '<input type="checkbox" id="rmkAckChk">' +
             '<span>Saya telah memverifikasi sekolah, nama kelas, dan jumlah siswa terdampak, serta memahami seluruh sesi siswa terpilih akan diakhiri.</span>' +
@@ -10409,7 +10439,7 @@
           : (st.targetInSchool.length > 0
               ? '<div class="usr-conf-warn">' +
                   '<i data-lucide="alert-triangle"></i>' +
-                  '<div>Seluruh siswa pada kombinasi sekolah dan kelas ini akan mendapat sandi sementara baru dan diwajibkan mengganti sandi saat login berikutnya.</div>' +
+                  '<div>Seluruh siswa pada kombinasi sekolah dan kelas ini akan mendapat kata sandi baru (tanpa paksa ganti sandi saat login) dan sesi aktifnya dihentikan. Kosongkan kolom sandi jika ingin tiap siswa dibuatkan sandi acak unik.</div>' +
                 '</div>'
               : '<div class="usr-conf-warn"><i data-lucide="info"></i><div>Tidak ditemukan siswa aktif/terdaftar pada kombinasi sekolah dan kelas ini.</div></div>');
 
@@ -10443,8 +10473,13 @@
         var st = computeRmkState();
         var errBox = document.getElementById('rmkErr');
         var subBtn = document.getElementById('rmkSubmitBtn');
+        var customMassPass = String((document.getElementById('rmkNewPass') || {}).value || '').trim();
         errBox.textContent = '';
 
+        if (customMassPass && customMassPass.length < 6) {
+          errBox.textContent = 'Kata sandi baru minimal 6 karakter (atau kosongkan untuk acak otomatis).';
+          return;
+        }
         if (!st.kelasVal || !st.targetInSchool.length) {
           errBox.textContent = 'Tidak ada siswa pada kombinasi sekolah dan kelas ini.';
           return;
@@ -10458,7 +10493,7 @@
         var reqToken = ApiClient.getToken();
         subBtn.disabled = true;
         subBtn.textContent = 'Mereset Sandi Massal...';
-        var r = await ApiClient.call('resetPasswordByClass', { kelas_rombel: st.kelasVal });
+        var r = await ApiClient.call('resetPasswordByClass', { kelas_rombel: st.kelasVal, newPassword: customMassPass });
         if (isStaleCall(r, reqEpoch, reqToken)) return;
         if (!r || !r.success) {
           var errMsg = (r && r.message) ? r.message : 'Gagal menjalankan reset sandi massal.';
@@ -10469,7 +10504,11 @@
           return;
         }
         closeModal();
-        showOneTimeSlipsModal(r.data.slips, 'Slip Reset Sandi Massal Kelas ' + r.data.kelas_rombel);
+        showOneTimeSlipsModal(
+          r.data.slips,
+          'Kartu Login Siswa Kelas ' + r.data.kelas_rombel,
+          { noForceChange: true }
+        );
         await refreshBoot(true);
         if (!isStaleCall(null, reqEpoch, reqToken)) renderRoutePage();
       };
@@ -10478,21 +10517,23 @@
     document.getElementById('btnImporUserXls').onclick = function () {
       openModal(
         isGuruMode ? 'Impor Data Siswa (Excel)' : 'Impor Data Pengguna (Excel)',
-        '<div class="row between mb-12"><p class="text-sm text-muted" style="margin:0">Kolom: <code>username_nisn</code>, <code>nama_lengkap</code>, <code>peran</code>, <code>kelas_rombel</code>' + (!isGuruMode ? ', <code>nama_sekolah</code>' : '') + '</p>' +
+        '<div class="row between mb-12" style="gap:8px;flex-wrap:wrap"><p class="text-sm text-muted" style="margin:0">Kolom: <code>username_nisn</code>, <code>nama_lengkap</code>, <code>peran</code>, <code>kelas_rombel</code>' + (!isGuruMode ? ', <code>nama_sekolah</code>' : '') + ', <code>password</code> <span class="text-xs">(opsional)</span></p>' +
         '<button type="button" class="btn btn-sm" id="btnDlTplUsr"><i data-lucide="download"></i> Template Excel</button></div>' +
-        '<input type="file" id="impUserFile" accept=".xlsx,.xls,.csv">',
+        renderPasswordField('impUsrDefaultPass', 'Kata Sandi Bawaan Massal (Opsional, min. 6 karakter)', 'Dipakai untuk baris tanpa kolom password; kosongkan untuk acak otomatis', 'autocomplete="new-password"') +
+        '<div class="field"><label for="impUserFile">Pilih File Excel (.xlsx, .xls, .csv)</label><input class="input" type="file" id="impUserFile" accept=".xlsx,.xls,.csv" style="height:auto;padding:8px"></div>' +
+        '<div class="text-xs text-muted">Akun Siswa hasil impor langsung aktif untuk login tanpa wajib mengganti kata sandi.</div>',
         null, false
       );
       document.getElementById('btnDlTplUsr').onclick = function () {
         if (!window.XLSX) return;
         var sample = isGuruMode
           ? [
-              { username_nisn: '013500001', nama_lengkap: 'Ahmad Fauzi', peran: 'Siswa', kelas_rombel: '6A' },
-              { username_nisn: '013500002', nama_lengkap: 'Dewi Lestari', peran: 'Siswa', kelas_rombel: '6A' }
+              { username_nisn: '013500001', nama_lengkap: 'Ahmad Fauzi', peran: 'Siswa', kelas_rombel: '6A', password: 'siswa2027' },
+              { username_nisn: '013500002', nama_lengkap: 'Dewi Lestari', peran: 'Siswa', kelas_rombel: '6A', password: '' }
             ]
           : [
-              { username_nisn: 'guru.sdn02', nama_lengkap: 'Bapak Agus, S.Pd.', peran: 'Guru', kelas_rombel: '6A', nama_sekolah: 'SDN 02 Merdeka' },
-              { username_nisn: '013500001', nama_lengkap: 'Ahmad Fauzi', peran: 'Siswa', kelas_rombel: '6A', nama_sekolah: 'SDN 02 Merdeka' }
+              { username_nisn: 'guru.sdn02', nama_lengkap: 'Bapak Agus, S.Pd.', peran: 'Guru', kelas_rombel: '6A', nama_sekolah: 'SDN 02 Merdeka', password: '' },
+              { username_nisn: '013500001', nama_lengkap: 'Ahmad Fauzi', peran: 'Siswa', kelas_rombel: '6A', nama_sekolah: 'SDN 02 Merdeka', password: 'siswa2027' }
             ];
         var ws = window.XLSX.utils.json_to_sheet(sample);
         var wb = window.XLSX.utils.book_new();
@@ -10503,6 +10544,12 @@
       var impUserEl = document.getElementById('impUserFile');
       if (impUserEl) impUserEl.onchange = async function (ev) {
         if (impUsrBusy) return;
+        var defPass = String((document.getElementById('impUsrDefaultPass') || {}).value || '').trim();
+        if (defPass && defPass.length < 6) {
+          toast('Kata sandi bawaan massal minimal 6 karakter (atau kosongkan).', 'err');
+          ev.target.value = '';
+          return;
+        }
         var reqEpoch = ApiClient.getSessionEpoch();
         var reqToken = ApiClient.getToken();
         var f = ev.target.files && ev.target.files[0]; if (!f) return;
@@ -10511,13 +10558,26 @@
         try {
           var list = await FileImporter.parseUsersExcel(f);
           if (isStaleCall(null, reqEpoch, reqToken)) return;
+          for (var li = 0; li < list.length; li++) {
+            if (list[li].password && list[li].password.length < 6) {
+              toast('Kata sandi di Excel untuk "' + list[li].username_nisn + '" minimal 6 karakter.', 'err');
+              return;
+            }
+          }
           toast('Mengimpor ' + list.length + ' pengguna ke server...', 'info');
-          var r = await ApiClient.call('importUsersBatch', { users: list });
+          var r = await ApiClient.call('importUsersBatch', { users: list, defaultPassword: defPass });
           if (isStaleCall(r, reqEpoch, reqToken)) return;
           if (r && r.success) {
             closeModal();
             toast(r.message);
-            if (r.data && r.data.oneTimeCredentials && r.data.oneTimeCredentials.length) showOneTimeSlipsModal(r.data.oneTimeCredentials, 'Slip Sandi Pengguna Baru');
+            if (r.data && r.data.oneTimeCredentials && r.data.oneTimeCredentials.length) {
+              var noForceImp = r.data.wajib_ganti_sandi === false;
+              showOneTimeSlipsModal(
+                r.data.oneTimeCredentials,
+                noForceImp ? 'Kartu Login Siswa Baru' : 'Slip Sandi Pengguna Baru',
+                { noForceChange: noForceImp }
+              );
+            }
             await refreshBoot(true);
             if (!isStaleCall(null, reqEpoch, reqToken)) renderRoutePage();
           } else toast((r && r.message) || 'Gagal mengimpor pengguna.', 'err');
@@ -10570,21 +10630,32 @@
     });
   }
 
-  function showOneTimeSlipsModal(slips, title) {
+  function showOneTimeSlipsModal(slips, title, opts) {
     var user = state.boot.user;
     var schoolName = (user.nama_sekolah && user.id_sekolah !== 'PUSAT') ? user.nama_sekolah : getSettings().identitas_sekolah;
+    var list = Array.isArray(slips) ? slips : [];
+    var noForce = (opts && opts.noForceChange !== undefined)
+      ? !!opts.noForceChange
+      : (list.length > 0 && list.every(function (s) { return s.wajib_ganti_sandi === false || s.peran === 'Siswa'; }));
+    var modalTitle = title || (noForce ? 'Kartu Akses Login Siswa' : 'Slip Kata Sandi Sementara');
     openModal(
-      title || 'Slip Kata Sandi Sementara',
-      '<div class="badge badge-warn mb-16" style="padding:10px 14px;border-radius:10px;white-space:normal;display:flex">Simpan atau cetak slip ini sekarang. Kata sandi hanya ditampilkan satu kali dan pengguna wajib menggantinya saat login pertama.</div>' +
-      '<div class="tbl-wrap"><table class="tbl"><thead><tr><th>Username / NISN</th><th>Nama</th><th>Kelas</th><th>Sandi Sementara</th></tr></thead><tbody>' +
-      slips.map(function (s) {
+      modalTitle,
+      '<div class="badge ' + (noForce ? 'badge-info' : 'badge-warn') + ' mb-16" style="padding:10px 14px;border-radius:10px;white-space:normal;display:flex">' +
+        (noForce
+          ? 'Simpan atau unduh PDF kartu login ini untuk dibagikan ke siswa. Siswa dapat langsung masuk tanpa diminta mengganti kata sandi lagi.'
+          : 'Simpan atau cetak slip ini sekarang. Kata sandi hanya ditampilkan satu kali dan pengguna wajib menggantinya saat login pertama.') +
+      '</div>' +
+      '<div class="tbl-wrap"><table class="tbl"><thead><tr><th>Username / NISN</th><th>Nama</th><th>Kelas</th><th>' + (noForce ? 'Kata Sandi Login' : 'Sandi Sementara') + '</th></tr></thead><tbody>' +
+      list.map(function (s) {
         return '<tr><td><code>' + esc(s.username_nisn) + '</code></td><td>' + esc(s.nama_lengkap) + '</td><td>' + esc(s.kelas_rombel || '-') + '</td><td><code style="font-weight:800">' + esc(s.oneTimeTempPassword || s.temp_password) + '</code></td></tr>';
       }).join('') +
       '</tbody></table></div>',
       '<button class="btn btn-navy" id="btnDlSlipPdf">Unduh Slip PDF</button>',
       true
     );
-    document.getElementById('btnDlSlipPdf').onclick = function () { ReportExporter.exportPasswordSlipsPdf(slips, schoolName, title); };
+    document.getElementById('btnDlSlipPdf').onclick = function () {
+      ReportExporter.exportPasswordSlipsPdf(list, schoolName, modalTitle, { noForceChange: noForce });
+    };
   }
 
   function openUserModal(u, isGuruMode) {
@@ -10593,6 +10664,12 @@
     var schools = (state.boot && state.boot.schoolsSummary) || [];
     var isExistSek = d.id_sekolah && d.id_sekolah !== 'PUSAT' && schools.some(function (sk) { return sk.id_sekolah === d.id_sekolah; });
     var initSekMode = !d.id_user ? '__NEW__' : (d.id_sekolah === 'PUSAT' ? 'PUSAT' : (isExistSek ? d.id_sekolah : '__NEW__'));
+    var passFieldLabel = d.id_user
+      ? 'Ubah Kata Sandi (Opsional, min. 6 karakter)'
+      : 'Kata Sandi Login (Min. 6 karakter — kosongkan untuk acak otomatis)';
+    var passFieldPh = d.id_user
+      ? 'Kosongkan jika tidak ingin mengubah kata sandi'
+      : 'Ketik kata sandi (mis. sdn01tka) atau kosongkan untuk acak';
 
     openModal(
       u ? 'Edit Akun Pengguna' : (isGuruMode ? 'Tambah Siswa Sekolah' : 'Tambah Akun / Pengguna'),
@@ -10607,8 +10684,14 @@
           '</select></div>' +
           '<div class="field"><label>Kelas / Rombel</label><input class="input" id="ufKelas" value="' + esc(d.kelas_rombel) + '"></div>' +
         '</div>' +
+        renderPasswordField('ufPass', passFieldLabel, passFieldPh, 'autocomplete="new-password"') +
+        '<div class="text-xs text-muted mb-12" style="margin-top:-8px">' +
+          (d.id_user
+            ? 'Isi bila ingin mengganti sandi akibat kesalahan ketik atau siswa lupa. Akun Siswa dapat langsung login tanpa wajib ganti sandi lagi.'
+            : 'Akun Siswa dapat langsung login memakai kata sandi buatan Guru tanpa diminta mengganti sandi saat masuk pertama kali.') +
+        '</div>' +
         (isGuruMode
-          ? '<div class="badge badge-info mb-16" style="padding:8px 12px;border-radius:10px">Akun otomatis terhubung ke sekolah Anda: <b>' + esc(curUser.nama_sekolah || curUser.id_sekolah) + '</b></div>'
+          ? '<div class="badge badge-info mb-16" style="padding:8px 12px;border-radius:10px;white-space:normal">Akun otomatis terhubung ke sekolah Anda: <b>' + esc(curUser.nama_sekolah || curUser.id_sekolah) + '</b></div>'
           : '<div class="field"><label>Asal Sekolah (Tenant)</label>' +
               '<select class="select mb-12" id="ufSekMode">' +
                 '<option value="__NEW__" ' + (initSekMode === '__NEW__' ? 'selected' : '') + '>+ Buat / Ketik Nama Sekolah Baru...</option>' +
@@ -10642,6 +10725,11 @@
       e.preventDefault();
       var subBtn = userFormEl.querySelector('button[type="submit"]');
       runWithBtnLock(subBtn, 'Menyimpan...', async function () {
+        var ufPassVal = String((document.getElementById('ufPass') || {}).value || '').trim();
+        if (ufPassVal && ufPassVal.length < 6) {
+          toast('Kata sandi minimal 6 karakter (atau kosongkan).', 'err');
+          return;
+        }
         var payload = {
           id_user: d.id_user,
           username_nisn: document.getElementById('ufUname').value.trim(),
@@ -10650,6 +10738,7 @@
           kelas_rombel: document.getElementById('ufKelas').value.trim(),
           status_aktif: d.status_aktif
         };
+        if (ufPassVal) payload.password = ufPassVal;
         if (!isGuruMode) {
           var emEl = document.getElementById('ufEmail');
           var waEl = document.getElementById('ufWa');
@@ -10686,7 +10775,19 @@
         if (!r || !r.success) { toast((r && r.message) || 'Gagal menyimpan akun.', 'err'); return; }
         closeModal(); toast(r.message);
         if (r.data && r.data.oneTimeTempPassword) {
-          showOneTimeSlipsModal([{ username_nisn: r.data.user.username_nisn, nama_lengkap: r.data.user.nama_lengkap, kelas_rombel: r.data.user.kelas_rombel, oneTimeTempPassword: r.data.oneTimeTempPassword }], 'Sandi Sementara Akun Baru');
+          var noForceOne = r.data.wajib_ganti_sandi === false;
+          showOneTimeSlipsModal(
+            [{
+              username_nisn: r.data.user.username_nisn,
+              nama_lengkap: r.data.user.nama_lengkap,
+              kelas_rombel: r.data.user.kelas_rombel,
+              peran: r.data.user.peran,
+              wajib_ganti_sandi: r.data.wajib_ganti_sandi,
+              oneTimeTempPassword: r.data.oneTimeTempPassword
+            }],
+            noForceOne ? 'Kartu Login Siswa Baru' : 'Sandi Sementara Akun Baru',
+            { noForceChange: noForceOne }
+          );
         }
         await refreshBoot(true);
         if (!isStaleCall(null, reqEpoch, reqToken)) renderRoutePage();
@@ -11011,6 +11112,7 @@
   function renderProfilPage(c) {
     var u = state.boot.user;
     var isDemoProf = !!(u && u.is_demo);
+    var isSiswaProf = !!(u && u.role === 'Siswa');
     var initials = String(u.nama || 'U').split(' ').map(function (w) { return w[0]; }).slice(0, 2).join('').toUpperCase();
     var curFoto = String(u.foto_profil_url || '');
 
@@ -11057,15 +11159,18 @@
             '</div>' +
           '</div>' +
         '</div>' +
-        '<div class="card" style="height:fit-content"><h3 class="mb-12">Ubah Kata Sandi Mandiri</h3>' +
+        '<div class="card" style="height:fit-content"><h3 class="mb-12">' + (isSiswaProf ? 'Keamanan Kata Sandi' : 'Ubah Kata Sandi Mandiri') + '</h3>' +
           (isDemoProf
             ? '<div class="text-sm text-muted">Kata sandi akun uji coba dikelola oleh sistem dan tidak dapat diubah di Mode Demo.</div>'
-            : '<form id="ownPassForm">' +
-                renderPasswordField('opOld', 'Kata Sandi Saat Ini', 'Masukkan sandi saat ini', 'required') +
-                renderPasswordField('opNew1', 'Kata Sandi Baru (min. 6 karakter)', 'Minimal 6 karakter', 'minlength="6" required') +
-                renderPasswordField('opNew2', 'Ulangi Kata Sandi Baru', 'Ketik ulang kata sandi baru', 'minlength="6" required') +
-                '<button class="btn btn-primary" type="submit">Perbarui Kata Sandi</button>' +
-              '</form>') +
+            : (isSiswaProf
+                ? '<div class="badge badge-info mb-12" style="padding:10px 14px;border-radius:10px;white-space:normal;display:flex">Kata sandi akun Siswa dikelola langsung oleh Guru/Operator sekolah Anda.</div>' +
+                  '<div class="text-sm text-muted">Silakan hubungi Guru atau Wali Kelas Anda apabila lupa kata sandi atau membutuhkan perubahan kata sandi baru.</div>'
+                : '<form id="ownPassForm">' +
+                    renderPasswordField('opOld', 'Kata Sandi Saat Ini', 'Masukkan sandi saat ini', 'required') +
+                    renderPasswordField('opNew1', 'Kata Sandi Baru (min. 6 karakter)', 'Minimal 6 karakter', 'minlength="6" required') +
+                    renderPasswordField('opNew2', 'Ulangi Kata Sandi Baru', 'Ketik ulang kata sandi baru', 'minlength="6" required') +
+                    '<button class="btn btn-primary" type="submit">Perbarui Kata Sandi</button>' +
+                  '</form>')) +
         '</div>' +
       '</div>';
 
