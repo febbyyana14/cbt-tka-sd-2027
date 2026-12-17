@@ -988,11 +988,13 @@ window.FileImporter = (function () {
   async function parseUsersExcel(file) {
     if (!window.XLSX) throw new Error('Pustaka SheetJS belum siap.');
     var buf = await file.arrayBuffer();
-    var wb = window.XLSX.read(buf, { type: 'array' });
-    var json = window.XLSX.utils.sheet_to_json(wb.Sheets[pickMainSheetName(wb)], { defval: '' });
+    var ext = extOf(file.name);
+    var wb = window.XLSX.read(buf, { type: 'array', raw: ext === 'csv' });
+    var json = window.XLSX.utils.sheet_to_json(wb.Sheets[pickMainSheetName(wb)], { defval: '', raw: false });
     return json.map(function (r) {
+      var rawUname = String(r.username_nisn || r.NISN || r.Username || '').trim().replace(/^'(?=\d+$)/, '');
       return {
-        username_nisn: String(r.username_nisn || r.NISN || r.Username || '').trim(),
+        username_nisn: rawUname,
         nama_lengkap: String(r.nama_lengkap || r.Nama || '').trim(),
         peran: String(r.peran || r.Role || 'Siswa').trim(),
         kelas_rombel: String(r.kelas_rombel || r.Kelas || '').trim(),

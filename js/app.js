@@ -1899,7 +1899,7 @@
           '</div>' +
           '<div class="row" style="gap:8px">' +
             '<button class="btn" id="btnGoGuide"><i data-lucide="help-circle"></i> Panduan</button>' +
-            '<button class="btn btn-primary" id="btnGoUjian"><i data-lucide="play-circle"></i> Mulai Ujian</button>' +
+            '<button class="btn btn-primary" id="btnGoUjian"><i data-lucide="play-circle"></i> ' + ((state.boot && state.boot.user && state.boot.user.is_demo) ? 'Mulai Uji Coba' : 'Mulai Ujian') + '</button>' +
           '</div>' +
         '</div>' +
         '<div class="kpi-grid">' +
@@ -2079,7 +2079,7 @@
                     '<span class="dash-meta-chip"><i data-lucide="shield" aria-hidden="true"></i>' + esc(sv.mode_rahasia || 'Anonim') + '</span>' +
                   '</div>' +
                 '</div>' +
-                '<button class="btn btn-sm' + (svSt === 'Aktif' ? ' btn-primary' : '') + '" type="button" data-goto="' + targetRt + '">' + (svSt === 'Aktif' ? (isGuru ? 'Uji Coba' : 'Pantau') : 'Kelola') + '</button>' +
+                '<button class="btn btn-sm' + (svSt === 'Aktif' ? ' btn-primary' : '') + '" type="button" data-goto="' + targetRt + '">' + (svSt === 'Aktif' ? (isGuru ? 'Mulai Uji Coba' : 'Pantau') : 'Kelola') + '</button>' +
               '</div>';
             }).join('')
           : '<div class="dash-empty-inline"><i data-lucide="clipboard-check" aria-hidden="true"></i><span>Belum ada survei aktif.</span></div>') +
@@ -2534,15 +2534,18 @@
   }
 
   function renderQuickStudentCards(pakets, surveis) {
-    var eligibleSurveys = (surveis || []).filter(function (sv) { return sv.boleh_mengisi !== false; });
+    var isDemoStu = !!(state.boot && state.boot.user && state.boot.user.is_demo);
+    var eligibleSurveys = (surveis || []).filter(function (sv) { return isDemoStu || sv.boleh_mengisi !== false; });
     if (!pakets.length && !eligibleSurveys.length) {
-      return '<div class="empty-state"><p>Belum ada ujian atau survei aktif untuk Anda.</p></div>';
+      return '<div class="empty-state"><p>' + (isDemoStu ? 'Belum ada paket sampel demo yang diaktifkan untuk diuji coba.' : 'Belum ada ujian atau survei aktif untuk Anda.') + '</p></div>';
     }
     var examRows = pakets.map(function (p) {
       var st = p.status_sesi_siswa || 'Belum_Mulai';
       var tries = Number(p.jumlah_percobaan || 0);
       var btnHtml = '';
-      if (st === 'Sedang_Mengerjakan') {
+      if (isDemoStu) {
+        btnHtml = '<button class="btn btn-primary btn-sm" data-start-exam="' + esc(p.id_paket) + '">Mulai Uji Coba</button>';
+      } else if (st === 'Sedang_Mengerjakan') {
         btnHtml = '<button class="btn btn-primary btn-sm" data-start-exam="' + esc(p.id_paket) + '">Lanjutkan</button>';
       } else if (st === 'Selesai' && p.izinkan_ulang !== false) {
         btnHtml = '<div class="row" style="gap:6px"><span class="badge badge-ok">Selesai' + (tries ? ' (' + tries + 'x)' : '') + '</span><button class="btn btn-sm" data-start-exam="' + esc(p.id_paket) + '">Kerjakan Ulang</button></div>';
@@ -2552,23 +2555,27 @@
         btnHtml = '<button class="btn btn-primary btn-sm" data-start-exam="' + esc(p.id_paket) + '">Kerjakan</button>';
       }
       return '<div class="dash-list-row">' +
-        '<div style="min-width:0;flex:1"><strong>' + esc(p.nama_paket) + '</strong><div class="text-sm text-muted">' + esc(p.mapel) + ' • ' + p.jumlah_soal + ' soal • ' + p.durasi_menit + ' mnt' + (p.wajib_token === false ? ' • Tanpa Token' : '') + '</div></div>' +
+        '<div style="min-width:0;flex:1"><strong>' + esc(p.nama_paket) + '</strong><div class="text-sm text-muted">' + esc(p.mapel) + ' • ' + p.jumlah_soal + ' soal • ' + p.durasi_menit + ' mnt' + (isDemoStu ? ' • Mode Demo (Non-DB)' : (p.wajib_token === false ? ' • Tanpa Token' : '')) + '</div></div>' +
         btnHtml +
       '</div>';
     }).join('');
     var surveyRows = eligibleSurveys.map(function (sv) {
-      var isDone = sv.status_respon_saya === 'Selesai';
+      var isDone = !isDemoStu && sv.status_respon_saya === 'Selesai';
+      var qCnt = Number(sv.jumlah_pertanyaan || 0);
       var svKind = /karakter/i.test(sv.judul_survei) ? 'Survei Karakter CBT' : 'Sulingjar CBT';
+      var svActionHtml = isDemoStu
+        ? '<button type="button" class="btn btn-primary btn-sm" data-sv-trial-run="' + esc(sv.id_survei) + '"' + (qCnt ? '' : ' disabled') + '>' + (qCnt ? 'Mulai Uji Coba' : 'Belum Ada Butir') + '</button>'
+        : (isDone ? '<span class="badge badge-ok">Selesai</span>' : '<button class="btn btn-primary btn-sm" data-start-survey="' + esc(sv.id_survei) + '">' + (sv.progres_saya > 0 ? 'Lanjutkan' : 'Mulai Survei') + '</button>');
       return '<div class="dash-list-row">' +
-        '<div style="min-width:0;flex:1"><strong>' + esc(sv.judul_survei) + '</strong><div class="text-sm text-muted">' + svKind + ' • ' + (sv.jumlah_pertanyaan || 0) + ' butir • ' + (sv.durasi_menit || 45) + ' mnt • Progres ' + sv.progres_saya + '%</div></div>' +
-        (isDone ? '<span class="badge badge-ok">Selesai</span>' : '<button class="btn btn-primary btn-sm" data-start-survey="' + esc(sv.id_survei) + '">' + (sv.progres_saya > 0 ? 'Lanjutkan' : 'Mulai Survei') + '</button>') +
+        '<div style="min-width:0;flex:1"><strong>' + esc(sv.judul_survei) + '</strong><div class="text-sm text-muted">' + svKind + ' • ' + qCnt + ' butir • ' + (sv.durasi_menit || 45) + ' mnt • ' + (isDemoStu ? 'Mode Demo (Non-DB)' : ('Progres ' + sv.progres_saya + '%')) + '</div></div>' +
+        svActionHtml +
       '</div>';
     }).join('');
     return (pakets.length
-      ? '<div class="dash-section-box dash-section-exam"><div class="dash-section-head"><span class="text-sm" style="font-weight:700">Paket Ujian TKA</span><span class="badge badge-info" style="font-size:10.5px">' + pakets.length + ' Paket</span></div>' + examRows + '</div>'
+      ? '<div class="dash-section-box dash-section-exam"><div class="dash-section-head"><span class="text-sm" style="font-weight:700">Paket Ujian TKA</span><span class="badge ' + (isDemoStu ? 'badge-warn' : 'badge-info') + '" style="font-size:10.5px">' + pakets.length + ' Paket' + (isDemoStu ? ' • Demo' : '') + '</span></div>' + examRows + '</div>'
       : '') +
       (eligibleSurveys.length
-        ? '<div class="dash-section-box dash-section-survei"><div class="dash-section-head"><span class="text-sm" style="font-weight:700">Survei Lingkungan &amp; Karakter</span><span class="badge badge-purple" style="font-size:10.5px">' + eligibleSurveys.length + ' Survei</span></div>' + surveyRows + '</div>'
+        ? '<div class="dash-section-box dash-section-survei"><div class="dash-section-head"><span class="text-sm" style="font-weight:700">Survei Lingkungan &amp; Karakter</span><span class="badge ' + (isDemoStu ? 'badge-warn' : 'badge-purple') + '" style="font-size:10.5px">' + eligibleSurveys.length + ' Survei' + (isDemoStu ? ' • Demo' : '') + '</span></div>' + surveyRows + '</div>'
         : '');
   }
 
@@ -2579,6 +2586,11 @@
     });
     c.querySelectorAll('[data-start-survey]').forEach(function (btn) {
       btn.onclick = function () { promptStartSurvey(btn.getAttribute('data-start-survey')); };
+    });
+    c.querySelectorAll('[data-sv-trial-run]').forEach(function (btn) {
+      btn.onclick = function () {
+        startSurveyTrialById((state.boot && state.boot.surveis) || [], btn.getAttribute('data-sv-trial-run'), btn, 'Menyiapkan uji coba...');
+      };
     });
   }
 
@@ -10521,7 +10533,7 @@
         '<button type="button" class="btn btn-sm" id="btnDlTplUsr"><i data-lucide="download"></i> Template Excel</button></div>' +
         renderPasswordField('impUsrDefaultPass', 'Kata Sandi Bawaan Massal (Opsional, min. 6 karakter)', 'Dipakai untuk baris tanpa kolom password; kosongkan untuk acak otomatis', 'autocomplete="new-password"') +
         '<div class="field"><label for="impUserFile">Pilih File Excel (.xlsx, .xls, .csv)</label><input class="input" type="file" id="impUserFile" accept=".xlsx,.xls,.csv" style="height:auto;padding:8px"></div>' +
-        '<div class="text-xs text-muted">Akun Siswa hasil impor langsung aktif untuk login tanpa wajib mengganti kata sandi.</div>',
+        '<div class="text-xs text-muted">Akun Siswa hasil impor langsung aktif untuk login tanpa wajib mengganti kata sandi. Kolom <code>username_nisn</code> pada template sudah berformat Teks agar angka 0 di depan NISN tidak hilang.</div>',
         null, false
       );
       document.getElementById('btnDlTplUsr').onclick = function () {
@@ -10536,6 +10548,24 @@
               { username_nisn: '013500001', nama_lengkap: 'Ahmad Fauzi', peran: 'Siswa', kelas_rombel: '6A', nama_sekolah: 'SDN 02 Merdeka', password: 'siswa2027' }
             ];
         var ws = window.XLSX.utils.json_to_sheet(sample);
+        var textColLetters = isGuruMode ? ['A', 'D', 'E'] : ['A', 'D', 'F'];
+        var maxTplRow = 200;
+        for (var tr = 2; tr <= maxTplRow; tr++) {
+          textColLetters.forEach(function (colL) {
+            var addr = colL + tr;
+            if (ws[addr]) {
+              ws[addr].t = 's';
+              ws[addr].v = String(ws[addr].v !== undefined && ws[addr].v !== null ? ws[addr].v : '');
+              ws[addr].z = '@';
+            } else {
+              ws[addr] = { t: 's', v: '', z: '@' };
+            }
+          });
+        }
+        ws['!ref'] = 'A1:' + (isGuruMode ? 'E' : 'F') + maxTplRow;
+        ws['!cols'] = isGuruMode
+          ? [{ wch: 18 }, { wch: 26 }, { wch: 10 }, { wch: 14 }, { wch: 16 }]
+          : [{ wch: 18 }, { wch: 26 }, { wch: 12 }, { wch: 14 }, { wch: 24 }, { wch: 16 }];
         var wb = window.XLSX.utils.book_new();
         window.XLSX.utils.book_append_sheet(wb, ws, 'Template_Pengguna');
         window.XLSX.writeFile(wb, isGuruMode ? 'Template_Import_Siswa_CBT.xlsx' : 'Template_Import_Pengguna_CBT.xlsx');
