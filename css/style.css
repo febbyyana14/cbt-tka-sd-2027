@@ -5045,3 +5045,48 @@ button, input, select, textarea { font-family: inherit; }
     justify-content: center;
   }
 }
+
+/* ---------- Peta Elemen Kisi-Kisi Pusmendik Kemendikdasmen ---------- */
+.lap-pusmendik-box {
+  padding: 14px 16px;
+  border-radius: 14px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-color);
+}
+.lap-pusmendik-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+.lap-el-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+.lap-el-card {
+  padding: 12px 13px;
+  border-radius: 11px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-color);
+  border-top: 3px solid var(--border-color);
+}
+.lap-el-card.is-bad { border-top-color: #DC2626; }
+.lap-el-card.is-warn { border-top-color: #D97706; }
+.lap-el-card.is-ok { border-top-color: #16A34A; }
+.lap-el-card.is-draft { border-top-color: #94A3B8; }
+.lap-el-title {
+  display: block;
+  font-size: 13.8px;
+  font-weight: 700;
+  color: var(--text-primary);
+  line-height: 1.3;
+}
+.lap-prog-fill.is-draft { background: #94A3B8; }
+@media (max-width: 900px) {
+  .lap-el-grid {
+    grid-template-columns: 1fr;
+  }
+}

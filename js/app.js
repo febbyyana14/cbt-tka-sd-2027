@@ -3793,6 +3793,8 @@
     }
 
     var initKatMeta = parseTkaKategoriMeta(s);
+    var curSoalMapel = targetPaket ? targetPaket.mapel : (s.mapel || '');
+    var kisiOptions = getPusmendikSuggestionsForMapel(curSoalMapel);
 
     openModal(
       soal ? 'Edit Soal' : ('Tambah Soal ke: ' + (targetPaket ? targetPaket.nama_paket : 'Paket')),
@@ -3806,7 +3808,9 @@
             '<option value="Benar_Salah" ' + (s.tipe_soal === 'Benar_Salah' ? 'selected' : '') + '>Benar / Salah (1 Pernyataan)</option>' +
             '<option value="Isian_Singkat" ' + (s.tipe_soal === 'Isian_Singkat' ? 'selected' : '') + '>Isian Singkat</option>' +
           '</select></div>' +
-          '<div class="field"><label>Topik / Materi</label><input class="input" id="sfTopik" value="' + esc(s.topik_kd) + '" placeholder="Mis. Ide Pokok / Pecahan"></div>' +
+          '<div class="field"><label for="sfTopik">Indikator Kisi-Kisi Pusmendik</label><input class="input" id="sfTopik" list="sfTopikDatalist" value="' + esc(s.topik_kd) + '" placeholder="Pilih atau ketik indikator resmi TKA SD">' +
+            '<datalist id="sfTopikDatalist">' + kisiOptions.map(function (opt) { return '<option value="' + esc(opt) + '"></option>'; }).join('') + '</datalist>' +
+          '</div>' +
           '<div class="field"><label>Bobot Skor</label><input class="input" id="sfBobot" type="number" min="1" value="' + esc(s.bobot_skor || 1) + '"></div>' +
         '</div>' +
         '<div class="field"><label>Pertanyaan / Stimulus (Pakai baris kosong Enter 2x antara bacaan &amp; pertanyaan agar tampil Split-Screen di desktop)</label><textarea class="textarea" id="sfTanya" rows="4" placeholder="Ketik wacana dan/atau pertanyaan di sini...">' + esc(s.pertanyaan_html) + '</textarea></div>' +
@@ -7978,17 +7982,154 @@
 
   // ============================================
   // HALAMAN 8: PUSAT LAPORAN, ANALISIS & EKSPOR EXCEL/PDF
+  // Kisi-Kisi Resmi TKA SD/MI Pusmendik Kemendikdasmen (Perka BSKAP No. 047/H/AN/2025)
   // ============================================
+  var PUSMENDIK_TKA_SD_2025 = {
+    'Bahasa Indonesia': [
+      {
+        elemen: 'Pemahaman Tekstual',
+        subTitle: 'Informasi tersurat, kosakata, objek/latar & ikhtisar teks',
+        suggestions: [
+          'Pemahaman Tekstual — Kosakata Umum & Khusus',
+          'Pemahaman Tekstual — Identifikasi Objek & Latar Teks',
+          'Pemahaman Tekstual — Menyusun Ikhtisar / Bagan Teks',
+          'Pemahaman Tekstual — Informasi Tersurat dalam Teks'
+        ]
+      },
+      {
+        elemen: 'Pemahaman Inferensial',
+        subTitle: 'Ide pokok, amanat, tokoh, perubahan karakter & makna ungkapan',
+        suggestions: [
+          'Pemahaman Inferensial — Ide Pokok, Gagasan Pendukung, Amanat, Tokoh & Nilai',
+          'Pemahaman Inferensial — Perubahan Objek, Karakter & Latar',
+          'Pemahaman Inferensial — Makna Ungkapan dalam Teks'
+        ]
+      },
+      {
+        elemen: 'Evaluasi dan Apresiasi',
+        subTitle: 'Relevansi kehidupan, kesesuaian antarinformasi & respons emosional',
+        suggestions: [
+          'Evaluasi dan Apresiasi — Relevansi Peristiwa dengan Kehidupan Sehari-hari',
+          'Evaluasi dan Apresiasi — Kesesuaian Antarunsur / Antarinformasi Teks',
+          'Evaluasi dan Apresiasi — Respons Emosional terhadap Unsur Teks Fiksi'
+        ]
+      }
+    ],
+    'Matematika': [
+      {
+        elemen: 'Bilangan',
+        subTitle: 'Bilangan Rasional: pecahan, desimal, persen, operasi cacah/pecahan, KPK & FPB',
+        suggestions: [
+          'Bilangan — Pecahan Senilai (Gambar & Simbol)',
+          'Bilangan — Perbandingan & Pengurutan Pecahan',
+          'Bilangan — Relasi Pecahan, Desimal & Persen',
+          'Bilangan — Operasi Hitung Bilangan Cacah',
+          'Bilangan — Operasi Hitung Pecahan & Bilangan Asli',
+          'Bilangan — Kelipatan, Faktor, KPK & FPB'
+        ]
+      },
+      {
+        elemen: 'Geometri dan Pengukuran',
+        subTitle: 'Objek Geometri & Pengukuran: bangun datar/ruang, satuan baku, keliling, luas, volume & sudut',
+        suggestions: [
+          'Geometri & Pengukuran — Karakteristik & Sifat Bangun Datar',
+          'Geometri & Pengukuran — Bangun Ruang (Kubus, Balok & Gabungan)',
+          'Geometri & Pengukuran — Satuan Panjang, Berat, Volume, Waktu & Kecepatan',
+          'Geometri & Pengukuran — Keliling & Luas Bangun Datar',
+          'Geometri & Pengukuran — Volume Bangun Ruang',
+          'Geometri & Pengukuran — Pengukuran & Penaksiran Besar Sudut'
+        ]
+      },
+      {
+        elemen: 'Data',
+        subTitle: 'Penyajian & Interpretasi Data: piktogram, diagram batang & tabel frekuensi',
+        suggestions: [
+          'Data — Penyajian Data (Piktogram, Diagram Batang & Tabel Frekuensi)',
+          'Data — Membaca & Menginterpretasi Informasi Data'
+        ]
+      }
+    ]
+  };
+
+  function normalizeTkaMapelKey(mapelRaw) {
+    var m = String(mapelRaw || '').trim().toLowerCase();
+    if (m.indexOf('matematika') > -1 || m === 'mtk') return 'Matematika';
+    if (m.indexOf('bahasa') > -1 || m === 'bi' || m === 'b. indonesia') return 'Bahasa Indonesia';
+    return String(mapelRaw || 'TKA').trim();
+  }
+
+  function getPusmendikSuggestionsForMapel(mapelRaw) {
+    var mKey = normalizeTkaMapelKey(mapelRaw);
+    var out = [];
+    var groups = PUSMENDIK_TKA_SD_2025[mKey]
+      ? PUSMENDIK_TKA_SD_2025[mKey]
+      : PUSMENDIK_TKA_SD_2025['Bahasa Indonesia'].concat(PUSMENDIK_TKA_SD_2025['Matematika']);
+    groups.forEach(function (g) {
+      (g.suggestions || []).forEach(function (s) { out.push(s); });
+    });
+    return out;
+  }
+
+  function mapTopikToPusmendikElement(mapelRaw, topikRaw) {
+    var mKey = normalizeTkaMapelKey(mapelRaw);
+    var raw = String(topikRaw || '').trim();
+    var low = raw.toLowerCase();
+    if (!low || low === 'umum' || low === '-') {
+      return { mapel: mKey, elemen: 'Belum Dipetakan ke Kisi-Kisi', isMapped: false };
+    }
+    if (mKey === 'Bahasa Indonesia') {
+      if (/(evaluasi|apresiasi|relevansi|kesesuaian|antarunsur|antarinformasi|respons emosional|menilai|tanggapan|pendapat|pantun|puisi|estetis|refleksi)/.test(low)) {
+        return { mapel: mKey, elemen: 'Evaluasi dan Apresiasi', isMapped: true };
+      }
+      if (/(inferensial|ide pokok|gagasan|amanat|tokoh|watak|peristiwa|nilai|tersirat|simpulan|kesimpulan|menyimpulkan|perubahan|karakter|ungkapan|makna kata|sinonim|antonim|majas|peribahasa|pesan)/.test(low)) {
+        return { mapel: mKey, elemen: 'Pemahaman Inferensial', isMapped: true };
+      }
+      if (/(tekstual|kosakata|kosa kata|tersurat|eksplisit|objek|latar|ikhtisar|bagan|ringkasan|informasi|kalimat efektif|ejaan|baku|paragraf|fakta|teks)/.test(low)) {
+        return { mapel: mKey, elemen: 'Pemahaman Tekstual', isMapped: true };
+      }
+      return { mapel: mKey, elemen: 'Belum Dipetakan ke Kisi-Kisi', isMapped: false };
+    }
+    if (mKey === 'Matematika') {
+      if (/(data|diagram|piktogram|tabel|frekuensi|grafik|rata-rata|rata rata|mean|median|modus|statistik|pengolahan|interpretasi)/.test(low)) {
+        return { mapel: mKey, elemen: 'Data', isMapped: true };
+      }
+      if (/(geometri|pengukuran|bangun|datar|ruang|segitiga|segiempat|segi banyak|persegi|lingkaran|kubus|balok|prisma|tabung|limas|keliling|luas|volume|sudut|panjang|berat|massa|waktu|kecepatan|jarak|debit|satuan|skala|koordinat|simetri|pencerminan)/.test(low)) {
+        return { mapel: mKey, elemen: 'Geometri dan Pengukuran', isMapped: true };
+      }
+      if (/(bilangan|rasional|cacah|bulat|asli|pecahan|desimal|persen|senilai|banding|pengurutan|urut|operasi|hitung|penjumlahan|pengurangan|perkalian|pembagian|kelipatan|faktor|kpk|fpb|pangkat|akar|perbandingan|rasio)/.test(low)) {
+        return { mapel: mKey, elemen: 'Bilangan', isMapped: true };
+      }
+      return { mapel: mKey, elemen: 'Belum Dipetakan ke Kisi-Kisi', isMapped: false };
+    }
+    return { mapel: mKey, elemen: 'Belum Dipetakan ke Kisi-Kisi', isMapped: false };
+  }
+
+  function classifyMasteryPct(pct, total) {
+    if (!total) {
+      return { status: 'Belum Diujikan', cls: 'draft', saran: 'Belum ada butir soal pada elemen kisi-kisi ini yang dikerjakan siswa.' };
+    }
+    if (pct < 60) {
+      return { status: 'Perlu Penguatan', cls: 'bad', saran: 'Prioritas remedial: ulangi konsep inti & beri latihan terbimbing.' };
+    }
+    if (pct < 80) {
+      return { status: 'Perlu Latihan', cls: 'warn', saran: 'Beri latihan variasi soal & bahas kekeliruan yang sering muncul.' };
+    }
+    return { status: 'Tuntas / Baik', cls: 'ok', saran: 'Sudah dikuasai dengan baik; lanjutkan pengayaan atau soal penalaran.' };
+  }
+
   function buildTkaDiagnosticAnalysis(rows) {
     var indMap = {};
+    var elemenMap = {};
     var butirMap = {};
+    var mapelsSeen = {};
     var submissionsWithDetail = 0;
 
     (rows || []).forEach(function (r) {
       var details = Array.isArray(r.detail_butir) ? r.detail_butir : [];
       if (!details.length) return;
       submissionsWithDetail++;
-      var mapel = String(r.mapel || 'TKA').trim();
+      var mapel = normalizeTkaMapelKey(r.mapel || 'TKA');
+      mapelsSeen[mapel] = true;
       var paketId = String(r.id_paket || r.nama_paket || 'PKT').trim();
       var paketName = String(r.nama_paket || r.id_paket || '-').trim();
       var stuName = String(r.nama_siswa || '').trim();
@@ -7997,16 +8138,37 @@
         if (!d || typeof d !== 'object') return;
         var noUrut = idxB + 1;
         var topikRaw = String(d.topik_kd || '').trim();
-        var topik = topikRaw || ('Topik Umum (' + mapel + ')');
+        var topik = topikRaw || ('Belum Diberi Label Indikator (' + mapel + ')');
+        var mapped = mapTopikToPusmendikElement(mapel, topikRaw);
         var isOk = (d.benar === true || String(d.benar).toUpperCase() === 'TRUE');
         var soalId = String(d.id_soal || ('NO_' + noUrut)).trim();
         var ansTxt = String(d.jawaban || '').trim();
+
+        var elKey = mapel + '||' + mapped.elemen;
+        if (!elemenMap[elKey]) {
+          elemenMap[elKey] = {
+            mapel: mapel,
+            elemen: mapped.elemen,
+            isMapped: mapped.isMapped,
+            subTitle: '',
+            soalSet: {},
+            benar: 0,
+            salah: 0,
+            total: 0
+          };
+        }
+        var elObj = elemenMap[elKey];
+        elObj.soalSet[soalId] = true;
+        elObj.total++;
+        if (isOk) elObj.benar++; else elObj.salah++;
 
         var indKey = mapel + '||' + topik;
         if (!indMap[indKey]) {
           indMap[indKey] = {
             topik: topik,
             mapel: mapel,
+            elemen: mapped.elemen,
+            isMapped: mapped.isMapped,
             soalSet: {},
             benar: 0,
             salah: 0,
@@ -8030,6 +8192,7 @@
             id_soal: soalId,
             no_soal: noUrut,
             topik_kd: topik,
+            elemen: mapped.elemen,
             nama_paket: paketName,
             mapel: mapel,
             kunci: String(d.kunci || '-'),
@@ -8051,34 +8214,72 @@
       });
     });
 
-    var indikatorList = Object.keys(indMap).map(function (k) {
-      var x = indMap[k];
+    // Pastikan seluruh elemen resmi Pusmendik untuk mapel yang muncul ikut tampil (termasuk yang belum diujikan)
+    Object.keys(mapelsSeen).forEach(function (mKey) {
+      var specs = PUSMENDIK_TKA_SD_2025[mKey];
+      if (!specs) return;
+      specs.forEach(function (sp) {
+        var elKey = mKey + '||' + sp.elemen;
+        if (!elemenMap[elKey]) {
+          elemenMap[elKey] = {
+            mapel: mKey,
+            elemen: sp.elemen,
+            isMapped: true,
+            subTitle: sp.subTitle,
+            soalSet: {},
+            benar: 0,
+            salah: 0,
+            total: 0
+          };
+        } else {
+          elemenMap[elKey].subTitle = sp.subTitle;
+        }
+      });
+    });
+
+    var elemenList = Object.keys(elemenMap).map(function (k) {
+      var x = elemenMap[k];
       var pct = x.total > 0 ? Math.round((x.benar / x.total) * 1000) / 10 : 0;
-      var status, cls, saran;
-      if (pct < 60) {
-        status = 'Perlu Penguatan';
-        cls = 'bad';
-        saran = 'Prioritas remedial: ulangi konsep inti & beri latihan terbimbing.';
-      } else if (pct < 80) {
-        status = 'Perlu Latihan';
-        cls = 'warn';
-        saran = 'Beri latihan variasi soal & bahas kekeliruan yang sering muncul.';
-      } else {
-        status = 'Tuntas / Baik';
-        cls = 'ok';
-        saran = 'Sudah dikuasai dengan baik; lanjutkan pengayaan atau soal HOTS.';
-      }
+      var metaC = classifyMasteryPct(pct, x.total);
       return {
-        topik: x.topik,
         mapel: x.mapel,
+        elemen: x.elemen,
+        subTitle: x.subTitle || (x.isMapped ? '' : 'Lengkapi kolom Indikator Kisi-Kisi pada Bank Soal agar otomatis terpetakan'),
+        isMapped: x.isMapped,
         soalCount: Object.keys(x.soalSet).length,
         benar: x.benar,
         salah: x.salah,
         total: x.total,
         pct: pct,
-        status: status,
-        cls: cls,
-        saran: saran,
+        status: metaC.status,
+        cls: metaC.cls,
+        saran: metaC.saran
+      };
+    }).sort(function (a, b) {
+      var rankA = a.isMapped ? (a.total > 0 ? 0 : 1) : 2;
+      var rankB = b.isMapped ? (b.total > 0 ? 0 : 1) : 2;
+      if (rankA !== rankB) return rankA - rankB;
+      if (a.pct !== b.pct) return a.pct - b.pct;
+      return b.salah - a.salah;
+    });
+
+    var indikatorList = Object.keys(indMap).map(function (k) {
+      var x = indMap[k];
+      var pct = x.total > 0 ? Math.round((x.benar / x.total) * 1000) / 10 : 0;
+      var metaC = classifyMasteryPct(pct, x.total);
+      return {
+        topik: x.topik,
+        mapel: x.mapel,
+        elemen: x.elemen,
+        isMapped: x.isMapped,
+        soalCount: Object.keys(x.soalSet).length,
+        benar: x.benar,
+        salah: x.salah,
+        total: x.total,
+        pct: pct,
+        status: metaC.status,
+        cls: metaC.cls,
+        saran: metaC.saran,
         salahSiswaCount: Object.keys(x.salahSiswaSet).length
       };
     }).sort(function (a, b) {
@@ -8115,6 +8316,7 @@
         id_soal: b.id_soal,
         no_soal: b.no_soal,
         topik_kd: b.topik_kd,
+        elemen: b.elemen,
         nama_paket: b.nama_paket,
         mapel: b.mapel,
         kunci: b.kunci,
@@ -8137,19 +8339,25 @@
     indikatorList.forEach(function (it) {
       if (it.cls === 'bad') weakCount++;
       else if (it.cls === 'warn') warnCount++;
-      else goodCount++;
+      else if (it.cls === 'ok') goodCount++;
     });
+
+    var testedElemen = elemenList.filter(function (e) { return e.isMapped && e.total > 0; });
+    var weakElemenCount = testedElemen.filter(function (e) { return e.cls === 'bad'; }).length;
 
     return {
       totalSubmissions: (rows || []).length,
       submissionsWithDetail: submissionsWithDetail,
+      elemenList: elemenList,
+      weakElemenCount: weakElemenCount,
       indikatorList: indikatorList,
       butirList: butirList,
       weakCount: weakCount,
       warnCount: warnCount,
       goodCount: goodCount,
       weakest: indikatorList.length ? indikatorList[0] : null,
-      strongest: indikatorList.length ? indikatorList[indikatorList.length - 1] : null
+      strongest: indikatorList.length ? indikatorList[indikatorList.length - 1] : null,
+      weakestElemen: testedElemen.length ? testedElemen[0] : null
     };
   }
 
@@ -8162,6 +8370,7 @@
           stuAna.indikatorList.map(function (it) {
             return '<div class="lap-stu-ind-card is-' + it.cls + '">' +
               '<div class="lap-stu-ind-head"><strong>' + esc(it.topik) + '</strong><span class="badge badge-' + it.cls + '">' + it.pct + '%</span></div>' +
+              '<div class="text-xs text-muted">Elemen Pusmendik: <b>' + esc(it.elemen) + '</b></div>' +
               '<div class="lap-prog-track"><div class="lap-prog-fill is-' + it.cls + '" style="width:' + Math.min(100, Math.max(0, it.pct)) + '%"></div></div>' +
               '<div class="text-xs text-muted">Benar ' + it.benar + ' dari ' + it.total + ' soal • ' + esc(it.status) + '</div>' +
             '</div>';
@@ -8180,16 +8389,17 @@
         '</div>' +
       '</div>' +
       (details.length
-        ? '<h4 style="margin:0 0 8px;font-size:13.5px">Ringkasan Penguasaan Indikator Siswa (Terlemah &rarr; Terkuat)</h4>' +
+        ? '<h4 style="margin:0 0 8px;font-size:13.5px">Ringkasan Indikator Kisi-Kisi Pusmendik Siswa (Terlemah &rarr; Terkuat)</h4>' +
           indChipsHtml +
           '<h4 style="margin:0 0 8px;font-size:13.5px">Rincian Jawaban per Butir Soal (' + details.length + ' Butir)</h4>' +
-          '<div class="tbl-wrap"><table class="tbl"><thead><tr><th style="width:46px">No</th><th>Indikator / Topik</th><th>Jawaban Siswa</th><th>Kunci</th><th style="width:82px">Status</th></tr></thead><tbody>' +
+          '<div class="tbl-wrap"><table class="tbl"><thead><tr><th style="width:46px">No</th><th>Indikator / Elemen Pusmendik</th><th>Jawaban Siswa</th><th>Kunci</th><th style="width:82px">Status</th></tr></thead><tbody>' +
           details.map(function (d, idx) {
             var isOk = (d.benar === true || String(d.benar).toUpperCase() === 'TRUE');
             var ansTxt = String(d.jawaban || '').trim() || 'Tidak dijawab';
+            var mp = mapTopikToPusmendikElement(row.mapel, d.topik_kd);
             return '<tr>' +
               '<td>' + (idx + 1) + '</td>' +
-              '<td>' + esc(d.topik_kd || 'Umum') + '</td>' +
+              '<td><div><b>' + esc(d.topik_kd || 'Umum') + '</b></div><div class="text-xs text-muted">' + esc(mp.elemen) + '</div></td>' +
               '<td><code>' + esc(ansTxt) + '</code></td>' +
               '<td><code>' + esc(d.kunci || '-') + '</code></td>' +
               '<td><span class="badge ' + (isOk ? 'badge-ok' : 'badge-bad') + '">' + (isOk ? 'Benar' : 'Salah') + '</span></td>' +
@@ -8287,6 +8497,32 @@
       var strongTop = ana.strongest;
       var chartH = Math.max(220, Math.min(520, ana.indikatorList.length * 36 + 52));
 
+      var pusmendikSectionHtml = ana.elemenList && ana.elemenList.length
+        ? '<div class="lap-pusmendik-box mb-16">' +
+            '<div class="lap-pusmendik-head">' +
+              '<div>' +
+                '<h4 style="margin:0;font-size:14.5px">Peta Capaian Kisi-Kisi Resmi Pusmendik Kemendikdasmen</h4>' +
+                '<p class="text-xs text-muted" style="margin:2px 0 0">Kerangka Asesmen TKA SD/MI (Perka BSKAP No. 047/H/AN/2025) — Bahasa Indonesia (Tekstual, Inferensial, Evaluasi &amp; Apresiasi) &amp; Matematika (Bilangan, Geometri &amp; Pengukuran, Data).</p>' +
+              '</div>' +
+              '<span class="badge badge-info">BSKAP 047/2025</span>' +
+            '</div>' +
+            '<div class="lap-el-grid">' +
+              ana.elemenList.map(function (el) {
+                return '<div class="lap-el-card is-' + el.cls + '">' +
+                  '<div class="row between" style="gap:6px;margin-bottom:4px">' +
+                    '<span class="badge badge-draft" style="font-size:10.5px">' + esc(el.mapel) + '</span>' +
+                    '<span class="badge badge-' + el.cls + '" style="font-size:10.5px">' + (el.total ? (el.pct + '% • ' + esc(el.status)) : esc(el.status)) + '</span>' +
+                  '</div>' +
+                  '<strong class="lap-el-title">' + esc(el.elemen) + '</strong>' +
+                  (el.subTitle ? '<div class="text-xs text-muted" style="line-height:1.35;margin:2px 0 6px">' + esc(el.subTitle) + '</div>' : '') +
+                  '<div class="lap-prog-track" style="margin-bottom:6px"><div class="lap-prog-fill is-' + el.cls + '" style="width:' + (el.total ? Math.min(100, Math.max(0, el.pct)) : 0) + '%"></div></div>' +
+                  '<div class="text-xs text-muted">' + (el.total ? ('Benar <b>' + el.benar + ' / ' + el.total + '</b> (' + el.soalCount + ' butir soal)') : 'Belum ada soal elemen ini yang dikerjakan') + '</div>' +
+                '</div>';
+              }).join('') +
+            '</div>' +
+          '</div>'
+        : '';
+
       host.innerHTML =
         '<div class="lap-diag-kpi-grid mb-16">' +
           '<div class="lap-diag-kpi is-bad">' +
@@ -8297,25 +8533,27 @@
           '<div class="lap-diag-kpi is-warn">' +
             '<div class="lap-diag-kpi-lbl">Indikator Terlemah (Prioritas)</div>' +
             '<div class="lap-diag-kpi-title">' + esc(weakTop ? weakTop.topik : '-') + '</div>' +
-            '<div class="lap-diag-kpi-sub">' + (weakTop ? ('Ketuntasan <b>' + weakTop.pct + '%</b> (' + weakTop.benar + '/' + weakTop.total + ' benar) • ' + esc(weakTop.mapel)) : '-') + '</div>' +
+            '<div class="lap-diag-kpi-sub">' + (weakTop ? ('Ketuntasan <b>' + weakTop.pct + '%</b> (' + weakTop.benar + '/' + weakTop.total + ' benar) • ' + esc(weakTop.elemen)) : '-') + '</div>' +
           '</div>' +
           '<div class="lap-diag-kpi is-ok">' +
             '<div class="lap-diag-kpi-lbl">Indikator Terkuat</div>' +
             '<div class="lap-diag-kpi-title">' + esc(strongTop ? strongTop.topik : '-') + '</div>' +
-            '<div class="lap-diag-kpi-sub">' + (strongTop ? ('Ketuntasan <b>' + strongTop.pct + '%</b> (' + strongTop.benar + '/' + strongTop.total + ' benar) • ' + esc(strongTop.mapel)) : '-') + '</div>' +
+            '<div class="lap-diag-kpi-sub">' + (strongTop ? ('Ketuntasan <b>' + strongTop.pct + '%</b> (' + strongTop.benar + '/' + strongTop.total + ' benar) • ' + esc(strongTop.elemen)) : '-') + '</div>' +
           '</div>' +
         '</div>' +
+        pusmendikSectionHtml +
         '<div class="lap-legend-strip mb-12">' +
           '<span><i class="lap-dot is-bad"></i> &lt;60% Perlu Penguatan / Remedial</span>' +
           '<span><i class="lap-dot is-warn"></i> 60–79% Perlu Latihan Tambahan</span>' +
           '<span><i class="lap-dot is-ok"></i> &ge;80% Sudah Tuntas / Baik</span>' +
         '</div>' +
         '<div class="lap-ind-chart-wrap mb-16" style="height:' + chartH + 'px"><canvas id="lapIndChart"></canvas></div>' +
-        '<div class="tbl-wrap"><table class="tbl"><thead><tr><th style="width:44px">No</th><th>Indikator / Topik (KD)</th><th>Mapel</th><th style="width:74px">Butir</th><th style="width:94px">Benar/Total</th><th style="min-width:155px">Ketuntasan</th><th>Status</th><th>Saran Tindak Lanjut</th></tr></thead><tbody>' +
+        '<div class="tbl-wrap"><table class="tbl"><thead><tr><th style="width:44px">No</th><th>Indikator / Subkompetensi</th><th>Elemen Pusmendik</th><th>Mapel</th><th style="width:70px">Butir</th><th style="width:88px">Benar/Total</th><th style="min-width:145px">Ketuntasan</th><th>Status</th><th>Saran Tindak Lanjut</th></tr></thead><tbody>' +
           ana.indikatorList.map(function (it, idx) {
             return '<tr>' +
               '<td>' + (idx + 1) + '</td>' +
               '<td><b>' + esc(it.topik) + '</b></td>' +
+              '<td><span class="badge ' + (it.isMapped ? 'badge-info' : 'badge-draft') + '">' + esc(it.elemen) + '</span></td>' +
               '<td><span class="badge badge-draft">' + esc(it.mapel) + '</span></td>' +
               '<td>' + it.soalCount + ' soal</td>' +
               '<td>' + it.benar + ' / ' + it.total + '</td>' +
@@ -8400,12 +8638,12 @@
       }
       host.innerHTML =
         '<div class="text-sm text-muted mb-12">Diurutkan dari <b>butir soal yang paling banyak dijawab salah</b> di posisi teratas. Gunakan kolom <b>Kesalahan Terbanyak</b> untuk membahas jebakan jawaban bersama siswa di kelas.</div>' +
-        '<div class="tbl-wrap"><table class="tbl"><thead><tr><th style="width:44px">No</th><th style="width:86px">Butir</th><th>Indikator / Topik (KD)</th><th>Paket Ujian</th><th style="width:82px">Benar/Salah</th><th style="min-width:140px">% Benar</th><th>Kesukaran</th><th>Kunci</th><th>Kesalahan Terbanyak</th></tr></thead><tbody>' +
+        '<div class="tbl-wrap"><table class="tbl"><thead><tr><th style="width:44px">No</th><th style="width:86px">Butir</th><th>Indikator &amp; Elemen Pusmendik</th><th>Paket Ujian</th><th style="width:82px">Benar/Salah</th><th style="min-width:140px">% Benar</th><th>Kesukaran</th><th>Kunci</th><th>Kesalahan Terbanyak</th></tr></thead><tbody>' +
           ana.butirList.map(function (b, idx) {
             return '<tr>' +
               '<td>' + (idx + 1) + '</td>' +
               '<td><b>No. ' + esc(b.no_soal || '-') + '</b><div class="text-xs text-muted"><code>' + esc(b.id_soal) + '</code></div></td>' +
-              '<td>' + esc(b.topik_kd) + '</td>' +
+              '<td><div><b>' + esc(b.topik_kd) + '</b></div><div class="text-xs text-muted">' + esc(b.elemen || '-') + '</div></td>' +
               '<td class="text-sm">' + esc(b.nama_paket) + '</td>' +
               '<td>' + b.benar + ' / ' + b.salah + '</td>' +
               '<td>' +
@@ -12215,15 +12453,15 @@
         id: 'admin',
         title: 'Panduan Admin Pusat',
         icon: 'shield-check',
-        desc: 'Susun bank soal pusat, daftarkan sekolah pembeli, serta pantau sesi nasional & pencadangan.',
+        desc: 'Susun bank soal pusat berbasis Kisi-Kisi Pusmendik, daftarkan sekolah pembeli, serta pantau sesi nasional & pencadangan.',
         scopeLabel: 'Admin Pusat',
         steps: [
           {
             num: 1,
-            category: 'Bank Soal & Paket',
+            category: 'Bank Soal & Kisi-Kisi',
             icon: 'layers',
-            title: 'Susun Paket Try Out & Prediksi TKA Pusat',
-            desc: 'Buka menu <b>Paket &amp; Soal Ujian</b>, klik <b>+ Buat Paket Baru</b> (Try Out 1–3 / Prediksi TKA 1–5), lalu input manual atau impor massal soal menggunakan <b>Template Word (.docx)</b> (paling mudah untuk soal &amp; opsi A–D bergambar) atau <b>Template Excel (.xlsx)</b> serta tempel gambar langsung (<code>Ctrl + V</code>).',
+            title: 'Susun Paket TKA & Labeli Indikator Pusmendik',
+            desc: 'Buka menu <b>Paket &amp; Soal Ujian</b>, klik <b>+ Buat Paket Baru</b>, lalu input manual atau impor massal soal lewat <b>Template Word (.docx)</b> / <b>Excel (.xlsx)</b>. Pilih <b>Indikator Kisi-Kisi Pusmendik Kemendikdasmen</b> (BSKAP 047/2025) pada tiap soal agar analisis indikator lemah otomatis terpetakan.',
             route: 'paket_ujian',
             btnText: 'Kelola Paket Pusat'
           },
@@ -12231,8 +12469,8 @@
             num: 2,
             category: 'Sekolah & Akun Guru',
             icon: 'building-2',
-            title: 'Daftarkan Sekolah Pembeli & Akun Guru',
-            desc: 'Buka <b>Pengaturan &amp; Branding &rarr; B. Akun &amp; Keamanan</b> lalu tambah akun <b>Guru</b> dengan nama sekolahnya. Setiap sekolah otomatis terisolasi (siswa dan jadwal hanya terlihat di sekolah tersebut).',
+            title: 'Daftarkan Sekolah Pembeli, Kode Aktivasi & Akun',
+            desc: 'Buka <b>Pengaturan &amp; Branding &rarr; B. Akun &amp; Keamanan</b> untuk menambah akun <b>Guru</b>, mencetak kartu peserta massal, memantau waktu <b>Login Terakhir</b>, serta mengatur <b>Kode Registrasi &amp; Mode Demo</b>.',
             route: 'pengaturan',
             subTabProp: 'pengaturan',
             subTabVal: 'akun',
@@ -12240,10 +12478,10 @@
           },
           {
             num: 3,
-            category: 'Monitoring, Survei & Backup',
+            category: 'Monitoring, Analisis & Backup',
             icon: 'activity',
-            title: 'Pantau Sekolah Nasional, Survei & Backup',
-            desc: 'Gunakan <b>Monitoring Ujian</b> untuk memantau sesi per sekolah atau nasional, kelola <b>Survei Lingkungan Belajar</b> &amp; <b>Survei Karakter</b> secara terpisah, dan lakukan pencadangan berkala di tab <b>F. Backup &amp; Pemulihan</b>.',
+            title: 'Pantau Nasional, Analisis Indikator, Survei & Backup',
+            desc: 'Pantau ujian per sekolah di <b>Monitoring Ujian</b>, lihat peta kelemahan indikator TKA di <b>Rekap &amp; Grafik</b>, kelola <b>Survei Lingkungan Belajar</b> &amp; <b>Survei Karakter</b> secara terpisah, serta lakukan pencadangan berkala di tab <b>F. Backup &amp; Pemulihan</b>.',
             route: 'proktor',
             btnText: 'Monitoring Nasional'
           }
@@ -12254,15 +12492,15 @@
       id: 'guru',
       title: 'Panduan Guru / Sekolah',
       icon: 'graduation-cap',
-      desc: 'Kelola akun siswa sekolah, coba simulasi soal, atur jadwal/token, pantau ujian & rekap nilai.',
+      desc: 'Kelola akun & kartu peserta siswa, uji coba soal Non-DB, terbitkan pengumuman, pantau ujian & analisis indikator Kisi-Kisi Pusmendik.',
       scopeLabel: 'Guru / Sekolah',
       steps: [
         {
           num: 1,
-          category: 'Manajemen Siswa',
+          category: 'Siswa & Kartu Peserta',
           icon: 'users',
-          title: 'Tambah atau Impor Data Siswa Sekolah',
-          desc: 'Buka menu <b>Siswa Sekolah</b> lalu klik <b>+ Tambah Siswa</b> atau <b>Impor Excel Siswa</b>. Unduh dan bagikan slip kata sandi sementara kepada siswa (wajib diganti saat login pertama).',
+          title: 'Tambah Siswa, Lihat Kata Sandi & Cetak Kartu Peserta',
+          desc: 'Buka menu <b>Siswa Sekolah</b> lalu klik <b>+ Tambah Siswa</b> atau <b>Impor Excel Siswa</b> (NISN berawalan angka <code>0</code> aman tersimpan). Kata sandi langsung dibuatkan Guru sehingga siswa tidak perlu mengganti sandi saat login. Sandi siswa tampil di tabel (dengan tombol mata, salin, &amp; <b>Atur Sandi</b> untuk siswa lama) beserta waktu <b>Login Terakhir</b>. Klik <b>Cetak Kartu Peserta</b> untuk mencetak massal <b>10 atau 8 kartu per lembar A4</b> lengkap dengan <b>QR Code portal</b> serta nama &amp; NIP Kepala Sekolah/Guru.',
           route: 'kelola_siswa',
           btnText: 'Buka Siswa Sekolah'
         },
@@ -12270,10 +12508,10 @@
           num: 2,
           category: 'Simulasi Guru',
           icon: 'play-circle',
-          title: 'Coba Soal di Mode Uji Coba (Non-DB)',
-          desc: 'Buka menu <b>Paket &amp; Simulasi Ujian</b>, pilih Try Out atau Prediksi TKA, lalu klik <b>Coba Kerjakan Soal (Uji Coba Non-DB)</b>. Hasil tidak masuk ke database siswa dan langsung menampilkan skor, kunci &amp; pembahasan.',
+          title: 'Uji Coba Soal TKA & Survei (Non-DB)',
+          desc: 'Buka <b>Paket &amp; Simulasi Ujian</b> (atau menu <b>Survei Lingkungan Belajar</b> &amp; <b>Survei Karakter</b>), lalu klik <b>Mulai Uji Coba</b>. Hasil uji coba tetap menampilkan skor dan pembahasan, namun bersifat <b>Non-DB</b> sehingga tidak masuk ke database nilai siswa.',
           route: 'paket_ujian',
-          btnText: 'Coba Simulasi'
+          btnText: 'Mulai Uji Coba'
         },
         {
           num: 3,
@@ -12286,21 +12524,30 @@
         },
         {
           num: 4,
+          category: 'Pengumuman Sekolah',
+          icon: 'megaphone',
+          title: 'Terbitkan Pengumuman Sekolah ke Dashboard Siswa',
+          desc: 'Buka menu <b>Pengumuman Sekolah</b> di sidebar Guru untuk membuat pengumuman jadwal ujian atau pengingat survei. Pengumuman terbaru otomatis tampil menonjol di bagian paling atas Dashboard Siswa sekolah Anda.',
+          route: 'pengumuman_guru',
+          btnText: 'Buka Pengumuman'
+        },
+        {
+          num: 5,
           category: 'Monitoring Live',
           icon: 'monitor-check',
           title: 'Pantau Ujian, Jam Login & Cegah Kecurangan di Rumah',
-          desc: 'Buka menu <b>Monitoring Ujian</b>. Klik <b>Mode Proyektor</b> agar token mudah dibaca kelas. Pantau kolom <b>Login Terakhir</b>, <b>Riwayat &amp; Durasi</b>, dan klik <b>Detail Riwayat</b> untuk memeriksa apakah siswa mengakses ujian dari rumah. Gunakan tombol <b>Tutup Sesi</b> setelah jam ujian berakhir.',
+          desc: 'Buka menu <b>Monitoring Ujian</b>. Klik <b>Mode Proyektor</b> agar token mudah dibaca kelas. Pantau kolom <b>Login Terakhir</b>, <b>Riwayat &amp; Durasi</b>, dan klik <b>Detail Riwayat</b> untuk memeriksa akses ujian dari rumah. Gunakan tombol <b>Tutup Sesi</b> setelah jam ujian berakhir.',
           route: 'proktor',
           btnText: 'Buka Monitoring'
         },
         {
-          num: 5,
-          category: 'Akun & Rekap Nilai',
+          num: 6,
+          category: 'Analisis & Rekap Nilai',
           icon: 'bar-chart-3',
-          title: 'Bantu Siswa Lupa Kata Sandi & Rekap Nilai',
-          desc: 'Jika ada siswa mengirim permohonan lupa sandi, notifikasi kuning akan muncul otomatis—klik <b>Buat Sandi Sementara</b>. Setelah selesai, unduh rekap nilai ke Excel/PDF di menu <b>Rekap &amp; Grafik</b>.',
+          title: 'Analisis Indikator Kisi-Kisi Pusmendik & Ekspor Laporan',
+          desc: 'Buka menu <b>Rekap &amp; Grafik</b>. Urutkan nilai (Tertinggi/Terendah/A–Z), klik <b>Detail</b> di baris siswa untuk melihat kekuatan &amp; kelemahan per anak, lalu buka tab <b>2. Analisis Indikator Lemah</b> (peta Kisi-Kisi resmi Pusmendik Kemendikdasmen: Bahasa Indonesia &amp; Matematika) dan tab <b>3. Butir Soal Tersulit</b>. Unduh lengkap lewat <b>Unduh Excel (+ Analisis)</b> atau <b>PDF Analisis Indikator</b>.',
           route: 'laporan',
-          btnText: 'Buka Rekap'
+          btnText: 'Buka Rekap & Analisis'
         }
       ]
     });
@@ -12308,24 +12555,24 @@
       id: 'siswa',
       title: 'Panduan Siswa Peserta',
       icon: 'user-check',
-      desc: 'Masuk ke portal dengan aman, mulai ujian TKA ber-token, kerjakan dengan fitur simpan otomatis & cek nilai.',
+      desc: 'Masuk dengan scan QR Code atau NISN, cek pengumuman sekolah, kerjakan ujian TKA & survei, lalu lihat hasil nilai.',
       scopeLabel: 'Siswa Peserta',
       steps: [
         {
           num: 1,
-          category: 'Akun & Keamanan',
+          category: 'Masuk Portal',
           icon: 'shield',
-          title: 'Masuk Portal & Keamanan Akun',
-          desc: 'Login menggunakan Username / NISN dan kata sandi. Centang <b>Ingat saya di perangkat ini</b> hanya di HP/laptop pribadi. Jika lupa kata sandi, klik <b>Lupa Kata Sandi?</b> di halaman depan untuk mengirim pemberitahuan ke Guru.',
+          title: 'Masuk dengan Scan QR Kartu Peserta atau NISN',
+          desc: 'Pindai <b>QR Code</b> pada Kartu Peserta menggunakan kamera HP agar langsung menuju alamat portal tanpa mengetik link. Masuk memakai <b>NISN</b> (termasuk yang berawalan angka <code>0</code>) dan kata sandi dari Guru — kamu bisa langsung masuk tanpa perlu mengganti kata sandi. Jika lupa kata sandi, hubungi Guru sekolahmu.',
           route: 'profil',
-          btnText: 'Profil & Sandi'
+          btnText: 'Profil Saya'
         },
         {
           num: 2,
-          category: 'Persiapan Ujian',
+          category: 'Pengumuman & Ujian',
           icon: 'file-edit',
-          title: 'Pilih Paket & Mulai Ujian TKA',
-          desc: 'Buka menu <b>Ujian TKA</b>. Klik <b>Mulai Ujian</b> dan masukkan 6 digit Token dari Guru (bila paket mewajibkan token).',
+          title: 'Cek Pengumuman Sekolah & Mulai Ujian TKA',
+          desc: 'Perhatikan kotak <b>Pengumuman Sekolah</b> di bagian paling atas Dashboard untuk info jadwal dari Guru. Lalu buka menu <b>Ujian TKA</b>, klik <b>Mulai Ujian</b>, dan masukkan 6 digit Token dari Guru (bila paket mewajibkan token).',
           route: 'ujian_siswa',
           btnText: 'Buka Ujian TKA'
         },
@@ -12333,17 +12580,17 @@
           num: 3,
           category: 'Pelaksanaan CBT',
           icon: 'clock',
-          title: 'Kerjakan Soal dengan Tenang',
-          desc: 'Jawaban otomatis tersimpan tiap berpindah soal maupun secara berkala. Gunakan tombol <b>Tandai Ragu-Ragu</b> dan panel navigasi nomor di kanan. Jangan berpindah tab browser saat ujian berlangsung.',
+          title: 'Kerjakan Soal CBT dengan Tenang',
+          desc: 'Jawaban otomatis tersimpan tiap berpindah soal maupun secara berkala. Gunakan tombol pengatur ukuran huruf untuk membaca teks panjang, tombol <b>Tandai Ragu-Ragu</b>, serta panel navigasi nomor di kanan. Jangan berpindah tab browser saat ujian berlangsung.',
           route: '',
           btnText: ''
         },
         {
           num: 4,
-          category: 'Hasil & Survei',
+          category: 'Nilai & Survei',
           icon: 'award',
-          title: 'Kerjakan Ulang & Lihat Hasil Nilai',
-          desc: 'Setelah klik <b>Selesai &amp; Kumpulkan</b>, jika Guru mengizinkan latihan ulang maka tombol <b>Kerjakan Ulang</b> akan tersedia. Cek riwayat nilai di menu <b>Hasil Nilai</b> dan isi <b>Survei Lingkungan &amp; Karakter</b>.',
+          title: 'Lihat Hasil Nilai & Isi Survei Lingkungan & Karakter',
+          desc: 'Setelah klik <b>Selesai &amp; Kumpulkan</b>, jika Guru mengizinkan latihan ulang maka tombol <b>Kerjakan Ulang</b> akan tersedia. Cek riwayat nilai di menu <b>Hasil Nilai</b>, serta lengkapi <b>Survei Lingkungan Belajar</b> dan <b>Survei Karakter</b> di masing-masing menu sidebar.',
           route: 'laporan',
           btnText: 'Lihat Hasil Nilai'
         }
@@ -12364,12 +12611,22 @@
       {
         idx: 1,
         q: '2. Apakah uji coba simulasi Guru atau Admin masuk ke database dan nilai siswa?',
-        a: 'Tidak. Mode uji coba Guru maupun Admin untuk soal TKA serta Survei Lingkungan &amp; Karakter bersifat <b>Non-DB</b>: tetap menghitung penskoran nilai &amp; pembahasan, namun tidak disimpan ke database.'
+        a: 'Tidak. Mode uji coba (<b>Mulai Uji Coba</b>) bagi Guru maupun Admin untuk soal TKA serta Survei Lingkungan &amp; Karakter bersifat <b>Non-DB</b>: tetap menghitung penskoran nilai &amp; pembahasan, namun tidak disimpan ke database.'
       },
       {
         idx: 2,
         q: '3. Apa yang dilakukan bila HP/laptop siswa mati atau terputus saat ujian?',
         a: 'Jawaban tersimpan lokal &amp; otomatis ke server. Siswa cukup login kembali lalu klik <b>Lanjutkan Ujian</b> (atau Guru klik <b>Reset Login</b> di Monitoring Ujian bila sesi terkunci).'
+      },
+      {
+        idx: 3,
+        q: '4. Bagaimana cara mencetak Kartu Peserta dengan QR Code dan kata sandi siswa?',
+        a: 'Buka menu <b>Siswa Sekolah &rarr; Cetak Kartu Peserta</b>. Pilih kelas, ukuran kertas <b>10 Kartu (Default)</b> atau <b>8 Kartu per lembar A4</b>, pastikan QR Code aktif, serta pilih penanda tangan opsional (Kepala Sekolah atau Guru beserta NIP). Untuk siswa lama yang sandinya tertulis <i>Belum tercatat</i>, klik tombol <b>Atur Sandi</b> (atau <b>Reset Sandi Massal per Kelas</b>) sekali agar kata sandinya otomatis tampil di tabel dan tercetak di kartu.'
+      },
+      {
+        idx: 4,
+        q: '5. Bagaimana cara melihat indikator Kisi-Kisi Pusmendik yang lemah untuk remedial?',
+        a: 'Buka menu <b>Rekap &amp; Grafik</b>, pilih paket ujiannya, lalu buka tab <b>2. Analisis Indikator Lemah</b> untuk melihat peta capaian resmi Pusmendik Kemendikdasmen (BSKAP No. 047/H/AN/2025) beserta saran tindak lanjutnya, dan tab <b>3. Butir Soal Tersulit</b> untuk melihat nomor soal yang paling banyak salah. Seluruh analisis bisa diunduh lewat <b>Unduh Excel (+ Analisis)</b> atau <b>PDF Analisis Indikator</b>.'
       }
     ];
 
