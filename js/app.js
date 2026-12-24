@@ -7979,6 +7979,233 @@
   // ============================================
   // HALAMAN 8: PUSAT LAPORAN, ANALISIS & EKSPOR EXCEL/PDF
   // ============================================
+  function buildTkaDiagnosticAnalysis(rows) {
+    var indMap = {};
+    var butirMap = {};
+    var submissionsWithDetail = 0;
+
+    (rows || []).forEach(function (r) {
+      var details = Array.isArray(r.detail_butir) ? r.detail_butir : [];
+      if (!details.length) return;
+      submissionsWithDetail++;
+      var mapel = String(r.mapel || 'TKA').trim();
+      var paketId = String(r.id_paket || r.nama_paket || 'PKT').trim();
+      var paketName = String(r.nama_paket || r.id_paket || '-').trim();
+      var stuName = String(r.nama_siswa || '').trim();
+
+      details.forEach(function (d, idxB) {
+        if (!d || typeof d !== 'object') return;
+        var noUrut = idxB + 1;
+        var topikRaw = String(d.topik_kd || '').trim();
+        var topik = topikRaw || ('Topik Umum (' + mapel + ')');
+        var isOk = (d.benar === true || String(d.benar).toUpperCase() === 'TRUE');
+        var soalId = String(d.id_soal || ('NO_' + noUrut)).trim();
+        var ansTxt = String(d.jawaban || '').trim();
+
+        var indKey = mapel + '||' + topik;
+        if (!indMap[indKey]) {
+          indMap[indKey] = {
+            topik: topik,
+            mapel: mapel,
+            soalSet: {},
+            benar: 0,
+            salah: 0,
+            total: 0,
+            salahSiswaSet: {}
+          };
+        }
+        var ind = indMap[indKey];
+        ind.soalSet[soalId] = true;
+        ind.total++;
+        if (isOk) {
+          ind.benar++;
+        } else {
+          ind.salah++;
+          if (stuName) ind.salahSiswaSet[stuName] = true;
+        }
+
+        var bKey = paketId + '||' + soalId;
+        if (!butirMap[bKey]) {
+          butirMap[bKey] = {
+            id_soal: soalId,
+            no_soal: noUrut,
+            topik_kd: topik,
+            nama_paket: paketName,
+            mapel: mapel,
+            kunci: String(d.kunci || '-'),
+            benar: 0,
+            salah: 0,
+            total: 0,
+            wrongCounts: {}
+          };
+        }
+        var b = butirMap[bKey];
+        b.total++;
+        if (isOk) {
+          b.benar++;
+        } else {
+          b.salah++;
+          var wKey = ansTxt || 'Tidak dijawab';
+          b.wrongCounts[wKey] = (b.wrongCounts[wKey] || 0) + 1;
+        }
+      });
+    });
+
+    var indikatorList = Object.keys(indMap).map(function (k) {
+      var x = indMap[k];
+      var pct = x.total > 0 ? Math.round((x.benar / x.total) * 1000) / 10 : 0;
+      var status, cls, saran;
+      if (pct < 60) {
+        status = 'Perlu Penguatan';
+        cls = 'bad';
+        saran = 'Prioritas remedial: ulangi konsep inti & beri latihan terbimbing.';
+      } else if (pct < 80) {
+        status = 'Perlu Latihan';
+        cls = 'warn';
+        saran = 'Beri latihan variasi soal & bahas kekeliruan yang sering muncul.';
+      } else {
+        status = 'Tuntas / Baik';
+        cls = 'ok';
+        saran = 'Sudah dikuasai dengan baik; lanjutkan pengayaan atau soal HOTS.';
+      }
+      return {
+        topik: x.topik,
+        mapel: x.mapel,
+        soalCount: Object.keys(x.soalSet).length,
+        benar: x.benar,
+        salah: x.salah,
+        total: x.total,
+        pct: pct,
+        status: status,
+        cls: cls,
+        saran: saran,
+        salahSiswaCount: Object.keys(x.salahSiswaSet).length
+      };
+    }).sort(function (a, b) {
+      if (a.pct !== b.pct) return a.pct - b.pct;
+      return b.salah - a.salah;
+    });
+
+    var butirList = Object.keys(butirMap).map(function (k) {
+      var b = butirMap[k];
+      var pct = b.total > 0 ? Math.round((b.benar / b.total) * 1000) / 10 : 0;
+      var level, cls;
+      if (pct < 35) {
+        level = 'Sangat Sukar';
+        cls = 'bad';
+      } else if (pct < 70) {
+        level = 'Sedang';
+        cls = 'warn';
+      } else {
+        level = 'Mudah';
+        cls = 'ok';
+      }
+      var topW = '';
+      var topCnt = 0;
+      Object.keys(b.wrongCounts).forEach(function (wk) {
+        if (b.wrongCounts[wk] > topCnt) {
+          topCnt = b.wrongCounts[wk];
+          topW = wk;
+        }
+      });
+      var topDistractor = topCnt > 0
+        ? (topW.length > 26 ? (topW.slice(0, 25) + '…') : topW) + ' (' + topCnt + 'x)'
+        : '-';
+      return {
+        id_soal: b.id_soal,
+        no_soal: b.no_soal,
+        topik_kd: b.topik_kd,
+        nama_paket: b.nama_paket,
+        mapel: b.mapel,
+        kunci: b.kunci,
+        benar: b.benar,
+        salah: b.salah,
+        total: b.total,
+        pct: pct,
+        level: level,
+        cls: cls,
+        topDistractor: topDistractor
+      };
+    }).sort(function (a, b) {
+      if (a.pct !== b.pct) return a.pct - b.pct;
+      return b.salah - a.salah;
+    });
+
+    var weakCount = 0;
+    var warnCount = 0;
+    var goodCount = 0;
+    indikatorList.forEach(function (it) {
+      if (it.cls === 'bad') weakCount++;
+      else if (it.cls === 'warn') warnCount++;
+      else goodCount++;
+    });
+
+    return {
+      totalSubmissions: (rows || []).length,
+      submissionsWithDetail: submissionsWithDetail,
+      indikatorList: indikatorList,
+      butirList: butirList,
+      weakCount: weakCount,
+      warnCount: warnCount,
+      goodCount: goodCount,
+      weakest: indikatorList.length ? indikatorList[0] : null,
+      strongest: indikatorList.length ? indikatorList[indikatorList.length - 1] : null
+    };
+  }
+
+  function openStudentWorkDetailModal(row) {
+    if (!row) return;
+    var details = Array.isArray(row.detail_butir) ? row.detail_butir : [];
+    var stuAna = buildTkaDiagnosticAnalysis([row]);
+    var indChipsHtml = stuAna.indikatorList.length
+      ? '<div class="lap-stu-ind-grid mb-16">' +
+          stuAna.indikatorList.map(function (it) {
+            return '<div class="lap-stu-ind-card is-' + it.cls + '">' +
+              '<div class="lap-stu-ind-head"><strong>' + esc(it.topik) + '</strong><span class="badge badge-' + it.cls + '">' + it.pct + '%</span></div>' +
+              '<div class="lap-prog-track"><div class="lap-prog-fill is-' + it.cls + '" style="width:' + Math.min(100, Math.max(0, it.pct)) + '%"></div></div>' +
+              '<div class="text-xs text-muted">Benar ' + it.benar + ' dari ' + it.total + ' soal • ' + esc(it.status) + '</div>' +
+            '</div>';
+          }).join('') +
+        '</div>'
+      : '';
+
+    var bodyHtml =
+      '<div class="lap-stu-meta mb-16">' +
+        '<div><strong>' + esc(row.nama_siswa) + '</strong> <span class="badge badge-draft">' + esc(row.kelas_rombel || '-') + '</span></div>' +
+        '<div class="text-sm text-muted">' + esc(row.nama_paket) + ' • ' + esc(row.mapel) + ' • Percobaan #' + esc(row.percobaan_ke || 1) + ' • Durasi ' + esc(fmtDurSec(row.durasi_detik)) + '</div>' +
+        '<div class="row" style="gap:8px;margin-top:8px;flex-wrap:wrap">' +
+          '<span class="badge badge-info">Skor: ' + esc(row.skor_akhir) + '</span>' +
+          '<span class="badge badge-ok">Benar: ' + esc(row.jumlah_benar) + '</span>' +
+          '<span class="badge badge-bad">Salah: ' + esc(row.jumlah_salah) + '</span>' +
+        '</div>' +
+      '</div>' +
+      (details.length
+        ? '<h4 style="margin:0 0 8px;font-size:13.5px">Ringkasan Penguasaan Indikator Siswa (Terlemah &rarr; Terkuat)</h4>' +
+          indChipsHtml +
+          '<h4 style="margin:0 0 8px;font-size:13.5px">Rincian Jawaban per Butir Soal (' + details.length + ' Butir)</h4>' +
+          '<div class="tbl-wrap"><table class="tbl"><thead><tr><th style="width:46px">No</th><th>Indikator / Topik</th><th>Jawaban Siswa</th><th>Kunci</th><th style="width:82px">Status</th></tr></thead><tbody>' +
+          details.map(function (d, idx) {
+            var isOk = (d.benar === true || String(d.benar).toUpperCase() === 'TRUE');
+            var ansTxt = String(d.jawaban || '').trim() || 'Tidak dijawab';
+            return '<tr>' +
+              '<td>' + (idx + 1) + '</td>' +
+              '<td>' + esc(d.topik_kd || 'Umum') + '</td>' +
+              '<td><code>' + esc(ansTxt) + '</code></td>' +
+              '<td><code>' + esc(d.kunci || '-') + '</code></td>' +
+              '<td><span class="badge ' + (isOk ? 'badge-ok' : 'badge-bad') + '">' + (isOk ? 'Benar' : 'Salah') + '</span></td>' +
+            '</tr>';
+          }).join('') +
+          '</tbody></table></div>'
+        : '<div class="empty-state"><p>Rincian jawaban per butir belum tersedia untuk sesi ujian ini.</p></div>');
+
+    openModal(
+      'Rincian Pekerjaan Siswa — ' + (row.nama_siswa || 'Peserta'),
+      bodyHtml,
+      '<button type="button" class="btn" onclick="document.getElementById(\'modalCloseBtn\').click()">Tutup</button>',
+      true
+    );
+  }
+
   function renderLaporanModule(c) {
     var hasil = state.boot.hasil || [];
     var user = state.boot.user;
@@ -7997,10 +8224,17 @@
     var isSuper = user.role === 'Super Admin';
     var pdfSchoolLabel = (user.nama_sekolah && user.id_sekolah !== 'PUSAT') ? user.nama_sekolah : getSettings().identitas_sekolah;
     var initSort = state.lapSort || 'terbaru';
+    var curTab = (state.subTab && state.subTab.laporan) || 'nilai';
+    if (['nilai', 'indikator', 'butir'].indexOf(curTab) === -1) curTab = 'nilai';
+
     c.innerHTML =
-      '<div class="card mb-20"><div class="row between">' +
-        '<div><h3 style="font-size:18px">Rekapitulasi, Analisis Butir &amp; Ekspor Nilai TKA</h3><p class="text-sm text-muted" style="margin:2px 0 0">' + (isSuper ? 'Data seluruh sekolah peserta, terpisah dari Survei Lingkungan Belajar.' : 'Rekap nilai resmi siswa ' + esc(user.nama_sekolah || 'sekolah Anda') + ' (uji coba simulasi Guru/Admin bersifat Non-DB dan tidak tercatat ke rekap).') + '</p></div>' +
-        '<div class="row"><button class="btn btn-success btn-sm" id="btnLapXls"><i data-lucide="file-spreadsheet"></i> Unduh Excel</button><button class="btn btn-navy btn-sm" id="btnLapPdf"><i data-lucide="file-text"></i> Unduh PDF</button></div>' +
+      '<div class="card mb-20"><div class="row between" style="gap:12px;flex-wrap:wrap">' +
+        '<div><h3 style="font-size:18px">Rekapitulasi, Analisis Indikator &amp; Ekspor Nilai TKA</h3><p class="text-sm text-muted" style="margin:2px 0 0">' + (isSuper ? 'Pantau capaian nilai, indikator yang lemah, dan butir soal tersulit di seluruh sekolah.' : 'Rekap nilai resmi &amp; analisis indikator kelemahan siswa ' + esc(user.nama_sekolah || 'sekolah Anda') + ' (uji coba simulasi Guru/Admin Non-DB tidak masuk ke rekap).') + '</p></div>' +
+        '<div class="row" style="gap:8px;flex-wrap:wrap">' +
+          '<button class="btn btn-success btn-sm" id="btnLapXls"><i data-lucide="file-spreadsheet"></i> Unduh Excel (+ Analisis)</button>' +
+          '<button class="btn btn-navy btn-sm" id="btnLapPdf"><i data-lucide="file-text"></i> PDF Rekap Nilai</button>' +
+          '<button class="btn btn-primary btn-sm" id="btnLapAnaPdf"><i data-lucide="bar-chart-2"></i> PDF Analisis Indikator</button>' +
+        '</div>' +
       '</div></div>' +
       '<div class="card mb-20">' +
         '<div class="row mb-16" style="gap:8px;flex-wrap:wrap">' +
@@ -8014,17 +8248,182 @@
           '</select>' +
           '<input class="input" id="lapSearch" placeholder="Cari nama siswa / kelas..." style="max-width:230px">' +
         '</div>' +
-        '<div style="height:220px;position:relative" class="mb-16"><canvas id="lapChart"></canvas></div>' +
-        '<div id="lapTableWrap"></div>' +
+        '<div class="seg-pills lap-subtabs mb-16" role="tablist" aria-label="Mode Rekap dan Analisis TKA">' +
+          '<button type="button" role="tab" class="seg-pill ' + (curTab === 'nilai' ? 'active' : '') + '" data-lap-tab="nilai"><i data-lucide="table-2"></i> 1. Rekap &amp; Grafik Nilai</button>' +
+          '<button type="button" role="tab" class="seg-pill ' + (curTab === 'indikator' ? 'active' : '') + '" data-lap-tab="indikator"><i data-lucide="target"></i> 2. Analisis Indikator Lemah <span class="lap-tab-badge" id="lapWeakBadge" style="display:none">0</span></button>' +
+          '<button type="button" role="tab" class="seg-pill ' + (curTab === 'butir' ? 'active' : '') + '" data-lap-tab="butir"><i data-lucide="list-ordered"></i> 3. Butir Soal Tersulit</button>' +
+        '</div>' +
+        '<div id="lapPanelNilai" style="display:' + (curTab === 'nilai' ? 'block' : 'none') + '">' +
+          '<div style="height:220px;position:relative" class="mb-16"><canvas id="lapChart"></canvas></div>' +
+          '<div id="lapTableWrap"></div>' +
+        '</div>' +
+        '<div id="lapPanelIndikator" style="display:' + (curTab === 'indikator' ? 'block' : 'none') + '"></div>' +
+        '<div id="lapPanelButir" style="display:' + (curTab === 'butir' ? 'block' : 'none') + '"></div>' +
       '</div>';
 
     var filtered = [];
+    var currentAnalysis = buildTkaDiagnosticAnalysis([]);
+
     function parseSubTs(iso) {
       if (!iso) return 0;
       var t = new Date(iso).getTime();
       return isNaN(t) ? 0 : t;
     }
+
+    function destroyLapCharts() {
+      if (state.chartInstances.lap) { try { state.chartInstances.lap.destroy(); } catch (e) {} delete state.chartInstances.lap; }
+      if (state.chartInstances.lapInd) { try { state.chartInstances.lapInd.destroy(); } catch (e) {} delete state.chartInstances.lapInd; }
+    }
+
+    function renderIndikatorPanel(ana) {
+      var host = document.getElementById('lapPanelIndikator');
+      if (!host) return;
+      if (!ana.indikatorList.length) {
+        host.innerHTML = '<div class="empty-state"><p>Belum ada data rincian butir soal untuk dianalisis sesuai filter saat ini. Setelah siswa menyelesaikan ujian TKA, analisis indikator lemah akan otomatis tampil di sini.</p></div>';
+        return;
+      }
+
+      var weakTop = ana.weakest;
+      var strongTop = ana.strongest;
+      var chartH = Math.max(220, Math.min(520, ana.indikatorList.length * 36 + 52));
+
+      host.innerHTML =
+        '<div class="lap-diag-kpi-grid mb-16">' +
+          '<div class="lap-diag-kpi is-bad">' +
+            '<div class="lap-diag-kpi-lbl">Perlu Penguatan (&lt;60%)</div>' +
+            '<div class="lap-diag-kpi-val">' + ana.weakCount + ' <small>indikator</small></div>' +
+            '<div class="lap-diag-kpi-sub">Cukup: ' + ana.warnCount + ' • Tuntas (&ge;80%): ' + ana.goodCount + ' • ' + ana.submissionsWithDetail + ' sesi</div>' +
+          '</div>' +
+          '<div class="lap-diag-kpi is-warn">' +
+            '<div class="lap-diag-kpi-lbl">Indikator Terlemah (Prioritas)</div>' +
+            '<div class="lap-diag-kpi-title">' + esc(weakTop ? weakTop.topik : '-') + '</div>' +
+            '<div class="lap-diag-kpi-sub">' + (weakTop ? ('Ketuntasan <b>' + weakTop.pct + '%</b> (' + weakTop.benar + '/' + weakTop.total + ' benar) • ' + esc(weakTop.mapel)) : '-') + '</div>' +
+          '</div>' +
+          '<div class="lap-diag-kpi is-ok">' +
+            '<div class="lap-diag-kpi-lbl">Indikator Terkuat</div>' +
+            '<div class="lap-diag-kpi-title">' + esc(strongTop ? strongTop.topik : '-') + '</div>' +
+            '<div class="lap-diag-kpi-sub">' + (strongTop ? ('Ketuntasan <b>' + strongTop.pct + '%</b> (' + strongTop.benar + '/' + strongTop.total + ' benar) • ' + esc(strongTop.mapel)) : '-') + '</div>' +
+          '</div>' +
+        '</div>' +
+        '<div class="lap-legend-strip mb-12">' +
+          '<span><i class="lap-dot is-bad"></i> &lt;60% Perlu Penguatan / Remedial</span>' +
+          '<span><i class="lap-dot is-warn"></i> 60–79% Perlu Latihan Tambahan</span>' +
+          '<span><i class="lap-dot is-ok"></i> &ge;80% Sudah Tuntas / Baik</span>' +
+        '</div>' +
+        '<div class="lap-ind-chart-wrap mb-16" style="height:' + chartH + 'px"><canvas id="lapIndChart"></canvas></div>' +
+        '<div class="tbl-wrap"><table class="tbl"><thead><tr><th style="width:44px">No</th><th>Indikator / Topik (KD)</th><th>Mapel</th><th style="width:74px">Butir</th><th style="width:94px">Benar/Total</th><th style="min-width:155px">Ketuntasan</th><th>Status</th><th>Saran Tindak Lanjut</th></tr></thead><tbody>' +
+          ana.indikatorList.map(function (it, idx) {
+            return '<tr>' +
+              '<td>' + (idx + 1) + '</td>' +
+              '<td><b>' + esc(it.topik) + '</b></td>' +
+              '<td><span class="badge badge-draft">' + esc(it.mapel) + '</span></td>' +
+              '<td>' + it.soalCount + ' soal</td>' +
+              '<td>' + it.benar + ' / ' + it.total + '</td>' +
+              '<td>' +
+                '<div class="lap-prog-cell">' +
+                  '<div class="lap-prog-track"><div class="lap-prog-fill is-' + it.cls + '" style="width:' + Math.min(100, Math.max(0, it.pct)) + '%"></div></div>' +
+                  '<strong class="lap-prog-pct is-' + it.cls + '">' + it.pct + '%</strong>' +
+                '</div>' +
+              '</td>' +
+              '<td><span class="badge badge-' + it.cls + '">' + esc(it.status) + '</span></td>' +
+              '<td class="text-sm">' + esc(it.saran) + '</td>' +
+            '</tr>';
+          }).join('') +
+        '</tbody></table></div>';
+
+      var indCanvas = document.getElementById('lapIndChart');
+      if (window.Chart && indCanvas) {
+        var isDark = document.documentElement.getAttribute('data-theme') === 'dark';
+        var tickCol = isDark ? '#CBD5E1' : '#334155';
+        var gridCol = isDark ? 'rgba(148,163,184,0.16)' : 'rgba(148,163,184,0.24)';
+        var fullLabels = ana.indikatorList.map(function (x) { return x.topik + ' (' + x.mapel + ')'; });
+        var shortLabels = ana.indikatorList.map(function (x) {
+          return x.topik.length > 36 ? (x.topik.slice(0, 35) + '…') : x.topik;
+        });
+        var barColors = ana.indikatorList.map(function (x) {
+          return x.cls === 'bad' ? '#DC2626' : (x.cls === 'warn' ? '#D97706' : '#16A34A');
+        });
+        state.chartInstances.lapInd = new window.Chart(indCanvas, {
+          type: 'bar',
+          data: {
+            labels: shortLabels,
+            datasets: [{
+              label: 'Persentase Jawaban Benar (%)',
+              data: ana.indikatorList.map(function (x) { return x.pct; }),
+              backgroundColor: barColors,
+              borderRadius: 6,
+              maxBarThickness: 24
+            }]
+          },
+          options: {
+            indexAxis: 'y',
+            responsive: true,
+            maintainAspectRatio: false,
+            plugins: {
+              legend: { display: false },
+              tooltip: {
+                callbacks: {
+                  title: function (items) {
+                    var i = items && items.length ? items[0].dataIndex : -1;
+                    return (i >= 0 && fullLabels[i]) ? fullLabels[i] : '';
+                  },
+                  label: function (ctx) {
+                    var it = ana.indikatorList[ctx.dataIndex];
+                    return it ? ('Ketuntasan: ' + it.pct + '% (' + it.benar + '/' + it.total + ' benar) — ' + it.status) : '';
+                  }
+                }
+              }
+            },
+            scales: {
+              x: {
+                beginAtZero: true,
+                max: 100,
+                ticks: { color: tickCol, callback: function (v) { return v + '%'; } },
+                grid: { color: gridCol }
+              },
+              y: {
+                ticks: { color: tickCol, font: { size: 11.5, weight: '600' } },
+                grid: { display: false }
+              }
+            }
+          }
+        });
+      }
+    }
+
+    function renderButirPanel(ana) {
+      var host = document.getElementById('lapPanelButir');
+      if (!host) return;
+      if (!ana.butirList.length) {
+        host.innerHTML = '<div class="empty-state"><p>Belum ada data butir soal untuk dianalisis sesuai filter saat ini.</p></div>';
+        return;
+      }
+      host.innerHTML =
+        '<div class="text-sm text-muted mb-12">Diurutkan dari <b>butir soal yang paling banyak dijawab salah</b> di posisi teratas. Gunakan kolom <b>Kesalahan Terbanyak</b> untuk membahas jebakan jawaban bersama siswa di kelas.</div>' +
+        '<div class="tbl-wrap"><table class="tbl"><thead><tr><th style="width:44px">No</th><th style="width:86px">Butir</th><th>Indikator / Topik (KD)</th><th>Paket Ujian</th><th style="width:82px">Benar/Salah</th><th style="min-width:140px">% Benar</th><th>Kesukaran</th><th>Kunci</th><th>Kesalahan Terbanyak</th></tr></thead><tbody>' +
+          ana.butirList.map(function (b, idx) {
+            return '<tr>' +
+              '<td>' + (idx + 1) + '</td>' +
+              '<td><b>No. ' + esc(b.no_soal || '-') + '</b><div class="text-xs text-muted"><code>' + esc(b.id_soal) + '</code></div></td>' +
+              '<td>' + esc(b.topik_kd) + '</td>' +
+              '<td class="text-sm">' + esc(b.nama_paket) + '</td>' +
+              '<td>' + b.benar + ' / ' + b.salah + '</td>' +
+              '<td>' +
+                '<div class="lap-prog-cell">' +
+                  '<div class="lap-prog-track"><div class="lap-prog-fill is-' + b.cls + '" style="width:' + Math.min(100, Math.max(0, b.pct)) + '%"></div></div>' +
+                  '<strong class="lap-prog-pct is-' + b.cls + '">' + b.pct + '%</strong>' +
+                '</div>' +
+              '</td>' +
+              '<td><span class="badge badge-' + b.cls + '">' + esc(b.level) + '</span></td>' +
+              '<td><code>' + esc(b.kunci) + '</code></td>' +
+              '<td class="text-sm">' + esc(b.topDistractor) + '</td>' +
+            '</tr>';
+          }).join('') +
+        '</tbody></table></div>';
+    }
+
     function drawLap() {
+      destroyLapCharts();
       var idSek = document.getElementById('lapSekSel') ? document.getElementById('lapSekSel').value : '';
       var idP = document.getElementById('lapPaketSel').value;
       var sortMode = (document.getElementById('lapSortSel') || {}).value || 'terbaru';
@@ -8058,42 +8457,106 @@
         return parseSubTs(b.waktu_submit) - parseSubTs(a.waktu_submit);
       });
 
-      var isRankDesc = sortMode === 'nilai_desc';
-      var showSekCol = isSuper && !idSek;
-      document.getElementById('lapTableWrap').innerHTML = filtered.length
-        ? '<div class="tbl-wrap"><table class="tbl"><thead><tr><th style="width:52px">' + (isRankDesc ? 'Rank' : 'No') + '</th><th>Nama Siswa</th>' + (showSekCol ? '<th>Sekolah</th>' : '') + '<th>Kelas</th><th>Paket Ujian</th><th>Mapel</th><th>Percobaan</th><th>Skor</th><th>Benar/Salah</th><th>Mulai – Selesai</th><th>Durasi</th></tr></thead><tbody>' +
-          filtered.map(function (r, idx) {
-            var noCell = isRankDesc
-              ? '<span class="badge ' + (idx === 0 ? 'badge-ok' : (idx < 3 ? 'badge-info' : 'badge-draft')) + '">#' + (idx + 1) + '</span>'
-              : String(idx + 1);
-            return '<tr><td>' + noCell + '</td><td><b>' + esc(r.nama_siswa) + '</b></td>' + (showSekCol ? '<td><span class="badge badge-draft">' + esc(r.nama_sekolah || '-') + '</span></td>' : '') + '<td>' + esc(r.kelas_rombel || '-') + '</td><td>' + esc(r.nama_paket) + '</td><td>' + esc(r.mapel) + '</td><td><span class="badge badge-info">#' + esc(r.percobaan_ke || 1) + '</span></td><td><b>' + esc(r.skor_akhir) + '</b></td><td>' + r.jumlah_benar + ' / ' + r.jumlah_salah + '</td><td>' + esc(fmtShortTime(r.waktu_mulai)) + ' &rarr; ' + esc(fmtShortTime(r.waktu_submit)) + '</td><td>' + esc(fmtDurSec(r.durasi_detik)) + '</td></tr>';
-          }).join('') + '</tbody></table></div>'
-        : '<div class="empty-state"><p>Belum ada hasil ujian sesuai filter.</p></div>';
+      currentAnalysis = buildTkaDiagnosticAnalysis(filtered);
 
-      if (window.Chart) {
-        if (state.chartInstances.lap) state.chartInstances.lap.destroy();
-        var chartLbl = sortMode === 'nilai_desc'
-          ? 'Skor TKA (Tertinggi → Terendah)'
-          : (sortMode === 'nilai_asc'
-            ? 'Skor TKA (Terendah → Tertinggi)'
-            : (sortMode === 'nama_asc' ? 'Skor TKA (Nama A → Z)' : 'Skor TKA (Terbaru Selesai)'));
-        state.chartInstances.lap = new window.Chart(document.getElementById('lapChart'), {
-          type: 'bar',
-          data: {
-            labels: filtered.slice(0, 15).map(function (x) { return x.nama_siswa; }),
-            datasets: [{ label: chartLbl, data: filtered.slice(0, 15).map(function (x) { return x.skor_akhir; }), backgroundColor: sortMode === 'nilai_asc' ? '#F59E0B' : '#2563EB', borderRadius: 6 }]
-          },
-          options: { responsive: true, maintainAspectRatio: false, scales: { y: { beginAtZero: true, max: 100 } } }
-        });
+      var weakBadge = document.getElementById('lapWeakBadge');
+      if (weakBadge) {
+        if (currentAnalysis.weakCount > 0) {
+          weakBadge.textContent = String(currentAnalysis.weakCount);
+          weakBadge.style.display = 'inline-flex';
+        } else {
+          weakBadge.style.display = 'none';
+        }
       }
+
+      var activeTab = (state.subTab && state.subTab.laporan) || 'nilai';
+      var pNilai = document.getElementById('lapPanelNilai');
+      var pInd = document.getElementById('lapPanelIndikator');
+      var pButir = document.getElementById('lapPanelButir');
+      if (pNilai) pNilai.style.display = activeTab === 'nilai' ? 'block' : 'none';
+      if (pInd) pInd.style.display = activeTab === 'indikator' ? 'block' : 'none';
+      if (pButir) pButir.style.display = activeTab === 'butir' ? 'block' : 'none';
+
+      var sortEl = document.getElementById('lapSortSel');
+      if (sortEl) sortEl.style.display = activeTab === 'nilai' ? '' : 'none';
+
+      if (activeTab === 'nilai') {
+        var isRankDesc = sortMode === 'nilai_desc';
+        var showSekCol = isSuper && !idSek;
+        var tblWrap = document.getElementById('lapTableWrap');
+        tblWrap.innerHTML = filtered.length
+          ? '<div class="tbl-wrap"><table class="tbl"><thead><tr><th style="width:52px">' + (isRankDesc ? 'Rank' : 'No') + '</th><th>Nama Siswa</th>' + (showSekCol ? '<th>Sekolah</th>' : '') + '<th>Kelas</th><th>Paket Ujian</th><th>Mapel</th><th>Percobaan</th><th>Skor</th><th>Benar/Salah</th><th>Mulai – Selesai</th><th>Durasi</th><th style="width:82px">Rincian</th></tr></thead><tbody>' +
+            filtered.map(function (r, idx) {
+              var noCell = isRankDesc
+                ? '<span class="badge ' + (idx === 0 ? 'badge-ok' : (idx < 3 ? 'badge-info' : 'badge-draft')) + '">#' + (idx + 1) + '</span>'
+                : String(idx + 1);
+              var hasDet = Array.isArray(r.detail_butir) && r.detail_butir.length > 0;
+              return '<tr><td>' + noCell + '</td><td><b>' + esc(r.nama_siswa) + '</b></td>' + (showSekCol ? '<td><span class="badge badge-draft">' + esc(r.nama_sekolah || '-') + '</span></td>' : '') + '<td>' + esc(r.kelas_rombel || '-') + '</td><td>' + esc(r.nama_paket) + '</td><td>' + esc(r.mapel) + '</td><td><span class="badge badge-info">#' + esc(r.percobaan_ke || 1) + '</span></td><td><b>' + esc(r.skor_akhir) + '</b></td><td>' + r.jumlah_benar + ' / ' + r.jumlah_salah + '</td><td>' + esc(fmtShortTime(r.waktu_mulai)) + ' &rarr; ' + esc(fmtShortTime(r.waktu_submit)) + '</td><td>' + esc(fmtDurSec(r.durasi_detik)) + '</td>' +
+                '<td><button type="button" class="btn btn-sm" data-lap-detail="' + idx + '"' + (hasDet ? '' : ' disabled title="Rincian butir belum tersedia"') + '>Detail</button></td></tr>';
+            }).join('') + '</tbody></table></div>'
+          : '<div class="empty-state"><p>Belum ada hasil ujian sesuai filter.</p></div>';
+
+        tblWrap.querySelectorAll('[data-lap-detail]').forEach(function (btn) {
+          btn.onclick = function () {
+            var rIdx = Number(btn.getAttribute('data-lap-detail'));
+            if (!isNaN(rIdx) && filtered[rIdx]) openStudentWorkDetailModal(filtered[rIdx]);
+          };
+        });
+
+        if (window.Chart) {
+          var chartLbl = sortMode === 'nilai_desc'
+            ? 'Skor TKA (Tertinggi → Terendah)'
+            : (sortMode === 'nilai_asc'
+              ? 'Skor TKA (Terendah → Tertinggi)'
+              : (sortMode === 'nama_asc' ? 'Skor TKA (Nama A → Z)' : 'Skor TKA (Terbaru Selesai)'));
+          state.chartInstances.lap = new window.Chart(document.getElementById('lapChart'), {
+            type: 'bar',
+            data: {
+              labels: filtered.slice(0, 15).map(function (x) { return x.nama_siswa; }),
+              datasets: [{ label: chartLbl, data: filtered.slice(0, 15).map(function (x) { return x.skor_akhir; }), backgroundColor: sortMode === 'nilai_asc' ? '#F59E0B' : '#2563EB', borderRadius: 6 }]
+            },
+            options: { responsive: true, maintainAspectRatio: false, scales: { y: { beginAtZero: true, max: 100 } } }
+          });
+        }
+      } else if (activeTab === 'indikator') {
+        renderIndikatorPanel(currentAnalysis);
+      } else {
+        renderButirPanel(currentAnalysis);
+      }
+      refreshIcons();
     }
+
+    c.querySelectorAll('[data-lap-tab]').forEach(function (tabBtn) {
+      tabBtn.onclick = function () {
+        var nextTab = tabBtn.getAttribute('data-lap-tab') || 'nilai';
+        state.subTab.laporan = nextTab;
+        c.querySelectorAll('[data-lap-tab]').forEach(function (b) {
+          b.classList.toggle('active', b === tabBtn);
+        });
+        drawLap();
+      };
+    });
 
     if (document.getElementById('lapSekSel')) document.getElementById('lapSekSel').onchange = drawLap;
     document.getElementById('lapPaketSel').onchange = drawLap;
     document.getElementById('lapSortSel').onchange = drawLap;
     document.getElementById('lapSearch').oninput = drawLap;
-    document.getElementById('btnLapXls').onclick = function () { ReportExporter.exportTkaResultsExcel(filtered, pdfSchoolLabel); };
+    document.getElementById('btnLapXls').onclick = function () { ReportExporter.exportTkaResultsExcel(filtered, pdfSchoolLabel, currentAnalysis); };
     document.getElementById('btnLapPdf').onclick = function () { ReportExporter.exportTkaResultsPdf(filtered, pdfSchoolLabel); };
+    document.getElementById('btnLapAnaPdf').onclick = function () {
+      if (!currentAnalysis.indikatorList.length) {
+        toast('Belum ada data rincian butir soal untuk diekspor.', 'warn');
+        return;
+      }
+      var selPkt = document.getElementById('lapPaketSel');
+      var pktLbl = (selPkt && selPkt.value && selPkt.selectedOptions && selPkt.selectedOptions[0])
+        ? selPkt.selectedOptions[0].textContent
+        : '';
+      ReportExporter.exportTkaAnalysisPdf(currentAnalysis, {
+        schoolName: pdfSchoolLabel,
+        paketLabel: pktLbl
+      });
+    };
     drawLap();
   }
 

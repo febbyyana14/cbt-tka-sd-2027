@@ -50,7 +50,8 @@ window.ReportExporter = (function () {
     return m + ' mnt ' + (s ? (s + ' dtk') : '');
   }
 
-  function exportTkaResultsExcel(results, schoolName) {
+  function exportTkaResultsExcel(results, schoolName, analysis) {
+    if (!window.XLSX) { alert('Pustaka Excel belum dimuat.'); return; }
     var rows = (results || []).map(function (r, idx) {
       return {
         No: idx + 1,
@@ -67,7 +68,149 @@ window.ReportExporter = (function () {
         Durasi_Pengerjaan: fmtDur(r.durasi_detik)
       };
     });
-    exportExcel('Rekap_Nilai_TKA_' + (schoolName || 'SD').replace(/\s+/g, '_') + '.xlsx', 'Rekap_Nilai_TKA', rows);
+    var wb = window.XLSX.utils.book_new();
+    var ws1 = window.XLSX.utils.json_to_sheet(rows.length ? rows : [{ Info: 'Belum ada data hasil ujian' }]);
+    window.XLSX.utils.book_append_sheet(wb, ws1, 'Rekap_Nilai_TKA');
+
+    if (analysis && Array.isArray(analysis.indikatorList) && analysis.indikatorList.length) {
+      var indRows = analysis.indikatorList.map(function (it, idx) {
+        return {
+          Urutan: idx + 1,
+          Indikator_Topik_KD: it.topik,
+          Mata_Pelajaran: it.mapel,
+          Jumlah_Butir_Soal: it.soalCount,
+          Jawaban_Benar: it.benar,
+          Jawaban_Salah: it.salah,
+          Total_Dijawab: it.total,
+          Ketuntasan_Persen: it.pct,
+          Kategori: it.status,
+          Saran_Tindak_Lanjut: it.saran
+        };
+      });
+      var ws2 = window.XLSX.utils.json_to_sheet(indRows);
+      window.XLSX.utils.book_append_sheet(wb, ws2, 'Analisis_Indikator_KD');
+    }
+
+    if (analysis && Array.isArray(analysis.butirList) && analysis.butirList.length) {
+      var butirRows = analysis.butirList.map(function (b, idx) {
+        return {
+          Urutan: idx + 1,
+          No_Soal: b.no_soal || '-',
+          Kode_Soal: b.id_soal || '-',
+          Paket_Ujian: b.nama_paket || '-',
+          Mata_Pelajaran: b.mapel || '-',
+          Indikator_Topik_KD: b.topik_kd || '-',
+          Jml_Benar: b.benar,
+          Jml_Salah: b.salah,
+          Persen_Benar: b.pct,
+          Tingkat_Kesukaran: b.level,
+          Kunci_Jawaban: b.kunci || '-',
+          Kesalahan_Terbanyak: b.topDistractor || '-'
+        };
+      });
+      var ws3 = window.XLSX.utils.json_to_sheet(butirRows);
+      window.XLSX.utils.book_append_sheet(wb, ws3, 'Analisis_Butir_Soal');
+    }
+
+    window.XLSX.writeFile(wb, 'Rekap_dan_Analisis_TKA_' + (schoolName || 'SD').replace(/\s+/g, '_') + '.xlsx');
+  }
+
+  function exportTkaAnalysisPdf(analysis, meta) {
+    if (!window.jspdf || !window.jspdf.jsPDF) { alert('Pustaka PDF belum dimuat.'); return; }
+    var ana = analysis || {};
+    var m = meta || {};
+    var inds = Array.isArray(ana.indikatorList) ? ana.indikatorList : [];
+    var butirs = Array.isArray(ana.butirList) ? ana.butirList : [];
+    var doc = new window.jspdf.jsPDF('p', 'mm', 'a4');
+
+    doc.setFontSize(13.5);
+    doc.setTextColor(15, 39, 92);
+    doc.text('Laporan Analisis Indikator & Butir Soal TKA SD 2027', 14, 17);
+
+    doc.setFontSize(9.5);
+    doc.setTextColor(71, 85, 105);
+    var sub1 = (m.schoolName || 'Sekolah Dasar') + (m.paketLabel ? (' • Paket: ' + m.paketLabel) : ' • Semua Paket');
+    doc.text(sub1, 14, 23);
+    doc.text('Jumlah Pengerjaan Dianalisis: ' + (ana.submissionsWithDetail || 0) + ' sesi • Dicetak: ' + new Date().toLocaleString('id-ID'), 14, 28.5);
+
+    var weakestTxt = ana.weakest ? (ana.weakest.topik + ' (' + ana.weakest.pct + '%)') : '-';
+    var strongestTxt = ana.strongest ? (ana.strongest.topik + ' (' + ana.strongest.pct + '%)') : '-';
+    doc.setFillColor(245, 248, 253);
+    doc.setDrawColor(191, 219, 254);
+    doc.roundedRect(14, 32, 182, 18, 2, 2, 'FD');
+    doc.setFontSize(8.8);
+    doc.setTextColor(15, 23, 42);
+    doc.text('Indikator Perlu Penguatan (<60%): ' + (ana.weakCount || 0) + '  |  Cukup (60-79%): ' + (ana.warnCount || 0) + '  |  Tuntas (>=80%): ' + (ana.goodCount || 0), 17, 38.2);
+    doc.setTextColor(185, 28, 28);
+    doc.text('Terlemah: ' + doc.splitTextToSize(weakestTxt, 172)[0], 17, 43.4);
+    doc.setTextColor(21, 128, 61);
+    doc.text('Terkuat: ' + doc.splitTextToSize(strongestTxt, 172)[0], 17, 48.0);
+
+    doc.setFontSize(10.5);
+    doc.setTextColor(15, 39, 92);
+    doc.text('1. Peringkat Ketuntasan per Indikator / Topik (Terlemah ke Terkuat)', 14, 57);
+
+    doc.autoTable({
+      startY: 60,
+      head: [['No', 'Indikator / Topik (KD)', 'Mapel', 'B / Total', '% Benar', 'Status', 'Saran Tindak Lanjut']],
+      body: inds.length ? inds.map(function (it, idx) {
+        return [
+          idx + 1,
+          it.topik,
+          it.mapel,
+          it.benar + ' / ' + it.total,
+          it.pct + '%',
+          it.status,
+          it.saran
+        ];
+      }) : [['-', 'Belum ada data rincian butir soal untuk dianalisis.', '-', '-', '-', '-', '-']],
+      styles: { fontSize: 7.8, cellPadding: 2.4 },
+      headStyles: { fillColor: [15, 39, 92], textColor: 255, fontStyle: 'bold' },
+      alternateRowStyles: { fillColor: [248, 250, 252] },
+      columnStyles: {
+        0: { cellWidth: 9 },
+        1: { cellWidth: 42 },
+        2: { cellWidth: 23 },
+        3: { cellWidth: 18 },
+        4: { cellWidth: 16 },
+        5: { cellWidth: 24 },
+        6: { cellWidth: 50 }
+      }
+    });
+
+    if (butirs.length) {
+      var nextY = (doc.lastAutoTable && doc.lastAutoTable.finalY ? doc.lastAutoTable.finalY : 120) + 10;
+      if (nextY > 245) {
+        doc.addPage();
+        nextY = 18;
+      }
+      doc.setFontSize(10.5);
+      doc.setTextColor(15, 39, 92);
+      doc.text('2. Daftar Butir Soal Paling Banyak Salah (Top 15 Tersulit)', 14, nextY);
+
+      doc.autoTable({
+        startY: nextY + 3,
+        head: [['No', 'Soal', 'Indikator / Topik', 'Paket', 'B / S', '% Benar', 'Kesukaran', 'Salah Terbanyak']],
+        body: butirs.slice(0, 15).map(function (b, idx) {
+          return [
+            idx + 1,
+            b.no_soal ? ('No. ' + b.no_soal) : (b.id_soal || '-'),
+            b.topik_kd || '-',
+            b.nama_paket || '-',
+            b.benar + ' / ' + b.salah,
+            b.pct + '%',
+            b.level,
+            b.topDistractor || '-'
+          ];
+        }),
+        styles: { fontSize: 7.6, cellPadding: 2.3 },
+        headStyles: { fillColor: [15, 39, 92], textColor: 255, fontStyle: 'bold' },
+        alternateRowStyles: { fillColor: [248, 250, 252] }
+      });
+    }
+
+    var safeName = String(m.schoolName || 'Sekolah').replace(/[^A-Za-z0-9]+/g, '_').slice(0, 28);
+    doc.save('Analisis_Indikator_TKA_' + safeName + '.pdf');
   }
 
   function exportTkaResultsPdf(results, schoolName) {
@@ -1073,6 +1216,7 @@ window.ReportExporter = (function () {
   return {
     exportTkaResultsExcel: exportTkaResultsExcel,
     exportTkaResultsPdf: exportTkaResultsPdf,
+    exportTkaAnalysisPdf: exportTkaAnalysisPdf,
     exportSurveyAnalyticsExcel: exportSurveyAnalyticsExcel,
     exportSurveyAnalyticsPdf: exportSurveyAnalyticsPdf,
     exportPaketSoalDocx: exportPaketSoalDocx,
