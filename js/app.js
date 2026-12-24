@@ -10311,7 +10311,11 @@
                   '<button type="button" class="btn btn-sm" data-pw-copy="' + esc(stuPassRaw) + '" style="height:26px;padding:0 6px" title="Salin kata sandi" aria-label="Salin kata sandi"><i data-lucide="copy" style="width:13px;height:13px"></i></button>' +
                 '</div>';
             } else {
-              passCellHtml = '<span class="text-xs text-muted" title="Edit atau reset sandi siswa ini sekali agar tersimpan dan tampil di tabel serta kartu peserta">Belum tercatat</span>';
+              passCellHtml =
+                '<div class="row" style="gap:6px;flex-wrap:nowrap;align-items:center">' +
+                  '<span class="text-xs text-muted" title="Simpan ulang sandi siswa ini sekali agar tersimpan dan tampil di tabel serta kartu peserta">Belum tercatat</span>' +
+                  (!disableManage ? '<button type="button" class="btn btn-sm" data-u-setpw="' + esc(u.id_user) + '" style="height:24px;padding:0 7px;font-size:11.5px">Atur Sandi</button>' : '') +
+                '</div>';
             }
 
             return '<tr>' +
@@ -10383,6 +10387,19 @@
         b.onclick = function () {
           closeActiveUsrMenu();
           openUserModal(users.find(function (x) { return x.id_user === b.getAttribute('data-u-edit'); }), isGuruMode);
+        };
+      });
+      wrap.querySelectorAll('[data-u-setpw]').forEach(function (b) {
+        b.onclick = function () {
+          closeActiveUsrMenu();
+          var targetStu = users.find(function (x) { return x.id_user === b.getAttribute('data-u-setpw'); });
+          if (!targetStu) return;
+          openUserModal(targetStu, isGuruMode);
+          var pwInp = document.getElementById('ufPass');
+          if (pwInp) {
+            pwInp.focus();
+            pwInp.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          }
         };
       });
       wrap.querySelectorAll('[data-u-menu]').forEach(function (b) {
@@ -10850,7 +10867,7 @@
     openModal(
       'Cetak / Unduh Kartu Peserta Ujian Massal',
       '<div class="badge badge-info mb-12" style="padding:10px 14px;border-radius:10px;white-space:normal;display:flex">' +
-        'Buat kartu peserta ujian siap potong (<b>10 atau 8 kartu per lembar A4</b>) untuk seluruh siswa atau per kelas sekaligus tanpa mengetik satu per satu.' +
+        'Buat kartu peserta ujian siap potong untuk seluruh siswa atau per kelas sekaligus tanpa mengetik satu per satu.' +
       '</div>' +
       '<div class="stack" style="gap:10px">' +
         (!isGuruMode
