@@ -526,6 +526,401 @@ window.ReportExporter = (function () {
     return true;
   }
 
+  function resolveKartuPasswordText(stu, opts) {
+    var o = opts || {};
+    var mode = o.passwordMode || 'individual';
+    if (mode === 'individual') {
+      var p = stu.sandi_kartu || stu.oneTimeTempPassword || stu.temp_password || stu.password || '';
+      return String(p).trim() || '________________';
+    }
+    if (mode === 'uniform') {
+      return String(o.uniformPassword || '').trim() || '________________';
+    }
+    if (mode === 'note') {
+      return 'Sesuai sandi dari Guru';
+    }
+    return '________________';
+  }
+
+  function makeQrDataUrl(text, sizePx) {
+    var val = String(text || '').trim();
+    if (!val || typeof window.qrcode !== 'function') return '';
+    try {
+      var qr = window.qrcode(0, 'M');
+      qr.addData(val);
+      qr.make();
+      var count = qr.getModuleCount();
+      var quiet = 2;
+      var total = count + quiet * 2;
+      var px = sizePx || 180;
+      var cell = Math.max(2, Math.floor(px / total));
+      var dim = total * cell;
+      var cv = document.createElement('canvas');
+      cv.width = dim;
+      cv.height = dim;
+      var c2 = cv.getContext('2d');
+      c2.fillStyle = '#FFFFFF';
+      c2.fillRect(0, 0, dim, dim);
+      c2.fillStyle = '#0F172A';
+      for (var r = 0; r < count; r++) {
+        for (var col = 0; col < count; col++) {
+          if (qr.isDark(r, col)) {
+            c2.fillRect((col + quiet) * cell, (r + quiet) * cell, cell, cell);
+          }
+        }
+      }
+      return cv.toDataURL('image/png');
+    } catch (e) {
+      return '';
+    }
+  }
+
+  function resolveKartuSigner(o) {
+    var role = String((o && o.signerRole) || '').trim();
+    if (!role && o && o.includeSign) role = 'Proktor / Wali Kelas';
+    return {
+      role: role,
+      name: String((o && o.signerName) || '').trim(),
+      nip: String((o && o.signerNip) || '').trim()
+    };
+  }
+
+  function exportKartuPesertaPdf(students, options) {
+    if (!window.jspdf || !window.jspdf.jsPDF) { alert('Pustaka PDF belum dimuat.'); return false; }
+    var list = Array.isArray(students) ? students : [];
+    if (!list.length) return false;
+
+    var o = options || {};
+    var schoolName = String(o.schoolName || 'Sekolah Dasar').trim();
+    var examTitle = String(o.examTitle || 'KARTU PESERTA UJIAN CBT TKA SD 2027').trim().toUpperCase();
+    var tahunAjaran = String(o.tahunAjaran || '').trim();
+    var ruangSesi = String(o.ruangSesi || '').trim();
+    var portalUrl = String(o.portalUrl || '').trim();
+    var showQr = o.showQr !== false && !!portalUrl;
+    var qrDataUrl = showQr ? makeQrDataUrl(portalUrl, 200) : '';
+    var signer = resolveKartuSigner(o);
+    var hasSigner = !!signer.role;
+
+    var doc = new window.jspdf.jsPDF('p', 'mm', 'a4');
+    var marginX = 10;
+    var marginY = 10;
+    var gapX = 6;
+    var gapY = 6;
+    var cardW = 92;
+    var cardH = 88;
+    var perPage = 6;
+
+    list.forEach(function (stu, idx) {
+      if (idx > 0 && idx % perPage === 0) doc.addPage();
+      var slot = idx % perPage;
+      var col = slot % 2;
+      var row = Math.floor(slot / 2);
+      var x = marginX + col * (cardW + gapX);
+      var y = marginY + row * (cardH + gapY);
+
+      // Bingkai kartu garis putus-putus (siap potong)
+      doc.setFillColor(255, 255, 255);
+      doc.setDrawColor(148, 163, 184);
+      doc.setLineWidth(0.35);
+      if (typeof doc.setLineDashPattern === 'function') doc.setLineDashPattern([2, 1.5], 0);
+      doc.rect(x, y, cardW, cardH, 'FD');
+      if (typeof doc.setLineDashPattern === 'function') doc.setLineDashPattern([], 0);
+
+      // Header Navy Kop Kartu
+      doc.setFillColor(15, 39, 92);
+      doc.rect(x, y, cardW, 16, 'F');
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(8.2);
+      doc.setTextColor(255, 255, 255);
+      var titleLines = doc.splitTextToSize(examTitle, cardW - 18);
+      doc.text(titleLines[0] || examTitle, x + cardW / 2, y + 6.4, { align: 'center' });
+
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(7.1);
+      doc.setTextColor(191, 219, 254);
+      var subKop = schoolName + (tahunAjaran ? (' • TA ' + tahunAjaran) : '');
+      var subLines = doc.splitTextToSize(subKop, cardW - 10);
+      doc.text(subLines[0] || subKop, x + cardW / 2, y + 12.2, { align: 'center' });
+
+      // Nomor urut kecil di pojok kanan atas
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(6.6);
+      doc.setTextColor(147, 197, 253);
+      doc.text('#' + (idx + 1), x + cardW - 3.5, y + 4.4, { align: 'right' });
+
+      // Isi Data Peserta
+      var curY = y + 21.5;
+      var lblX = x + 4.5;
+      var colonX = x + 28.5;
+      var valX = x + 31;
+      var valMaxW = cardW - 34.5;
+
+      function drawField(label, val, optsF) {
+        var f = optsF || {};
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(7.8);
+        doc.setTextColor(71, 85, 105);
+        doc.text(label, lblX, curY);
+        doc.text(':', colonX, curY);
+
+        doc.setFont(f.mono ? 'courier' : 'helvetica', f.bold ? 'bold' : 'normal');
+        doc.setFontSize(f.size || 8.4);
+        if (f.color) doc.setTextColor(f.color[0], f.color[1], f.color[2]);
+        else doc.setTextColor(15, 23, 42);
+        var wrapped = doc.splitTextToSize(String(val || '-'), valMaxW);
+        var maxLines = f.maxLines || 1;
+        for (var li = 0; li < Math.min(maxLines, wrapped.length); li++) {
+          doc.text(wrapped[li], valX, curY + li * 3.9);
+        }
+        curY += (Math.min(maxLines, wrapped.length) > 1 ? 8.8 : 5.6);
+      }
+
+      drawField('Nama Peserta', stu.nama_lengkap || '-', { bold: true, size: 8.6, maxLines: 2 });
+      drawField('Kelas / Rombel', stu.kelas_rombel || '-', { bold: true, size: 8.2 });
+      if (ruangSesi) drawField('Ruang / Sesi', ruangSesi, { bold: false, size: 8.0 });
+
+      // Kotak Kredensial Login
+      var boxY = curY - 1.5;
+      var boxH = 15.5;
+      doc.setFillColor(245, 248, 253);
+      doc.setDrawColor(191, 219, 254);
+      doc.setLineWidth(0.3);
+      doc.roundedRect(x + 4, boxY, cardW - 8, boxH, 2, 2, 'FD');
+
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(7.5);
+      doc.setTextColor(71, 85, 105);
+      doc.text('Username / NISN', x + 6.5, boxY + 5.5);
+      doc.text(':', x + 31.5, boxY + 5.5);
+      doc.setFont('courier', 'bold');
+      doc.setFontSize(9.4);
+      doc.setTextColor(29, 78, 216);
+      doc.text(String(stu.username_nisn || '-'), x + 34, boxY + 5.5);
+
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(7.5);
+      doc.setTextColor(71, 85, 105);
+      doc.text('Kata Sandi', x + 6.5, boxY + 12.0);
+      doc.text(':', x + 31.5, boxY + 12.0);
+      var passTxt = resolveKartuPasswordText(stu, o);
+      var isNotePass = (o.passwordMode === 'note');
+      doc.setFont(isNotePass ? 'helvetica' : 'courier', isNotePass ? 'italic' : 'bold');
+      doc.setFontSize(isNotePass ? 7.8 : 9.4);
+      doc.setTextColor(15, 23, 42);
+      doc.text(doc.splitTextToSize(passTxt, cardW - 40)[0] || passTxt, x + 34, boxY + 12.0);
+
+      // Area Bawah: Kiri = QR Code + Link Portal, Kanan = Penanda Tangan (Opsional)
+      var bottomTopY = Math.max(boxY + boxH + 3.2, y + 60.0);
+      if (qrDataUrl) {
+        var qrSize = 18.5;
+        var qrY = Math.min(bottomTopY, y + cardH - qrSize - 7.5);
+        doc.setDrawColor(203, 213, 225);
+        doc.setLineWidth(0.25);
+        doc.rect(x + 4.3, qrY - 0.3, qrSize + 0.6, qrSize + 0.6, 'S');
+        doc.addImage(qrDataUrl, 'PNG', x + 4.6, qrY, qrSize, qrSize);
+
+        var qrTxtX = x + 24.8;
+        var qrTxtW = hasSigner ? 24.5 : (cardW - 29.5);
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(6.4);
+        doc.setTextColor(15, 39, 92);
+        doc.text('Scan QR Masuk:', qrTxtX, qrY + 3.6);
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(5.7);
+        doc.setTextColor(37, 99, 235);
+        var urlWrapped = doc.splitTextToSize(portalUrl, qrTxtW);
+        for (var ui = 0; ui < Math.min(3, urlWrapped.length); ui++) {
+          doc.text(urlWrapped[ui], qrTxtX, qrY + 7.2 + ui * 3.0);
+        }
+        doc.setFont('helvetica', 'italic');
+        doc.setFontSize(5.9);
+        doc.setTextColor(100, 116, 139);
+        doc.text('Bawa kartu ini saat ujian.', x + 4.5, y + cardH - 3.2);
+      } else {
+        if (portalUrl) {
+          doc.setFont('helvetica', 'normal');
+          doc.setFontSize(6.4);
+          doc.setTextColor(37, 99, 235);
+          var urlMaxW = hasSigner ? 44 : (cardW - 9);
+          var pLines = doc.splitTextToSize('Portal: ' + portalUrl, urlMaxW);
+          for (var pi = 0; pi < Math.min(2, pLines.length); pi++) {
+            doc.text(pLines[pi], x + 4.5, bottomTopY + 3.2 + pi * 3.3);
+          }
+        }
+        doc.setFont('helvetica', 'italic');
+        doc.setFontSize(6.2);
+        doc.setTextColor(100, 116, 139);
+        doc.text('Simpan & bawa kartu ini saat ujian.', x + 4.5, y + cardH - 3.4);
+      }
+
+      if (hasSigner) {
+        var sigCx = x + cardW - 20.5;
+        var sigMaxW = 36;
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(6.6);
+        doc.setTextColor(51, 65, 85);
+        doc.text(doc.splitTextToSize(signer.role, sigMaxW)[0] || signer.role, sigCx, y + 63.0, { align: 'center' });
+
+        if (signer.name) {
+          doc.setFont('helvetica', 'bold');
+          doc.setFontSize(6.7);
+          doc.setTextColor(15, 23, 42);
+          var sNameLine = doc.splitTextToSize(signer.name, sigMaxW)[0] || signer.name;
+          doc.text(sNameLine, sigCx, y + 78.6, { align: 'center' });
+          doc.setDrawColor(148, 163, 184);
+          doc.setLineWidth(0.25);
+          doc.line(sigCx - 16, y + 79.8, sigCx + 16, y + 79.8);
+        } else {
+          doc.setDrawColor(148, 163, 184);
+          doc.setLineWidth(0.25);
+          doc.line(sigCx - 16, y + 79.2, sigCx + 16, y + 79.2);
+        }
+
+        if (signer.nip) {
+          doc.setFont('helvetica', 'normal');
+          doc.setFontSize(5.9);
+          doc.setTextColor(71, 85, 105);
+          doc.text(doc.splitTextToSize('NIP. ' + signer.nip, sigMaxW)[0] || ('NIP. ' + signer.nip), sigCx, y + 83.6, { align: 'center' });
+        }
+      }
+    });
+
+    var safeKls = String(o.kelasLabel || 'Semua_Kelas').replace(/[^A-Za-z0-9]+/g, '_');
+    var safeSek = schoolName.replace(/[^A-Za-z0-9]+/g, '_').slice(0, 28);
+    doc.save('Kartu_Peserta_Ujian_' + safeKls + '_' + safeSek + '.pdf');
+    return true;
+  }
+
+  function openPrintKartuPeserta(students, options) {
+    var list = Array.isArray(students) ? students : [];
+    if (!list.length) return false;
+    var win = window.open('', '_blank');
+    if (!win) return false;
+
+    var o = options || {};
+    var schoolName = String(o.schoolName || 'Sekolah Dasar').trim();
+    var examTitle = String(o.examTitle || 'KARTU PESERTA UJIAN CBT TKA SD 2027').trim().toUpperCase();
+    var tahunAjaran = String(o.tahunAjaran || '').trim();
+    var ruangSesi = String(o.ruangSesi || '').trim();
+    var portalUrl = String(o.portalUrl || '').trim();
+    var showQr = o.showQr !== false && !!portalUrl;
+    var qrDataUrl = showQr ? makeQrDataUrl(portalUrl, 200) : '';
+    var logoUrl = String(o.logoUrl || '').trim();
+    var signer = resolveKartuSigner(o);
+    var hasSigner = !!signer.role;
+
+    var perPage = 6;
+    var pages = [];
+    for (var i = 0; i < list.length; i += perPage) {
+      pages.push(list.slice(i, i + perPage));
+    }
+
+    var pagesHtml = pages.map(function (pageItems, pIdx) {
+      var cardsHtml = pageItems.map(function (stu, j) {
+        var noUrut = pIdx * perPage + j + 1;
+        var passTxt = resolveKartuPasswordText(stu, o);
+        var isNotePass = (o.passwordMode === 'note');
+        var qrBlockHtml = qrDataUrl
+          ? '<div class="kp-qr-wrap">' +
+              '<img class="kp-qr" src="' + qrDataUrl + '" alt="QR Portal">' +
+              '<div class="kp-qr-meta">' +
+                '<div class="kp-qr-lbl">Scan QR Masuk:</div>' +
+                '<div class="kp-portal">' + escHtmlSafe(portalUrl) + '</div>' +
+                '<div class="kp-note">Bawa kartu saat ujian.</div>' +
+              '</div>' +
+            '</div>'
+          : '<div class="kp-left-plain">' +
+              (portalUrl ? '<div class="kp-portal">Portal: ' + escHtmlSafe(portalUrl) + '</div>' : '') +
+              '<div class="kp-note">Bawa kartu ini saat ujian berlangsung.</div>' +
+            '</div>';
+
+        var signerBlockHtml = hasSigner
+          ? '<div class="kp-sign">' +
+              '<div class="kp-sign-role">' + escHtmlSafe(signer.role) + '</div>' +
+              '<div class="kp-sign-space"></div>' +
+              (signer.name
+                ? '<div class="kp-sign-name">' + escHtmlSafe(signer.name) + '</div>'
+                : '<div class="kp-sign-line"></div>') +
+              (signer.nip ? '<div class="kp-sign-nip">NIP. ' + escHtmlSafe(signer.nip) + '</div>' : '') +
+            '</div>'
+          : '';
+
+        return '<div class="kp-card">' +
+          '<div class="kp-head">' +
+            (logoUrl ? '<img class="kp-logo" src="' + escHtmlSafe(logoUrl) + '" alt="Logo">' : '<div class="kp-logo-ph">TKA</div>') +
+            '<div class="kp-kop">' +
+              '<div class="kp-title">' + escHtmlSafe(examTitle) + '</div>' +
+              '<div class="kp-school">' + escHtmlSafe(schoolName) + (tahunAjaran ? (' • TA ' + escHtmlSafe(tahunAjaran)) : '') + '</div>' +
+            '</div>' +
+            '<div class="kp-no">#' + noUrut + '</div>' +
+          '</div>' +
+          '<div class="kp-body">' +
+            '<table class="kp-info">' +
+              '<tr><td class="k">Nama Peserta</td><td class="c">:</td><td class="v"><b>' + escHtmlSafe(stu.nama_lengkap || '-') + '</b></td></tr>' +
+              '<tr><td class="k">Kelas / Rombel</td><td class="c">:</td><td class="v">' + escHtmlSafe(stu.kelas_rombel || '-') + '</td></tr>' +
+              (ruangSesi ? '<tr><td class="k">Ruang / Sesi</td><td class="c">:</td><td class="v">' + escHtmlSafe(ruangSesi) + '</td></tr>' : '') +
+            '</table>' +
+            '<div class="kp-cred">' +
+              '<div class="kp-cred-row"><span>Username / NISN</span><code>' + escHtmlSafe(stu.username_nisn || '-') + '</code></div>' +
+              '<div class="kp-cred-row"><span>Kata Sandi</span><code class="' + (isNotePass ? 'is-note' : 'is-pass') + '">' + escHtmlSafe(passTxt) + '</code></div>' +
+            '</div>' +
+          '</div>' +
+          '<div class="kp-foot">' + qrBlockHtml + signerBlockHtml + '</div>' +
+        '</div>';
+      }).join('');
+      return '<div class="sheet-page">' + cardsHtml + '</div>';
+    }).join('');
+
+    win.document.write(
+      '<!DOCTYPE html><html lang="id"><head><meta charset="UTF-8"><title>Kartu Peserta Ujian — ' + escHtmlSafe(schoolName) + '</title>' +
+      '<style>' +
+        '@page{size:A4 portrait;margin:8mm}' +
+        '*{box-sizing:border-box}' +
+        'body{font-family:Inter,Segoe UI,Arial,sans-serif;color:#0F172A;margin:0;padding:16px;background:#F1F5F9}' +
+        '.toolbar{position:sticky;top:0;z-index:10;background:#0F275C;color:#fff;padding:10px 16px;border-radius:10px;display:flex;justify-content:space-between;align-items:center;margin:0 auto 16px;max-width:210mm;gap:10px;flex-wrap:wrap}' +
+        '.toolbar button{border:0;border-radius:8px;padding:8px 14px;font-weight:700;cursor:pointer;font-size:13px}' +
+        '.btn-print{background:#2563EB;color:#fff}.btn-close{background:rgba(255,255,255,.18);color:#fff}' +
+        '.sheet-page{width:194mm;min-height:276mm;margin:0 auto 16px;background:#fff;padding:4mm;display:grid;grid-template-columns:repeat(2,1fr);grid-auto-rows:86mm;gap:5mm;box-shadow:0 4px 18px rgba(15,23,42,.08);page-break-after:always;break-after:page}' +
+        '.sheet-page:last-child{page-break-after:auto;break-after:auto}' +
+        '.kp-card{border:1.5px dashed #94A3B8;border-radius:8px;overflow:hidden;display:flex;flex-direction:column;background:#fff;page-break-inside:avoid;break-inside:avoid}' +
+        '.kp-head{background:#0F275C;color:#fff;padding:6px 10px;display:flex;align-items:center;gap:8px}' +
+        '.kp-logo{width:27px;height:27px;border-radius:6px;object-fit:contain;background:#fff;padding:2px;flex-shrink:0}' +
+        '.kp-logo-ph{width:27px;height:27px;border-radius:6px;background:#2563EB;color:#fff;display:grid;place-items:center;font-weight:800;font-size:10px;flex-shrink:0}' +
+        '.kp-kop{flex:1;min-width:0}.kp-title{font-size:10px;font-weight:800;line-height:1.2;letter-spacing:.02em}.kp-school{font-size:9px;color:#BFDBFE;margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}' +
+        '.kp-no{font-size:9px;font-weight:700;color:#93C5FD;align-self:flex-start}' +
+        '.kp-body{padding:7px 10px 5px;flex:1;display:flex;flex-direction:column;gap:6px}' +
+        '.kp-info{width:100%;border-collapse:collapse;font-size:10.5px}.kp-info td{padding:1.5px 0;vertical-align:top}.kp-info td.k{width:80px;color:#475569}.kp-info td.c{width:10px;color:#475569}.kp-info td.v{color:#0F172A}' +
+        '.kp-cred{background:#F5F8FD;border:1px solid #BFDBFE;border-radius:6px;padding:6px 9px;display:grid;gap:4px}' +
+        '.kp-cred-row{display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:10px;color:#475569}' +
+        '.kp-cred-row code{font-family:Consolas,monospace;font-size:12px;font-weight:800;color:#1D4ED8;letter-spacing:.03em}' +
+        '.kp-cred-row code.is-pass{color:#0F172A}.kp-cred-row code.is-note{font-family:inherit;font-size:10px;font-weight:600;font-style:italic;color:#334155}' +
+        '.kp-foot{padding:6px 10px 7px;border-top:1px solid #E2E8F0;display:flex;justify-content:space-between;align-items:flex-end;gap:8px;min-height:24mm}' +
+        '.kp-qr-wrap{display:flex;align-items:center;gap:7px;flex:1;min-width:0}' +
+        '.kp-qr{width:18mm;height:18mm;border:1px solid #CBD5E1;border-radius:4px;padding:1.5px;background:#fff;flex-shrink:0}' +
+        '.kp-qr-meta{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}' +
+        '.kp-qr-lbl{font-size:8.5px;font-weight:800;color:#0F275C}' +
+        '.kp-left-plain{flex:1;min-width:0;display:flex;flex-direction:column;gap:3px}' +
+        '.kp-portal{font-size:8px;color:#2563EB;word-break:break-all;line-height:1.25}' +
+        '.kp-note{font-size:8px;color:#64748B;font-style:italic}' +
+        '.kp-sign{text-align:center;min-width:34mm;max-width:39mm;flex-shrink:0}' +
+        '.kp-sign-role{font-size:8.5px;color:#334155;font-weight:600}' +
+        '.kp-sign-space{height:10mm}' +
+        '.kp-sign-name{font-size:8.8px;font-weight:800;color:#0F172A;border-bottom:1px solid #64748B;padding-bottom:1px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}' +
+        '.kp-sign-line{margin-top:2px;border-bottom:1px solid #64748B}' +
+        '.kp-sign-nip{font-size:7.6px;color:#475569;margin-top:1.5px}' +
+        '@media print{body{background:#fff;padding:0}.toolbar{display:none!important}.sheet-page{box-shadow:none;margin:0;padding:0;width:100%;min-height:auto}}' +
+      '</style></head><body>' +
+        '<div class="toolbar">' +
+          '<span><b>Lembar Cetak Kartu Peserta Ujian</b> • ' + list.length + ' siswa (' + pages.length + ' halaman A4, 6 kartu/lembar)</span>' +
+          '<div style="display:flex;gap:8px"><button class="btn-print" onclick="window.print()">Cetak / Simpan PDF</button><button class="btn-close" onclick="window.close()">Tutup</button></div>' +
+        '</div>' +
+        pagesHtml +
+      '</body></html>'
+    );
+    win.document.close();
+    return true;
+  }
+
   return {
     exportTkaResultsExcel: exportTkaResultsExcel,
     exportTkaResultsPdf: exportTkaResultsPdf,
@@ -534,6 +929,9 @@ window.ReportExporter = (function () {
     exportPaketSoalDocx: exportPaketSoalDocx,
     openPrintPaketSoal: openPrintPaketSoal,
     exportPasswordSlipsPdf: exportPasswordSlipsPdf,
+    exportKartuPesertaPdf: exportKartuPesertaPdf,
+    openPrintKartuPeserta: openPrintKartuPeserta,
+    makeQrDataUrl: makeQrDataUrl,
     downloadJson: downloadJson
   };
 })();

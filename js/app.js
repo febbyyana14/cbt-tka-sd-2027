@@ -27,6 +27,7 @@
       dashChart: 'paket'
     },
     proktorFilterSekolah: '',
+    lapSort: 'terbaru',
     proktorFilter: {
       q: '',
       kelas: '',
@@ -488,6 +489,7 @@
     state.userLogsCache = null;
     state.userFilter = { sek: '', role: '', status: '', q: '' };
     state.proktorFilterSekolah = '';
+    state.lapSort = 'terbaru';
     state.proktorFilter = { q: '', kelas: '', status: '' };
     state.paketUI = {
       mapelTab: 'Bahasa Indonesia',
@@ -1521,6 +1523,7 @@
     }
     if (role === 'Guru') {
       items.push({ id: 'kelola_siswa', label: 'Siswa Sekolah', icon: 'users', group: 'Ujian & Evaluasi' });
+      items.push({ id: 'pengumuman_guru', label: 'Pengumuman Sekolah', icon: 'megaphone', group: 'Ujian & Evaluasi' });
     }
     if (role === 'Super Admin' || role === 'Guru') {
       items.push({ id: 'proktor', label: 'Monitoring Ujian', icon: 'monitor-check', group: 'Ujian & Evaluasi' });
@@ -1537,7 +1540,12 @@
       items.push({ id: 'pengaturan', label: 'Pengaturan & Branding', icon: 'settings', group: 'Sistem & Akun' });
     }
     items.push({ id: 'panduan', label: 'Panduan Penggunaan', icon: 'help-circle', group: 'Sistem & Akun' });
-    items.push({ id: 'profil', label: 'Profil & Sandi', icon: 'user-cog', group: 'Sistem & Akun' });
+    items.push({
+      id: 'profil',
+      label: role === 'Siswa' ? 'Profil Saya' : 'Profil & Sandi',
+      icon: role === 'Siswa' ? 'user' : 'user-cog',
+      group: 'Sistem & Akun'
+    });
     return items;
   }
 
@@ -1645,7 +1653,7 @@
                 '<i data-lucide="bell"></i>' +
                 (bellCount > 0 ? '<span class="notif-dot">' + bellCount + '</span>' : '') +
               '</button>' +
-              '<div class="user-pill" data-route="profil" tabindex="0" role="button" title="Profil &amp; Sandi" aria-label="Buka Profil dan Kata Sandi">' +
+              '<div class="user-pill" data-route="profil" tabindex="0" role="button" title="' + (user.role === 'Siswa' ? 'Profil Saya' : 'Profil &amp; Sandi') + '" aria-label="' + (user.role === 'Siswa' ? 'Buka Profil Saya' : 'Buka Profil dan Kata Sandi') + '">' +
                 '<div class="user-avatar" id="topbarUserAvatar">' + renderAvatarHtml(user, initials) + '</div>' +
                 '<div class="user-meta"><strong>' + esc(user.username) + '</strong><small>' + esc(user.role) + '</small></div>' +
               '</div>' +
@@ -1858,6 +1866,7 @@
       case 'bank_soal':
       case 'paket_ujian': renderPaketUjian(c); break;
       case 'kelola_siswa': renderGuruSiswaPage(c); break;
+      case 'pengumuman_guru': renderGuruPengumumanPage(c); break;
       case 'proktor': renderProktorRoom(c); break;
       case 'ujian_siswa': renderStudentExamList(c); break;
       case 'survei_lingkungan': renderSurveiModule(c, 'lingkungan'); break;
@@ -1891,6 +1900,34 @@
       var pendingSv = surveis.find(function (s) { return s.status_respon_saya !== 'Selesai'; }) || surveis[0];
       var svKpiRoute = pendingSv ? surveiRouteOf(pendingSv) : 'survei_lingkungan';
 
+      var sortedStuAnns = anns.slice().sort(function (a, x) {
+        return parseAnnPubInfo(x).ts - parseAnnPubInfo(a).ts;
+      });
+      var topAnn = sortedStuAnns[0] || null;
+      var topAnnSpotlightHtml = '';
+      if (topAnn) {
+        var topPub = parseAnnPubInfo(topAnn);
+        var topKindCls = topAnn.jenis === 'Pengingat_Survei' ? 'badge-purple' : (topAnn.jenis === 'Jadwal_Ujian' ? 'badge-ok' : 'badge-info');
+        topAnnSpotlightHtml =
+          '<div class="student-ann-spotlight" role="region" aria-label="Pengumuman Sekolah Terbaru">' +
+            '<div class="student-ann-ico" aria-hidden="true"><i data-lucide="megaphone"></i></div>' +
+            '<div class="student-ann-body">' +
+              '<div class="student-ann-meta">' +
+                '<span class="badge ' + topKindCls + '">' + esc(String(topAnn.jenis || 'Pengumuman').replace(/_/g, ' ')) + '</span>' +
+                (topPub.isRecent ? '<span class="badge badge-warn">Terbaru</span>' : '') +
+                (topPub.label ? '<span class="text-xs text-muted">' + esc(topPub.label) + '</span>' : '') +
+                (sortedStuAnns.length > 1 ? '<span class="text-xs text-muted">• ' + sortedStuAnns.length + ' pengumuman aktif</span>' : '') +
+              '</div>' +
+              '<strong class="student-ann-title">' + esc(topAnn.judul) + '</strong>' +
+              '<p class="student-ann-text">' + esc(topAnn.isi_pesan) + '</p>' +
+            '</div>' +
+            '<div class="student-ann-actions">' +
+              '<button type="button" class="btn btn-primary btn-sm" data-ann-open="' + esc(topAnn.id_notif || topAnn.judul) + '">Baca Selengkapnya</button>' +
+              (sortedStuAnns.length > 1 ? '<button type="button" class="btn btn-sm" id="btnStuAllAnn">Lihat Semua (' + sortedStuAnns.length + ')</button>' : '') +
+            '</div>' +
+          '</div>';
+      }
+
       c.innerHTML =
         '<div class="student-hero">' +
           '<div>' +
@@ -1902,6 +1939,7 @@
             '<button class="btn btn-primary" id="btnGoUjian"><i data-lucide="play-circle"></i> ' + ((state.boot && state.boot.user && state.boot.user.is_demo) ? 'Mulai Uji Coba' : 'Mulai Ujian') + '</button>' +
           '</div>' +
         '</div>' +
+        topAnnSpotlightHtml +
         '<div class="kpi-grid">' +
           '<div class="kpi-card kpi-blue kpi-clickable" data-kpi-go="ujian_siswa" tabindex="0" role="button"><div class="kpi-icon"><i data-lucide="book-open"></i></div><div class="kpi-body"><div class="kpi-val">' + pakets.length + '</div><div class="kpi-lbl">Paket Ujian TKA</div><div class="kpi-sub">' + doneExams + ' paket selesai</div></div><span class="kpi-go-arrow"><i data-lucide="chevron-right"></i></span></div>' +
           '<div class="kpi-card kpi-green kpi-clickable" data-kpi-go="ujian_siswa" tabindex="0" role="button"><div class="kpi-icon"><i data-lucide="check-circle-2"></i></div><div class="kpi-body"><div class="kpi-val">' + doneExams + '</div><div class="kpi-lbl">Ujian Selesai</div><div class="kpi-sub">Jawaban tersimpan otomatis</div></div><span class="kpi-go-arrow"><i data-lucide="chevron-right"></i></span></div>' +
@@ -1914,13 +1952,17 @@
             renderQuickStudentCards(pakets, surveis) +
           '</div>' +
           '<div class="card">' +
-            '<div class="card-head"><h3>Pengumuman Sekolah</h3></div>' +
+            '<div class="card-head"><h3>Pengumuman Sekolah</h3>' + (sortedStuAnns.length > 3 ? '<button type="button" class="btn btn-sm" id="btnStuAllAnnCard">Lihat Semua (' + sortedStuAnns.length + ')</button>' : '') + '</div>' +
             renderAnnCards(anns) +
           '</div>' +
         '</div>';
 
       document.getElementById('btnGoUjian').onclick = function () { state.activeRoute = 'ujian_siswa'; renderAppShell(); };
       document.getElementById('btnGoGuide').onclick = function () { state.activeRoute = 'panduan'; renderAppShell(); };
+      var stuAllAnn1 = document.getElementById('btnStuAllAnn');
+      if (stuAllAnn1) stuAllAnn1.onclick = showNotificationsModal;
+      var stuAllAnn2 = document.getElementById('btnStuAllAnnCard');
+      if (stuAllAnn2) stuAllAnn2.onclick = showNotificationsModal;
       c.querySelectorAll('[data-kpi-go]').forEach(function (el) {
         var goKpi = function () { state.activeRoute = el.getAttribute('data-kpi-go'); renderAppShell(); };
         el.onclick = goKpi;
@@ -7954,47 +7996,92 @@
     var pakets = state.boot.pakets || [];
     var isSuper = user.role === 'Super Admin';
     var pdfSchoolLabel = (user.nama_sekolah && user.id_sekolah !== 'PUSAT') ? user.nama_sekolah : getSettings().identitas_sekolah;
+    var initSort = state.lapSort || 'terbaru';
     c.innerHTML =
       '<div class="card mb-20"><div class="row between">' +
         '<div><h3 style="font-size:18px">Rekapitulasi, Analisis Butir &amp; Ekspor Nilai TKA</h3><p class="text-sm text-muted" style="margin:2px 0 0">' + (isSuper ? 'Data seluruh sekolah peserta, terpisah dari Survei Lingkungan Belajar.' : 'Rekap nilai resmi siswa ' + esc(user.nama_sekolah || 'sekolah Anda') + ' (uji coba simulasi Guru/Admin bersifat Non-DB dan tidak tercatat ke rekap).') + '</p></div>' +
         '<div class="row"><button class="btn btn-success btn-sm" id="btnLapXls"><i data-lucide="file-spreadsheet"></i> Unduh Excel</button><button class="btn btn-navy btn-sm" id="btnLapPdf"><i data-lucide="file-text"></i> Unduh PDF</button></div>' +
       '</div></div>' +
       '<div class="card mb-20">' +
-        '<div class="row mb-16">' +
-          (isSuper ? '<select class="select" id="lapSekSel" style="max-width:250px">' + schoolOptionsHtml('') + '</select>' : '') +
-          '<select class="select" id="lapPaketSel" style="max-width:280px"><option value="">Semua Paket Ujian</option>' + pakets.map(function (p) { return '<option value="' + esc(p.id_paket) + '">' + esc(p.nama_paket) + '</option>'; }).join('') + '</select>' +
-          '<input class="input" id="lapSearch" placeholder="Cari nama siswa / kelas..." style="max-width:240px">' +
+        '<div class="row mb-16" style="gap:8px;flex-wrap:wrap">' +
+          (isSuper ? '<select class="select" id="lapSekSel" style="max-width:240px">' + schoolOptionsHtml('') + '</select>' : '') +
+          '<select class="select" id="lapPaketSel" style="max-width:260px"><option value="">Semua Paket Ujian</option>' + pakets.map(function (p) { return '<option value="' + esc(p.id_paket) + '">' + esc(p.nama_paket) + '</option>'; }).join('') + '</select>' +
+          '<select class="select" id="lapSortSel" aria-label="Urutkan hasil nilai" style="max-width:260px">' +
+            '<option value="terbaru" ' + (initSort === 'terbaru' ? 'selected' : '') + '>Urutkan: Terbaru Selesai</option>' +
+            '<option value="nilai_desc" ' + (initSort === 'nilai_desc' ? 'selected' : '') + '>Urutkan: Nilai Tertinggi &rarr; Terendah</option>' +
+            '<option value="nilai_asc" ' + (initSort === 'nilai_asc' ? 'selected' : '') + '>Urutkan: Nilai Terendah &rarr; Tertinggi</option>' +
+            '<option value="nama_asc" ' + (initSort === 'nama_asc' ? 'selected' : '') + '>Urutkan: Nama Siswa (A &rarr; Z)</option>' +
+          '</select>' +
+          '<input class="input" id="lapSearch" placeholder="Cari nama siswa / kelas..." style="max-width:230px">' +
         '</div>' +
         '<div style="height:220px;position:relative" class="mb-16"><canvas id="lapChart"></canvas></div>' +
         '<div id="lapTableWrap"></div>' +
       '</div>';
 
     var filtered = [];
+    function parseSubTs(iso) {
+      if (!iso) return 0;
+      var t = new Date(iso).getTime();
+      return isNaN(t) ? 0 : t;
+    }
     function drawLap() {
       var idSek = document.getElementById('lapSekSel') ? document.getElementById('lapSekSel').value : '';
       var idP = document.getElementById('lapPaketSel').value;
+      var sortMode = (document.getElementById('lapSortSel') || {}).value || 'terbaru';
+      state.lapSort = sortMode;
       var q = document.getElementById('lapSearch').value.toLowerCase();
       filtered = hasil.filter(function (r) {
         if (idSek && String(r.id_sekolah || '') !== idSek) return false;
         if (idP && r.id_paket !== idP) return false;
         if (q && (String(r.nama_siswa) + ' ' + String(r.kelas_rombel) + ' ' + String(r.nama_sekolah || '')).toLowerCase().indexOf(q) === -1) return false;
         return true;
+      }).slice();
+
+      filtered.sort(function (a, b) {
+        var sa = Number(a.skor_akhir || 0);
+        var sb = Number(b.skor_akhir || 0);
+        if (sortMode === 'nilai_desc') {
+          if (sb !== sa) return sb - sa;
+          var da = Number(a.durasi_detik || 0) || 999999;
+          var db = Number(b.durasi_detik || 0) || 999999;
+          if (da !== db) return da - db;
+          return String(a.nama_siswa || '').localeCompare(String(b.nama_siswa || ''), 'id');
+        }
+        if (sortMode === 'nilai_asc') {
+          if (sa !== sb) return sa - sb;
+          return String(a.nama_siswa || '').localeCompare(String(b.nama_siswa || ''), 'id');
+        }
+        if (sortMode === 'nama_asc') {
+          var cmpN = String(a.nama_siswa || '').localeCompare(String(b.nama_siswa || ''), 'id');
+          return cmpN !== 0 ? cmpN : (sb - sa);
+        }
+        return parseSubTs(b.waktu_submit) - parseSubTs(a.waktu_submit);
       });
+
+      var isRankDesc = sortMode === 'nilai_desc';
       var showSekCol = isSuper && !idSek;
       document.getElementById('lapTableWrap').innerHTML = filtered.length
-        ? '<div class="tbl-wrap"><table class="tbl"><thead><tr><th>Nama Siswa</th>' + (showSekCol ? '<th>Sekolah</th>' : '') + '<th>Kelas</th><th>Paket Ujian</th><th>Mapel</th><th>Percobaan</th><th>Skor</th><th>Benar/Salah</th><th>Mulai – Selesai</th><th>Durasi</th></tr></thead><tbody>' +
-          filtered.map(function (r) {
-            return '<tr><td><b>' + esc(r.nama_siswa) + '</b></td>' + (showSekCol ? '<td><span class="badge badge-draft">' + esc(r.nama_sekolah || '-') + '</span></td>' : '') + '<td>' + esc(r.kelas_rombel || '-') + '</td><td>' + esc(r.nama_paket) + '</td><td>' + esc(r.mapel) + '</td><td><span class="badge badge-info">#' + esc(r.percobaan_ke || 1) + '</span></td><td><b>' + esc(r.skor_akhir) + '</b></td><td>' + r.jumlah_benar + ' / ' + r.jumlah_salah + '</td><td>' + esc(fmtShortTime(r.waktu_mulai)) + ' &rarr; ' + esc(fmtShortTime(r.waktu_submit)) + '</td><td>' + esc(fmtDurSec(r.durasi_detik)) + '</td></tr>';
+        ? '<div class="tbl-wrap"><table class="tbl"><thead><tr><th style="width:52px">' + (isRankDesc ? 'Rank' : 'No') + '</th><th>Nama Siswa</th>' + (showSekCol ? '<th>Sekolah</th>' : '') + '<th>Kelas</th><th>Paket Ujian</th><th>Mapel</th><th>Percobaan</th><th>Skor</th><th>Benar/Salah</th><th>Mulai – Selesai</th><th>Durasi</th></tr></thead><tbody>' +
+          filtered.map(function (r, idx) {
+            var noCell = isRankDesc
+              ? '<span class="badge ' + (idx === 0 ? 'badge-ok' : (idx < 3 ? 'badge-info' : 'badge-draft')) + '">#' + (idx + 1) + '</span>'
+              : String(idx + 1);
+            return '<tr><td>' + noCell + '</td><td><b>' + esc(r.nama_siswa) + '</b></td>' + (showSekCol ? '<td><span class="badge badge-draft">' + esc(r.nama_sekolah || '-') + '</span></td>' : '') + '<td>' + esc(r.kelas_rombel || '-') + '</td><td>' + esc(r.nama_paket) + '</td><td>' + esc(r.mapel) + '</td><td><span class="badge badge-info">#' + esc(r.percobaan_ke || 1) + '</span></td><td><b>' + esc(r.skor_akhir) + '</b></td><td>' + r.jumlah_benar + ' / ' + r.jumlah_salah + '</td><td>' + esc(fmtShortTime(r.waktu_mulai)) + ' &rarr; ' + esc(fmtShortTime(r.waktu_submit)) + '</td><td>' + esc(fmtDurSec(r.durasi_detik)) + '</td></tr>';
           }).join('') + '</tbody></table></div>'
         : '<div class="empty-state"><p>Belum ada hasil ujian sesuai filter.</p></div>';
 
       if (window.Chart) {
         if (state.chartInstances.lap) state.chartInstances.lap.destroy();
+        var chartLbl = sortMode === 'nilai_desc'
+          ? 'Skor TKA (Tertinggi → Terendah)'
+          : (sortMode === 'nilai_asc'
+            ? 'Skor TKA (Terendah → Tertinggi)'
+            : (sortMode === 'nama_asc' ? 'Skor TKA (Nama A → Z)' : 'Skor TKA (Terbaru Selesai)'));
         state.chartInstances.lap = new window.Chart(document.getElementById('lapChart'), {
           type: 'bar',
           data: {
             labels: filtered.slice(0, 15).map(function (x) { return x.nama_siswa; }),
-            datasets: [{ label: 'Skor TKA', data: filtered.slice(0, 15).map(function (x) { return x.skor_akhir; }), backgroundColor: '#2563EB', borderRadius: 6 }]
+            datasets: [{ label: chartLbl, data: filtered.slice(0, 15).map(function (x) { return x.skor_akhir; }), backgroundColor: sortMode === 'nilai_asc' ? '#F59E0B' : '#2563EB', borderRadius: 6 }]
           },
           options: { responsive: true, maintainAspectRatio: false, scales: { y: { beginAtZero: true, max: 100 } } }
         });
@@ -8003,6 +8090,7 @@
 
     if (document.getElementById('lapSekSel')) document.getElementById('lapSekSel').onchange = drawLap;
     document.getElementById('lapPaketSel').onchange = drawLap;
+    document.getElementById('lapSortSel').onchange = drawLap;
     document.getElementById('lapSearch').oninput = drawLap;
     document.getElementById('btnLapXls').onclick = function () { ReportExporter.exportTkaResultsExcel(filtered, pdfSchoolLabel); };
     document.getElementById('btnLapPdf').onclick = function () { ReportExporter.exportTkaResultsPdf(filtered, pdfSchoolLabel); };
@@ -9149,31 +9237,33 @@
 
   function renderGuruSiswaPage(c) {
     var user = state.boot.user;
-    var tabs = [
-      { id: 'users', label: 'Daftar Siswa Sekolah' },
-      { id: 'pengumuman', label: 'Pengumuman Sekolah' }
-    ];
     c.innerHTML =
       '<div class="card mb-16" style="border-left:4px solid var(--brand-accent)">' +
-        '<div class="row between">' +
-          '<div><h3 style="font-size:18px">Manajemen Sekolah: ' + esc(user.nama_sekolah || user.id_sekolah) + '</h3><p class="text-sm text-muted" style="margin:2px 0 0">Kelola akun siswa khusus untuk sekolah Anda secara mandiri, aman, dan terisolasi.</p></div>' +
+        '<div class="row between" style="gap:10px;flex-wrap:wrap">' +
+          '<div><h3 style="font-size:18px">Siswa Sekolah: ' + esc(user.nama_sekolah || user.id_sekolah) + '</h3><p class="text-sm text-muted" style="margin:2px 0 0">Kelola akun siswa, lihat kata sandi siswa terdaftar, cetak kartu peserta ujian massal, dan atur sandi khusus sekolah Anda secara terisolasi.</p></div>' +
           '<span class="badge badge-info">Kode Sekolah: ' + esc(user.id_sekolah) + '</span>' +
         '</div>' +
       '</div>' +
-      '<div class="tabs">' +
-        tabs.map(function (t) {
-          return '<button class="tab-btn ' + (state.subTab.guruSiswa === t.id ? 'active' : '') + '" data-gtab="' + t.id + '">' + esc(t.label) + '</button>';
-        }).join('') +
-      '</div>' +
       '<div id="guruSiswaBody"></div>';
 
-    c.querySelectorAll('[data-gtab]').forEach(function (b) {
-      b.onclick = function () { state.subTab.guruSiswa = b.getAttribute('data-gtab'); renderGuruSiswaPage(c); };
-    });
-
     var body = document.getElementById('guruSiswaBody');
-    if (state.subTab.guruSiswa === 'pengumuman') renderSetPengumuman(body);
-    else renderManajemenUser(body, { isGuruMode: true });
+    renderManajemenUser(body, { isGuruMode: true });
+    refreshIcons();
+  }
+
+  function renderGuruPengumumanPage(c) {
+    var user = state.boot.user;
+    c.innerHTML =
+      '<div class="card mb-16" style="border-left:4px solid var(--brand-accent)">' +
+        '<div class="row between" style="gap:10px;flex-wrap:wrap">' +
+          '<div><h3 style="font-size:18px">Pengumuman Sekolah: ' + esc(user.nama_sekolah || user.id_sekolah) + '</h3><p class="text-sm text-muted" style="margin:2px 0 0">Terbitkan informasi jadwal ujian, pengingat survei, atau pengumuman resmi yang langsung tampil di bagian atas Dashboard Siswa sekolah Anda.</p></div>' +
+          '<span class="badge badge-info">Kode Sekolah: ' + esc(user.id_sekolah) + '</span>' +
+        '</div>' +
+      '</div>' +
+      '<div id="guruPengumumanBody"></div>';
+
+    var body = document.getElementById('guruPengumumanBody');
+    renderSetPengumuman(body);
     refreshIcons();
   }
 
@@ -9825,6 +9915,7 @@
               '<p>' + (isGuruMode ? 'Kelola data siswa, impor massal, dan keamanan sandi khusus sekolah Anda.' : 'Kelola seluruh pengguna, hak akses peran, status akun, serta kontrol keamanan sesi.') + '</p>' +
             '</div>' +
             '<div class="usr-actions-group">' +
+              '<button type="button" class="btn btn-sm" id="btnCetakKartuPeserta"' + (siswaCountAll ? '' : ' disabled') + ' title="Unduh atau cetak kartu peserta ujian seluruh siswa / per kelas"><i data-lucide="id-card"></i> Cetak Kartu Peserta</button>' +
               '<button type="button" class="btn btn-amber btn-sm" id="btnResetMassalKelas"' + (isDemoUsrMgmt ? ' disabled' : '') + '><i data-lucide="key-round"></i> Reset Sandi Massal per Kelas</button>' +
               '<button type="button" class="btn btn-navy btn-sm" id="btnImporUserXls"' + (isDemoUsrMgmt ? ' disabled' : '') + '><i data-lucide="file-spreadsheet"></i> Impor Excel ' + (isGuruMode ? 'Siswa' : 'Pengguna') + '</button>' +
               '<button type="button" class="btn btn-primary btn-sm" id="btnAddUser"' + (isDemoUsrMgmt ? ' disabled' : '') + '>+ Tambah ' + (isGuruMode ? 'Siswa' : 'Akun / Pengguna') + '</button>' +
@@ -10185,7 +10276,7 @@
       var loginInfo = buildLastLoginMap();
       var wrap = document.getElementById('usrTblWrap');
       wrap.innerHTML = shown.length
-        ? '<div class="tbl-wrap"><table class="tbl usr-tbl"><thead><tr><th>Username / NISN</th><th>Nama Lengkap</th><th>Peran</th>' + (!isGuruMode ? '<th>Sekolah</th>' : '') + '<th>Kelas</th><th>Status</th><th>Informasi Keamanan</th><th>Aksi</th></tr></thead><tbody>' +
+        ? '<div class="tbl-wrap"><table class="tbl usr-tbl"><thead><tr><th>Username / NISN</th><th>Nama Lengkap</th><th>Peran</th>' + (!isGuruMode ? '<th>Sekolah</th>' : '') + '<th>Kelas</th><th>Kata Sandi</th><th>Status</th><th>Informasi Keamanan</th><th>Aksi</th></tr></thead><tbody>' +
           shown.map(function (u) {
             var disableManage = !!isDemoUsrMgmt || (isGuruMode && (u.peran === 'Guru' || u.peran === 'Super Admin'));
             var sekLabel = u.nama_sekolah || (u.id_sekolah === 'PUSAT' ? 'Pusat' : (u.id_sekolah || '-'));
@@ -10207,12 +10298,29 @@
             var npsnLineHtml = (!isGuruMode && u.npsn)
               ? '<div class="usr-contact-line">NPSN: ' + esc(u.npsn) + '</div>'
               : '';
+
+            var stuPassRaw = (String(u.peran || '') === 'Siswa' && !u.is_demo) ? String(u.sandi_kartu || '').trim() : '';
+            var passCellHtml = '';
+            if (String(u.peran || '') !== 'Siswa' || u.is_demo) {
+              passCellHtml = '<span class="text-xs text-muted">Terenkripsi</span>';
+            } else if (stuPassRaw) {
+              passCellHtml =
+                '<div class="row" style="gap:5px;flex-wrap:nowrap;align-items:center">' +
+                  '<code class="stu-pw-code" data-pw-val="' + esc(stuPassRaw) + '" data-pw-vis="1" style="font-weight:700">' + esc(stuPassRaw) + '</code>' +
+                  '<button type="button" class="btn btn-sm" data-pw-toggle style="height:26px;padding:0 6px" title="Sembunyikan / tampilkan sandi" aria-label="Sembunyikan atau tampilkan sandi"><i data-lucide="eye-off" style="width:13px;height:13px"></i></button>' +
+                  '<button type="button" class="btn btn-sm" data-pw-copy="' + esc(stuPassRaw) + '" style="height:26px;padding:0 6px" title="Salin kata sandi" aria-label="Salin kata sandi"><i data-lucide="copy" style="width:13px;height:13px"></i></button>' +
+                '</div>';
+            } else {
+              passCellHtml = '<span class="text-xs text-muted" title="Edit atau reset sandi siswa ini sekali agar tersimpan dan tampil di tabel serta kartu peserta">Belum tercatat</span>';
+            }
+
             return '<tr>' +
               '<td><code>' + esc(u.username_nisn) + '</code></td>' +
               '<td><div class="usr-name-cell"><strong>' + esc(u.nama_lengkap) + '</strong>' + contactLineHtml + '</div></td>' +
               '<td><span class="badge ' + roleBadgeCls + '">' + esc(u.peran) + '</span></td>' +
               (!isGuruMode ? '<td><span class="badge ' + (u.id_sekolah === 'PUSAT' ? 'badge-purple' : 'badge-draft') + '">' + esc(sekLabel) + '</span>' + npsnLineHtml + '</td>' : '') +
               '<td>' + esc(u.kelas_rombel || '-') + '</td>' +
+              '<td>' + passCellHtml + '</td>' +
               '<td><span class="badge ' + (u.status_aktif ? 'badge-ok' : 'badge-bad') + '">' + (u.status_aktif ? 'Aktif' : 'Nonaktif') + '</span></td>' +
               '<td><div class="usr-sec-cell">' +
                 '<div class="usr-sec-badges">' +
@@ -10234,6 +10342,43 @@
           '</tbody></table></div>'
         : '<div class="empty-state"><p>Belum ada data pengguna yang cocok dengan filter atau pencarian saat ini.</p></div>';
 
+      wrap.querySelectorAll('[data-pw-toggle]').forEach(function (btn) {
+        btn.onclick = function () {
+          var codeEl = btn.parentNode && btn.parentNode.querySelector('.stu-pw-code');
+          if (!codeEl) return;
+          var isVis = codeEl.getAttribute('data-pw-vis') === '1';
+          var rawVal = codeEl.getAttribute('data-pw-val') || '';
+          codeEl.setAttribute('data-pw-vis', isVis ? '0' : '1');
+          codeEl.textContent = isVis ? '••••••' : rawVal;
+          btn.innerHTML = '<i data-lucide="' + (isVis ? 'eye' : 'eye-off') + '" style="width:13px;height:13px"></i>';
+          refreshIcons();
+        };
+      });
+      wrap.querySelectorAll('[data-pw-copy]').forEach(function (btn) {
+        btn.onclick = function () {
+          var val = btn.getAttribute('data-pw-copy') || '';
+          if (!val) return;
+          if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+            navigator.clipboard.writeText(val).then(function () {
+              toast('Kata sandi siswa disalin.', 'ok');
+            }).catch(function () { toast('Gagal menyalin otomatis.', 'warn'); });
+          } else {
+            try {
+              var ta = document.createElement('textarea');
+              ta.value = val;
+              ta.style.position = 'fixed';
+              ta.style.opacity = '0';
+              document.body.appendChild(ta);
+              ta.select();
+              document.execCommand('copy');
+              document.body.removeChild(ta);
+              toast('Kata sandi siswa disalin.', 'ok');
+            } catch (e) {
+              toast('Gagal menyalin otomatis.', 'warn');
+            }
+          }
+        };
+      });
       wrap.querySelectorAll('[data-u-edit]').forEach(function (b) {
         b.onclick = function () {
           closeActiveUsrMenu();
@@ -10296,6 +10441,13 @@
     });
 
     document.getElementById('btnAddUser').onclick = function () { openUserModal(null, isGuruMode); };
+
+    var btnKartuPeserta = document.getElementById('btnCetakKartuPeserta');
+    if (btnKartuPeserta) {
+      btnKartuPeserta.onclick = function () {
+        openKartuPesertaModal(users, isGuruMode);
+      };
+    }
 
     document.getElementById('btnResetMassalKelas').onclick = function () {
       // Bangun indeks sekolah aktual dari data siswa & ringkasan sekolah
@@ -10660,32 +10812,290 @@
     });
   }
 
+  function openKartuPesertaModal(allUsers, isGuruMode) {
+    var curUser = state.boot.user || {};
+    var s = getSettings();
+    var allSiswa = (allUsers || []).filter(function (u) {
+      if (String(u.peran || '') !== 'Siswa') return false;
+      if (isGuruMode && String(u.id_sekolah || '') !== String(curUser.id_sekolah || '')) return false;
+      return true;
+    });
+    if (!allSiswa.length) {
+      toast('Belum ada data siswa yang dapat dibuatkan kartu peserta.', 'warn');
+      return;
+    }
+
+    var schoolMap = {};
+    ((state.boot && state.boot.schoolsSummary) || []).forEach(function (sk) {
+      schoolMap[String(sk.id_sekolah)] = sk.nama_sekolah || sk.id_sekolah;
+    });
+    allSiswa.forEach(function (u) {
+      var sid = String(u.id_sekolah || 'PUSAT');
+      if (!schoolMap[sid]) schoolMap[sid] = u.nama_sekolah || (sid === 'PUSAT' ? (s.identitas_sekolah || 'Sekolah Dasar') : sid);
+    });
+    var schoolKeys = Object.keys(schoolMap).sort(function (a, b) {
+      return String(schoolMap[a]).localeCompare(String(schoolMap[b]));
+    });
+    var initSek = isGuruMode
+      ? String(curUser.id_sekolah || '')
+      : ((state.userFilter && state.userFilter.sek && schoolMap[state.userFilter.sek]) ? state.userFilter.sek : (schoolKeys[0] || ''));
+
+    var defaultPortal = '';
+    try {
+      if (window.location && /^https?:$/i.test(window.location.protocol)) {
+        defaultPortal = window.location.origin + window.location.pathname;
+      }
+    } catch (e) {}
+
+    openModal(
+      'Cetak / Unduh Kartu Peserta Ujian Massal',
+      '<div class="badge badge-info mb-12" style="padding:10px 14px;border-radius:10px;white-space:normal;display:flex">' +
+        'Buat kartu peserta ujian siap potong (<b>6 kartu per lembar A4</b>) untuk seluruh siswa atau per kelas sekaligus tanpa mengetik satu per satu.' +
+      '</div>' +
+      '<div class="stack" style="gap:10px">' +
+        (!isGuruMode
+          ? '<div class="field" style="margin-bottom:0"><label for="kpSekSel">Pilih Sekolah</label>' +
+              '<select class="select" id="kpSekSel">' +
+                schoolKeys.map(function (sid) {
+                  var cnt = allSiswa.filter(function (u) { return String(u.id_sekolah || 'PUSAT') === sid; }).length;
+                  return '<option value="' + esc(sid) + '" ' + (sid === initSek ? 'selected' : '') + '>' + esc(schoolMap[sid]) + ' (' + cnt + ' siswa)</option>';
+                }).join('') +
+              '</select>' +
+            '</div>'
+          : '') +
+        '<div class="grid-2">' +
+          '<div class="field" style="margin-bottom:0"><label for="kpKelasSel">Filter Kelas / Rombel</label><select class="select" id="kpKelasSel"></select></div>' +
+          '<div class="field" style="margin-bottom:0"><label for="kpRuangInp">Ruang / Sesi Ujian (Opsional)</label><input class="input" id="kpRuangInp" placeholder="Mis. Ruang 1 / Sesi 1"></div>' +
+        '</div>' +
+        '<div class="field" style="margin-bottom:0"><label for="kpTitleInp">Judul Kartu Ujian</label><input class="input" id="kpTitleInp" value="KARTU PESERTA UJIAN CBT TKA SD 2027"></div>' +
+        '<div class="field" style="margin-bottom:0">' +
+          '<label for="kpPortalInp">Alamat Portal Ujian (Otomatis Jadi QR Code)</label>' +
+          '<input class="input" id="kpPortalInp" value="' + esc(defaultPortal) + '" placeholder="https://...">' +
+          '<label style="display:flex;align-items:center;gap:7px;font-size:12.5px;cursor:pointer;margin-top:6px"><input type="checkbox" id="kpShowQr" checked> Tampilkan QR Code link portal pada kartu (siswa cukup scan pakai HP tanpa ketik link)</label>' +
+          '<div id="kpQrPreviewBox" class="row mt-12" style="gap:10px;padding:8px 10px;border-radius:10px;background:var(--bg-subtle);border:1px solid var(--border-color);align-items:center;display:none"></div>' +
+        '</div>' +
+        '<div class="field" style="margin-bottom:0">' +
+          '<label for="kpSignerRoleSel">Penanda Tangan Kartu (Opsional — Pilih Satu)</label>' +
+          '<select class="select" id="kpSignerRoleSel">' +
+            '<option value="">Tidak ditampilkan</option>' +
+            '<option value="Kepala Sekolah">Kepala Sekolah</option>' +
+            '<option value="Guru / Wali Kelas">Guru / Wali Kelas</option>' +
+          '</select>' +
+        '</div>' +
+        '<div id="kpSignerFieldsWrap" class="grid-2" style="display:none">' +
+          '<div class="field" style="margin-bottom:0"><label for="kpSignerNameInp">Nama Lengkap &amp; Gelar</label><input class="input" id="kpSignerNameInp" placeholder="Mis. Drs. Budi Santoso, M.Pd."></div>' +
+          '<div class="field" style="margin-bottom:0"><label for="kpSignerNipInp">NIP (Opsional)</label><input class="input" id="kpSignerNipInp" placeholder="Kosongkan jika tidak ada"></div>' +
+        '</div>' +
+        '<div class="row" style="gap:14px;flex-wrap:wrap">' +
+          '<label style="display:flex;align-items:center;gap:7px;font-size:13px;cursor:pointer"><input type="checkbox" id="kpOnlyActive" checked> Hanya siswa berstatus Aktif</label>' +
+        '</div>' +
+        '<div id="kpSummaryBox" class="card" style="padding:10px 14px;background:var(--bg-subtle);font-size:13px"></div>' +
+        '<div class="row" style="gap:8px;flex-wrap:wrap">' +
+          '<button type="button" class="btn btn-primary" id="btnKpDownloadPdf" style="flex:1;min-width:190px"><i data-lucide="download"></i> Unduh PDF Langsung (Siap Potong)</button>' +
+          '<button type="button" class="btn btn-navy" id="btnKpOpenPrint" style="flex:1;min-width:190px"><i data-lucide="printer"></i> Lembar Cetak / Print (+ Logo)</button>' +
+        '</div>' +
+      '</div>',
+      '<button type="button" class="btn" onclick="document.getElementById(\'modalCloseBtn\').click()">Tutup</button>',
+      false
+    );
+
+    function getSelectedSek() {
+      if (isGuruMode) return String(curUser.id_sekolah || '');
+      var sel = document.getElementById('kpSekSel');
+      return sel ? String(sel.value || '') : '';
+    }
+
+    function populateClasses() {
+      var sid = getSelectedSek();
+      var kSel = document.getElementById('kpKelasSel');
+      if (!kSel) return;
+      var kMap = {};
+      allSiswa.forEach(function (u) {
+        if (String(u.id_sekolah || 'PUSAT') !== sid) return;
+        var k = String(u.kelas_rombel || '').trim() || 'Tanpa Kelas';
+        kMap[k] = (kMap[k] || 0) + 1;
+      });
+      var keys = Object.keys(kMap).sort();
+      var totalSek = allSiswa.filter(function (u) { return String(u.id_sekolah || 'PUSAT') === sid; }).length;
+      kSel.innerHTML = '<option value="">Semua Kelas (' + totalSek + ' siswa)</option>' +
+        keys.map(function (k) {
+          return '<option value="' + esc(k) + '">Kelas ' + esc(k) + ' (' + kMap[k] + ' siswa)</option>';
+        }).join('');
+    }
+
+    function getMatchedStudents() {
+      var sid = getSelectedSek();
+      var kls = (document.getElementById('kpKelasSel') || {}).value || '';
+      var onlyAct = !!(document.getElementById('kpOnlyActive') && document.getElementById('kpOnlyActive').checked);
+      return allSiswa.filter(function (u) {
+        if (String(u.id_sekolah || 'PUSAT') !== sid) return false;
+        if (onlyAct && !u.status_aktif) return false;
+        if (kls) {
+          var uk = String(u.kelas_rombel || '').trim() || 'Tanpa Kelas';
+          if (uk !== kls) return false;
+        }
+        return true;
+      }).sort(function (a, b) {
+        var cmpK = String(a.kelas_rombel || '').localeCompare(String(b.kelas_rombel || ''), 'id');
+        if (cmpK !== 0) return cmpK;
+        return String(a.nama_lengkap || '').localeCompare(String(b.nama_lengkap || ''), 'id');
+      });
+    }
+
+    function buildExportOpts() {
+      var sid = getSelectedSek();
+      var kls = (document.getElementById('kpKelasSel') || {}).value || '';
+      var schoolLabel = isGuruMode
+        ? (curUser.nama_sekolah || s.identitas_sekolah || 'Sekolah Dasar')
+        : (schoolMap[sid] || s.identitas_sekolah || 'Sekolah Dasar');
+      var signerRole = String((document.getElementById('kpSignerRoleSel') || {}).value || '').trim();
+      return {
+        schoolName: schoolLabel,
+        examTitle: String((document.getElementById('kpTitleInp') || {}).value || 'KARTU PESERTA UJIAN CBT TKA SD 2027').trim(),
+        tahunAjaran: s.tahun_ajaran_aktif || '2026/2027',
+        ruangSesi: String((document.getElementById('kpRuangInp') || {}).value || '').trim(),
+        passwordMode: 'individual',
+        portalUrl: String((document.getElementById('kpPortalInp') || {}).value || '').trim(),
+        showQr: !!(document.getElementById('kpShowQr') && document.getElementById('kpShowQr').checked),
+        logoUrl: s.logo_sekolah_url || s.logo_aplikasi_url || '',
+        signerRole: signerRole,
+        signerName: signerRole ? String((document.getElementById('kpSignerNameInp') || {}).value || '').trim() : '',
+        signerNip: signerRole ? String((document.getElementById('kpSignerNipInp') || {}).value || '').trim() : '',
+        kelasLabel: kls || 'Semua_Kelas'
+      };
+    }
+
+    function refreshQrPreview() {
+      var box = document.getElementById('kpQrPreviewBox');
+      if (!box) return;
+      var url = String((document.getElementById('kpPortalInp') || {}).value || '').trim();
+      var showQr = !!(document.getElementById('kpShowQr') && document.getElementById('kpShowQr').checked);
+      if (!showQr || !url) {
+        box.style.display = 'none';
+        box.innerHTML = '';
+        return;
+      }
+      var qrImg = (window.ReportExporter && typeof ReportExporter.makeQrDataUrl === 'function')
+        ? ReportExporter.makeQrDataUrl(url, 140)
+        : '';
+      if (!qrImg) {
+        box.style.display = 'flex';
+        box.innerHTML = '<span class="text-xs text-muted">Pustaka QR Code sedang dimuat. Pastikan koneksi internet aktif saat pertama membuka portal.</span>';
+        return;
+      }
+      box.style.display = 'flex';
+      box.innerHTML =
+        '<img src="' + qrImg + '" alt="Pratinjau QR Portal" style="width:58px;height:58px;border-radius:6px;border:1px solid var(--border-color);background:#fff;padding:2px;flex-shrink:0">' +
+        '<div style="min-width:0;flex:1"><div style="font-size:12px;font-weight:700">Pratinjau QR Code Portal</div><div class="text-xs text-muted" style="word-break:break-all">' + esc(url) + '</div></div>';
+    }
+
+    function refreshSummary() {
+      var list = getMatchedStudents();
+      var pages = Math.ceil(list.length / 6);
+      var missingPassCnt = list.filter(function (u) { return !String(u.sandi_kartu || '').trim(); }).length;
+      var box = document.getElementById('kpSummaryBox');
+      var b1 = document.getElementById('btnKpDownloadPdf');
+      var b2 = document.getElementById('btnKpOpenPrint');
+      if (box) {
+        box.innerHTML = list.length
+          ? '<div><b>Siap dicetak:</b> ' + list.length + ' kartu peserta ujian (' + pages + ' halaman A4, 6 kartu/lembar). Kata sandi otomatis terisi sesuai sandi buatan Guru.</div>' +
+            (missingPassCnt ? '<div class="text-xs text-muted" style="margin-top:4px">Catatan: ' + missingPassCnt + ' siswa lama belum tercatat sandinya — edit atau reset sandinya sekali agar otomatis tercetak di kartu.</div>' : '')
+          : '<span style="color:var(--danger)">Tidak ada siswa yang sesuai filter saat ini.</span>';
+      }
+      if (b1) b1.disabled = !list.length;
+      if (b2) b2.disabled = !list.length;
+    }
+
+    var kpSekEl = document.getElementById('kpSekSel');
+    if (kpSekEl) {
+      kpSekEl.onchange = function () {
+        populateClasses();
+        refreshSummary();
+      };
+    }
+    document.getElementById('kpKelasSel').onchange = refreshSummary;
+    document.getElementById('kpOnlyActive').onchange = refreshSummary;
+    document.getElementById('kpPortalInp').oninput = refreshQrPreview;
+    document.getElementById('kpShowQr').onchange = refreshQrPreview;
+    document.getElementById('kpSignerRoleSel').onchange = function () {
+      var roleVal = this.value;
+      var wrap = document.getElementById('kpSignerFieldsWrap');
+      var nameInp = document.getElementById('kpSignerNameInp');
+      if (wrap) wrap.style.display = roleVal ? 'grid' : 'none';
+      if (roleVal === 'Guru / Wali Kelas' && nameInp && !nameInp.value.trim() && isGuruMode && curUser.nama) {
+        nameInp.value = curUser.nama;
+      }
+    };
+
+    document.getElementById('btnKpDownloadPdf').onclick = function () {
+      var list = getMatchedStudents();
+      if (!list.length) return;
+      var ok = ReportExporter.exportKartuPesertaPdf(list, buildExportOpts());
+      if (ok) toast('PDF Kartu Peserta (' + list.length + ' siswa) berhasil diunduh.');
+    };
+
+    document.getElementById('btnKpOpenPrint').onclick = function () {
+      var list = getMatchedStudents();
+      if (!list.length) return;
+      var opened = ReportExporter.openPrintKartuPeserta(list, buildExportOpts());
+      if (!opened) toast('Pop-up diblokir browser. Gunakan tombol Unduh PDF Langsung atau izinkan pop-up.', 'warn');
+    };
+
+    populateClasses();
+    refreshSummary();
+    refreshQrPreview();
+    refreshIcons();
+  }
+
   function showOneTimeSlipsModal(slips, title, opts) {
     var user = state.boot.user;
-    var schoolName = (user.nama_sekolah && user.id_sekolah !== 'PUSAT') ? user.nama_sekolah : getSettings().identitas_sekolah;
+    var s = getSettings();
+    var schoolName = (user.nama_sekolah && user.id_sekolah !== 'PUSAT') ? user.nama_sekolah : s.identitas_sekolah;
     var list = Array.isArray(slips) ? slips : [];
     var noForce = (opts && opts.noForceChange !== undefined)
       ? !!opts.noForceChange
-      : (list.length > 0 && list.every(function (s) { return s.wajib_ganti_sandi === false || s.peran === 'Siswa'; }));
+      : (list.length > 0 && list.every(function (x) { return x.wajib_ganti_sandi === false || x.peran === 'Siswa'; }));
     var modalTitle = title || (noForce ? 'Kartu Akses Login Siswa' : 'Slip Kata Sandi Sementara');
+    var footerBtns =
+      '<button class="btn" id="btnDlSlipPdf">Unduh Daftar PDF</button>' +
+      (noForce ? '<button class="btn btn-primary" id="btnDlKartuSiapPotong"><i data-lucide="id-card"></i> Unduh Kartu Peserta (Siap Potong)</button>' : '');
     openModal(
       modalTitle,
       '<div class="badge ' + (noForce ? 'badge-info' : 'badge-warn') + ' mb-16" style="padding:10px 14px;border-radius:10px;white-space:normal;display:flex">' +
         (noForce
-          ? 'Simpan atau unduh PDF kartu login ini untuk dibagikan ke siswa. Siswa dapat langsung masuk tanpa diminta mengganti kata sandi lagi.'
+          ? 'Simpan atau unduh PDF kartu peserta siap potong ini sekarang untuk dibagikan ke siswa. Siswa dapat langsung masuk tanpa diminta mengganti kata sandi lagi.'
           : 'Simpan atau cetak slip ini sekarang. Kata sandi hanya ditampilkan satu kali dan pengguna wajib menggantinya saat login pertama.') +
       '</div>' +
       '<div class="tbl-wrap"><table class="tbl"><thead><tr><th>Username / NISN</th><th>Nama</th><th>Kelas</th><th>' + (noForce ? 'Kata Sandi Login' : 'Sandi Sementara') + '</th></tr></thead><tbody>' +
-      list.map(function (s) {
-        return '<tr><td><code>' + esc(s.username_nisn) + '</code></td><td>' + esc(s.nama_lengkap) + '</td><td>' + esc(s.kelas_rombel || '-') + '</td><td><code style="font-weight:800">' + esc(s.oneTimeTempPassword || s.temp_password) + '</code></td></tr>';
+      list.map(function (item) {
+        return '<tr><td><code>' + esc(item.username_nisn) + '</code></td><td>' + esc(item.nama_lengkap) + '</td><td>' + esc(item.kelas_rombel || '-') + '</td><td><code style="font-weight:800">' + esc(item.oneTimeTempPassword || item.temp_password) + '</code></td></tr>';
       }).join('') +
       '</tbody></table></div>',
-      '<button class="btn btn-navy" id="btnDlSlipPdf">Unduh Slip PDF</button>',
+      footerBtns,
       true
     );
     document.getElementById('btnDlSlipPdf').onclick = function () {
       ReportExporter.exportPasswordSlipsPdf(list, schoolName, modalTitle, { noForceChange: noForce });
     };
+    var kartuPotongBtn = document.getElementById('btnDlKartuSiapPotong');
+    if (kartuPotongBtn) {
+      kartuPotongBtn.onclick = function () {
+        var portalUrl = '';
+        try {
+          if (window.location && /^https?:$/i.test(window.location.protocol)) portalUrl = window.location.origin + window.location.pathname;
+        } catch (e) {}
+        ReportExporter.exportKartuPesertaPdf(list, {
+          schoolName: schoolName || 'Sekolah Dasar',
+          examTitle: 'KARTU PESERTA UJIAN CBT TKA SD 2027',
+          tahunAjaran: s.tahun_ajaran_aktif || '2026/2027',
+          passwordMode: 'individual',
+          portalUrl: portalUrl,
+          showQr: true,
+          kelasLabel: (list[0] && list[0].kelas_rombel) ? list[0].kelas_rombel : 'Siswa'
+        });
+      };
+    }
+    refreshIcons();
   }
 
   function openUserModal(u, isGuruMode) {
@@ -11146,63 +11556,65 @@
     var initials = String(u.nama || 'U').split(' ').map(function (w) { return w[0]; }).slice(0, 2).join('').toUpperCase();
     var curFoto = String(u.foto_profil_url || '');
 
-    c.innerHTML =
-      (isDemoProf ? '<div class="badge badge-warn mb-16" style="padding:10px 14px;border-radius:10px;white-space:normal;display:flex"><b>Mode Demo Baca-Saja:</b> Perubahan foto profil dan kata sandi akun demo dinonaktifkan agar akun uji coba tetap siap digunakan.</div>' : '') +
-      '<div class="grid-2">' +
-        '<div style="display:grid;gap:18px">' +
-          '<div class="card">' +
-            '<h3 class="mb-16">Foto Profil &amp; Pilihan Avatar</h3>' +
-            '<div class="row mb-16" style="gap:16px">' +
-              '<div class="profile-avatar-lg" id="profAvatarPrev">' + renderAvatarHtml(u, initials) + '</div>' +
-              '<div>' +
-                '<div style="font-weight:700;font-size:16px">' + esc(u.nama) + '</div>' +
-                '<div class="text-sm text-muted mb-12">' + esc(u.role) + ' • <code>' + esc(u.username) + '</code></div>' +
-                '<div class="row" style="gap:8px">' +
-                  (!isDemoProf
-                    ? '<label class="btn btn-primary btn-sm" style="cursor:pointer"><i data-lucide="upload"></i> Unggah Foto<input type="file" id="profFotoInp" accept="image/*" hidden></label>' +
-                      (curFoto ? '<button type="button" class="btn btn-sm" id="btnResetAvatar">Pakai Inisial</button>' : '')
-                    : '<span class="badge badge-draft">Foto dikunci di Mode Demo</span>') +
-                '</div>' +
-              '</div>' +
-            '</div>' +
-            (!isDemoProf
-              ? '<div class="text-sm text-muted mb-12"><b>Atau pilih salah satu avatar siap pakai (klik langsung ganti):</b></div>' +
-                '<div class="avatar-gallery">' +
-                  AVATAR_PRESETS.map(function (av) {
-                    var sel = curFoto === av.id ? 'selected' : '';
-                    return '<button type="button" class="avatar-opt ' + sel + '" data-pick-av="' + esc(av.id) + '">' +
-                      '<img src="' + esc(av.src) + '" alt="' + esc(av.label) + '">' +
-                      '<span>' + esc(av.label) + '</span>' +
-                    '</button>';
-                  }).join('') +
-                '</div>'
-              : '') +
-          '</div>' +
-          '<div class="card"><h3 class="mb-12">Informasi Akun</h3>' +
-            '<p><b>Nama:</b> ' + esc(u.nama) + '</p>' +
-            '<p><b>Username / NISN:</b> <code>' + esc(u.username) + '</code></p>' +
-            '<p><b>Peran:</b> <span class="badge badge-info">' + esc(u.role) + '</span>' + (isDemoProf ? ' <span class="badge badge-warn">Demo</span>' : '') + '</p>' +
-            '<p><b>Sekolah / Unit:</b> ' + esc(u.nama_sekolah || (u.id_sekolah === 'PUSAT' ? 'Admin Pusat' : (u.id_sekolah || '-'))) + (u.id_sekolah ? ' (<code>' + esc(u.id_sekolah) + '</code>)' : '') + '</p>' +
-            (u.kelas_rombel ? '<p><b>Kelas:</b> ' + esc(u.kelas_rombel) + '</p>' : '') +
-            '<div class="mt-12" style="padding-top:12px;border-top:1px solid var(--border-color)">' +
-              '<button type="button" class="btn btn-danger btn-sm" id="btnProfileLogout" style="width:100%"><i data-lucide="log-out" aria-hidden="true"></i> Keluar dari Akun</button>' +
+    var avatarCardHtml =
+      '<div class="card">' +
+        '<h3 class="mb-16">Foto Profil &amp; Pilihan Avatar</h3>' +
+        '<div class="row mb-16" style="gap:16px">' +
+          '<div class="profile-avatar-lg" id="profAvatarPrev">' + renderAvatarHtml(u, initials) + '</div>' +
+          '<div>' +
+            '<div style="font-weight:700;font-size:16px">' + esc(u.nama) + '</div>' +
+            '<div class="text-sm text-muted mb-12">' + esc(u.role) + ' • <code>' + esc(u.username) + '</code></div>' +
+            '<div class="row" style="gap:8px">' +
+              (!isDemoProf
+                ? '<label class="btn btn-primary btn-sm" style="cursor:pointer"><i data-lucide="upload"></i> Unggah Foto<input type="file" id="profFotoInp" accept="image/*" hidden></label>' +
+                  (curFoto ? '<button type="button" class="btn btn-sm" id="btnResetAvatar">Pakai Inisial</button>' : '')
+                : '<span class="badge badge-draft">Foto dikunci di Mode Demo</span>') +
             '</div>' +
           '</div>' +
         '</div>' +
-        '<div class="card" style="height:fit-content"><h3 class="mb-12">' + (isSiswaProf ? 'Keamanan Kata Sandi' : 'Ubah Kata Sandi Mandiri') + '</h3>' +
-          (isDemoProf
-            ? '<div class="text-sm text-muted">Kata sandi akun uji coba dikelola oleh sistem dan tidak dapat diubah di Mode Demo.</div>'
-            : (isSiswaProf
-                ? '<div class="badge badge-info mb-12" style="padding:10px 14px;border-radius:10px;white-space:normal;display:flex">Kata sandi akun Siswa dikelola langsung oleh Guru/Operator sekolah Anda.</div>' +
-                  '<div class="text-sm text-muted">Silakan hubungi Guru atau Wali Kelas Anda apabila lupa kata sandi atau membutuhkan perubahan kata sandi baru.</div>'
+        (!isDemoProf
+          ? '<div class="text-sm text-muted mb-12"><b>Atau pilih salah satu avatar siap pakai (klik langsung ganti):</b></div>' +
+            '<div class="avatar-gallery">' +
+              AVATAR_PRESETS.map(function (av) {
+                var sel = curFoto === av.id ? 'selected' : '';
+                return '<button type="button" class="avatar-opt ' + sel + '" data-pick-av="' + esc(av.id) + '">' +
+                  '<img src="' + esc(av.src) + '" alt="' + esc(av.label) + '">' +
+                  '<span>' + esc(av.label) + '</span>' +
+                '</button>';
+              }).join('') +
+            '</div>'
+          : '') +
+      '</div>';
+
+    var accountInfoCardHtml =
+      '<div class="card" style="height:fit-content"><h3 class="mb-12">Informasi Akun</h3>' +
+        '<p><b>Nama:</b> ' + esc(u.nama) + '</p>' +
+        '<p><b>Username / NISN:</b> <code>' + esc(u.username) + '</code></p>' +
+        '<p><b>Peran:</b> <span class="badge badge-info">' + esc(u.role) + '</span>' + (isDemoProf ? ' <span class="badge badge-warn">Demo</span>' : '') + '</p>' +
+        '<p><b>Sekolah / Unit:</b> ' + esc(u.nama_sekolah || (u.id_sekolah === 'PUSAT' ? 'Admin Pusat' : (u.id_sekolah || '-'))) + (u.id_sekolah ? ' (<code>' + esc(u.id_sekolah) + '</code>)' : '') + '</p>' +
+        (u.kelas_rombel ? '<p><b>Kelas:</b> ' + esc(u.kelas_rombel) + '</p>' : '') +
+        '<div class="mt-12" style="padding-top:12px;border-top:1px solid var(--border-color)">' +
+          '<button type="button" class="btn btn-danger btn-sm" id="btnProfileLogout" style="width:100%"><i data-lucide="log-out" aria-hidden="true"></i> Keluar dari Akun</button>' +
+        '</div>' +
+      '</div>';
+
+    c.innerHTML =
+      (isDemoProf ? '<div class="badge badge-warn mb-16" style="padding:10px 14px;border-radius:10px;white-space:normal;display:flex"><b>Mode Demo Baca-Saja:</b> Perubahan foto profil dan kata sandi akun demo dinonaktifkan agar akun uji coba tetap siap digunakan.</div>' : '') +
+      (isSiswaProf
+        ? '<div class="grid-2">' + avatarCardHtml + accountInfoCardHtml + '</div>'
+        : '<div class="grid-2">' +
+            '<div style="display:grid;gap:18px">' + avatarCardHtml + accountInfoCardHtml + '</div>' +
+            '<div class="card" style="height:fit-content"><h3 class="mb-12">Ubah Kata Sandi Mandiri</h3>' +
+              (isDemoProf
+                ? '<div class="text-sm text-muted">Kata sandi akun uji coba dikelola oleh sistem dan tidak dapat diubah di Mode Demo.</div>'
                 : '<form id="ownPassForm">' +
                     renderPasswordField('opOld', 'Kata Sandi Saat Ini', 'Masukkan sandi saat ini', 'required') +
                     renderPasswordField('opNew1', 'Kata Sandi Baru (min. 6 karakter)', 'Minimal 6 karakter', 'minlength="6" required') +
                     renderPasswordField('opNew2', 'Ulangi Kata Sandi Baru', 'Ketik ulang kata sandi baru', 'minlength="6" required') +
                     '<button class="btn btn-primary" type="submit">Perbarui Kata Sandi</button>' +
-                  '</form>')) +
-        '</div>' +
-      '</div>';
+                  '</form>') +
+            '</div>' +
+          '</div>');
 
     bindPasswordToggles(c);
     refreshIcons();
