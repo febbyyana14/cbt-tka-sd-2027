@@ -1060,7 +1060,7 @@ window.ReportExporter = (function () {
         '@media print{body{background:#fff;padding:0}.toolbar{display:none!important}.sheet-page{box-shadow:none;margin:0;padding:0;width:100%;min-height:auto}}' +
       '</style></head><body>' +
         '<div class="toolbar">' +
-          '<span><b>Lembar Cetak Kartu Peserta Ujian</b> • ' + list.length + ' siswa (' + pages.length + ' halaman A4, ' + perPage + ' kartu/lembar)</span>' +
+          '<span><b>Lembar Cetak Kartu Peserta Ujian</b> • ' + list.length + ' siswa</span>' +
           '<div style="display:flex;gap:8px"><button class="btn-print" onclick="window.print()">Cetak / Simpan PDF</button><button class="btn-close" onclick="window.close()">Tutup</button></div>' +
         '</div>' +
         pagesHtml +

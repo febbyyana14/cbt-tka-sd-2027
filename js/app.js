@@ -11001,15 +11001,13 @@
 
     function refreshSummary() {
       var list = getMatchedStudents();
-      var perPage = Number((document.getElementById('kpPerPageSel') || {}).value) === 8 ? 8 : 10;
-      var pages = Math.ceil(list.length / perPage);
       var missingPassCnt = list.filter(function (u) { return !String(u.sandi_kartu || '').trim(); }).length;
       var box = document.getElementById('kpSummaryBox');
       var b1 = document.getElementById('btnKpDownloadPdf');
       var b2 = document.getElementById('btnKpOpenPrint');
       if (box) {
         box.innerHTML = list.length
-          ? '<div><b>Siap dicetak:</b> ' + list.length + ' kartu peserta ujian (' + pages + ' halaman A4, ' + perPage + ' kartu/lembar). Kata sandi otomatis terisi sesuai sandi buatan Guru.</div>' +
+          ? '<div><b>Siap dicetak:</b> ' + list.length + ' kartu peserta ujian. Kata sandi otomatis terisi sesuai sandi buatan Guru.</div>' +
             (missingPassCnt ? '<div class="text-xs text-muted" style="margin-top:4px">Catatan: ' + missingPassCnt + ' siswa lama belum tercatat sandinya — edit atau reset sandinya sekali agar otomatis tercetak di kartu.</div>' : '')
           : '<span style="color:var(--danger)">Tidak ada siswa yang sesuai filter saat ini.</span>';
       }
