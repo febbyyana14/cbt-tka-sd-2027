@@ -9833,7 +9833,7 @@
       var map = {};
       if (isGuruMode || !Array.isArray(state.userLogsCache)) return { loaded: false, map: map };
       state.userLogsCache.forEach(function (l) {
-        if (l && l.aksi === 'LOGIN' && l.aktor_id) {
+        if (l && (l.aksi === 'LOGIN' || l.aksi === 'LOGIN_DEMO') && l.aktor_id) {
           var uid = String(l.aktor_id);
           var ts = String(l.timestamp || '');
           if (!map[uid] || ts > map[uid]) map[uid] = ts;
@@ -10282,10 +10282,15 @@
             var sekLabel = u.nama_sekolah || (u.id_sekolah === 'PUSAT' ? 'Pusat' : (u.id_sekolah || '-'));
             var roleBadgeCls = u.peran === 'Super Admin' ? 'badge-purple' : (u.peran === 'Guru' ? 'badge-info' : 'badge-draft');
             var uidStr = String(u.id_user || '');
-            var lastLoginTs = loginInfo.loaded ? (loginInfo.map[uidStr] || '') : '';
-            var lastLoginTxt = loginInfo.loaded ? (lastLoginTs ? fmtShortTime(lastLoginTs) : 'Belum tercatat') : 'Tidak tersedia';
+            var hasBackendLogin = Object.prototype.hasOwnProperty.call(u, 'last_login');
+            var logTs = loginInfo.loaded ? String(loginInfo.map[uidStr] || '') : '';
+            var uLoginTs = String(u.last_login || '');
+            var lastLoginTs = (logTs && (!uLoginTs || logTs > uLoginTs)) ? logTs : uLoginTs;
+            var lastLoginTxt = lastLoginTs
+              ? fmtShortTime(lastLoginTs)
+              : ((hasBackendLogin || loginInfo.loaded) ? 'Belum pernah login' : 'Belum tercatat');
             var hasResetReq = !!pendingResetMap[uidStr];
-            var tokenVer = u.versi_sesi ? ('Token v' + esc(u.versi_sesi)) : 'Tidak tersedia';
+            var tokenVer = u.versi_sesi ? ('Token v' + esc(u.versi_sesi)) : '-';
 
             var waDigits = (!isGuruMode && u.no_wa) ? normalizeWaDigits(u.no_wa) : '';
             var contactLineHtml = (!isGuruMode && (waDigits || u.email))
@@ -10332,7 +10337,7 @@
                   (hasResetReq ? '<span class="badge badge-warn">Minta Reset</span>' : '') +
                 '</div>' +
                 '<div class="usr-sec-line">Login terakhir: <b>' + esc(lastLoginTxt) + '</b></div>' +
-                '<div class="usr-sec-line">Sesi aktif: <b>Tidak tersedia</b> • ' + tokenVer + '</div>' +
+                '<div class="usr-sec-line">Versi sesi: <b>' + tokenVer + '</b></div>' +
               '</div></td>' +
               '<td>' + (disableManage
                 ? '<span class="text-sm text-muted">Akun Guru</span>'
