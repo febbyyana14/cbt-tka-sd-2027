@@ -591,6 +591,8 @@ window.ReportExporter = (function () {
     if (!list.length) return false;
 
     var o = options || {};
+    var perPage = Number(o.cardsPerPage) === 8 ? 8 : 10;
+    var isCompact10 = (perPage === 10);
     var schoolName = String(o.schoolName || 'Sekolah Dasar').trim();
     var examTitle = String(o.examTitle || 'KARTU PESERTA UJIAN CBT TKA SD 2027').trim().toUpperCase();
     var tahunAjaran = String(o.tahunAjaran || '').trim();
@@ -602,13 +604,12 @@ window.ReportExporter = (function () {
     var hasSigner = !!signer.role;
 
     var doc = new window.jspdf.jsPDF('p', 'mm', 'a4');
-    var marginX = 10;
-    var marginY = 10;
-    var gapX = 6;
-    var gapY = 6;
-    var cardW = 92;
-    var cardH = 88;
-    var perPage = 6;
+    var marginX = 8;
+    var marginY = isCompact10 ? 8 : 9;
+    var gapX = 4;
+    var gapY = isCompact10 ? 3.5 : 4;
+    var cardW = 95;
+    var cardH = isCompact10 ? 53.4 : 66.5;
 
     list.forEach(function (stu, idx) {
       if (idx > 0 && idx % perPage === 0) doc.addPage();
@@ -621,173 +622,304 @@ window.ReportExporter = (function () {
       // Bingkai kartu garis putus-putus (siap potong)
       doc.setFillColor(255, 255, 255);
       doc.setDrawColor(148, 163, 184);
-      doc.setLineWidth(0.35);
-      if (typeof doc.setLineDashPattern === 'function') doc.setLineDashPattern([2, 1.5], 0);
+      doc.setLineWidth(0.3);
+      if (typeof doc.setLineDashPattern === 'function') doc.setLineDashPattern([1.8, 1.4], 0);
       doc.rect(x, y, cardW, cardH, 'FD');
       if (typeof doc.setLineDashPattern === 'function') doc.setLineDashPattern([], 0);
 
       // Header Navy Kop Kartu
+      var headH = isCompact10 ? 10.5 : 12.5;
       doc.setFillColor(15, 39, 92);
-      doc.rect(x, y, cardW, 16, 'F');
+      doc.rect(x, y, cardW, headH, 'F');
       doc.setFont('helvetica', 'bold');
-      doc.setFontSize(8.2);
+      doc.setFontSize(isCompact10 ? 7.1 : 7.6);
       doc.setTextColor(255, 255, 255);
-      var titleLines = doc.splitTextToSize(examTitle, cardW - 18);
-      doc.text(titleLines[0] || examTitle, x + cardW / 2, y + 6.4, { align: 'center' });
+      var titleLines = doc.splitTextToSize(examTitle, cardW - 16);
+      doc.text(titleLines[0] || examTitle, x + cardW / 2, y + (isCompact10 ? 4.4 : 5.1), { align: 'center' });
 
       doc.setFont('helvetica', 'normal');
-      doc.setFontSize(7.1);
+      doc.setFontSize(isCompact10 ? 6.2 : 6.6);
       doc.setTextColor(191, 219, 254);
       var subKop = schoolName + (tahunAjaran ? (' • TA ' + tahunAjaran) : '');
-      var subLines = doc.splitTextToSize(subKop, cardW - 10);
-      doc.text(subLines[0] || subKop, x + cardW / 2, y + 12.2, { align: 'center' });
+      var subLines = doc.splitTextToSize(subKop, cardW - 8);
+      doc.text(subLines[0] || subKop, x + cardW / 2, y + (isCompact10 ? 8.4 : 9.8), { align: 'center' });
 
       // Nomor urut kecil di pojok kanan atas
       doc.setFont('helvetica', 'bold');
-      doc.setFontSize(6.6);
+      doc.setFontSize(isCompact10 ? 5.8 : 6.2);
       doc.setTextColor(147, 197, 253);
-      doc.text('#' + (idx + 1), x + cardW - 3.5, y + 4.4, { align: 'right' });
+      doc.text('#' + (idx + 1), x + cardW - 2.6, y + (isCompact10 ? 3.6 : 4.0), { align: 'right' });
 
-      // Isi Data Peserta
-      var curY = y + 21.5;
-      var lblX = x + 4.5;
-      var colonX = x + 28.5;
-      var valX = x + 31;
-      var valMaxW = cardW - 34.5;
-
-      function drawField(label, val, optsF) {
-        var f = optsF || {};
-        doc.setFont('helvetica', 'normal');
-        doc.setFontSize(7.8);
-        doc.setTextColor(71, 85, 105);
-        doc.text(label, lblX, curY);
-        doc.text(':', colonX, curY);
-
-        doc.setFont(f.mono ? 'courier' : 'helvetica', f.bold ? 'bold' : 'normal');
-        doc.setFontSize(f.size || 8.4);
-        if (f.color) doc.setTextColor(f.color[0], f.color[1], f.color[2]);
-        else doc.setTextColor(15, 23, 42);
-        var wrapped = doc.splitTextToSize(String(val || '-'), valMaxW);
-        var maxLines = f.maxLines || 1;
-        for (var li = 0; li < Math.min(maxLines, wrapped.length); li++) {
-          doc.text(wrapped[li], valX, curY + li * 3.9);
-        }
-        curY += (Math.min(maxLines, wrapped.length) > 1 ? 8.8 : 5.6);
-      }
-
-      drawField('Nama Peserta', stu.nama_lengkap || '-', { bold: true, size: 8.6, maxLines: 2 });
-      drawField('Kelas / Rombel', stu.kelas_rombel || '-', { bold: true, size: 8.2 });
-      if (ruangSesi) drawField('Ruang / Sesi', ruangSesi, { bold: false, size: 8.0 });
-
-      // Kotak Kredensial Login
-      var boxY = curY - 1.5;
-      var boxH = 15.5;
-      doc.setFillColor(245, 248, 253);
-      doc.setDrawColor(191, 219, 254);
-      doc.setLineWidth(0.3);
-      doc.roundedRect(x + 4, boxY, cardW - 8, boxH, 2, 2, 'FD');
-
-      doc.setFont('helvetica', 'normal');
-      doc.setFontSize(7.5);
-      doc.setTextColor(71, 85, 105);
-      doc.text('Username / NISN', x + 6.5, boxY + 5.5);
-      doc.text(':', x + 31.5, boxY + 5.5);
-      doc.setFont('courier', 'bold');
-      doc.setFontSize(9.4);
-      doc.setTextColor(29, 78, 216);
-      doc.text(String(stu.username_nisn || '-'), x + 34, boxY + 5.5);
-
-      doc.setFont('helvetica', 'normal');
-      doc.setFontSize(7.5);
-      doc.setTextColor(71, 85, 105);
-      doc.text('Kata Sandi', x + 6.5, boxY + 12.0);
-      doc.text(':', x + 31.5, boxY + 12.0);
       var passTxt = resolveKartuPasswordText(stu, o);
       var isNotePass = (o.passwordMode === 'note');
-      doc.setFont(isNotePass ? 'helvetica' : 'courier', isNotePass ? 'italic' : 'bold');
-      doc.setFontSize(isNotePass ? 7.8 : 9.4);
-      doc.setTextColor(15, 23, 42);
-      doc.text(doc.splitTextToSize(passTxt, cardW - 40)[0] || passTxt, x + 34, boxY + 12.0);
+      var boxY;
+      var boxH;
 
-      // Area Bawah: Kiri = QR Code + Link Portal, Kanan = Penanda Tangan (Opsional)
-      var bottomTopY = Math.max(boxY + boxH + 3.2, y + 60.0);
-      if (qrDataUrl) {
-        var qrSize = 18.5;
-        var qrY = Math.min(bottomTopY, y + cardH - qrSize - 7.5);
-        doc.setDrawColor(203, 213, 225);
-        doc.setLineWidth(0.25);
-        doc.rect(x + 4.3, qrY - 0.3, qrSize + 0.6, qrSize + 0.6, 'S');
-        doc.addImage(qrDataUrl, 'PNG', x + 4.6, qrY, qrSize, qrSize);
+      if (isCompact10) {
+        // Mode 10 Kartu/Lembar (Super Hemat, 95 x 53.4 mm)
+        var cLblX = x + 3.5;
+        var cColX = x + 17.5;
+        var cValX = x + 19.5;
+        var cValW = cardW - 22.5;
 
-        var qrTxtX = x + 24.8;
-        var qrTxtW = hasSigner ? 24.5 : (cardW - 29.5);
-        doc.setFont('helvetica', 'bold');
-        doc.setFontSize(6.4);
-        doc.setTextColor(15, 39, 92);
-        doc.text('Scan QR Masuk:', qrTxtX, qrY + 3.6);
         doc.setFont('helvetica', 'normal');
-        doc.setFontSize(5.7);
-        doc.setTextColor(37, 99, 235);
-        var urlWrapped = doc.splitTextToSize(portalUrl, qrTxtW);
-        for (var ui = 0; ui < Math.min(3, urlWrapped.length); ui++) {
-          doc.text(urlWrapped[ui], qrTxtX, qrY + 7.2 + ui * 3.0);
-        }
-        doc.setFont('helvetica', 'italic');
-        doc.setFontSize(5.9);
-        doc.setTextColor(100, 116, 139);
-        doc.text('Bawa kartu ini saat ujian.', x + 4.5, y + cardH - 3.2);
-      } else {
-        if (portalUrl) {
-          doc.setFont('helvetica', 'normal');
-          doc.setFontSize(6.4);
-          doc.setTextColor(37, 99, 235);
-          var urlMaxW = hasSigner ? 44 : (cardW - 9);
-          var pLines = doc.splitTextToSize('Portal: ' + portalUrl, urlMaxW);
-          for (var pi = 0; pi < Math.min(2, pLines.length); pi++) {
-            doc.text(pLines[pi], x + 4.5, bottomTopY + 3.2 + pi * 3.3);
-          }
-        }
-        doc.setFont('helvetica', 'italic');
-        doc.setFontSize(6.2);
-        doc.setTextColor(100, 116, 139);
-        doc.text('Simpan & bawa kartu ini saat ujian.', x + 4.5, y + cardH - 3.4);
-      }
+        doc.setFontSize(6.8);
+        doc.setTextColor(71, 85, 105);
+        doc.text('Nama', cLblX, y + 14.3);
+        doc.text(':', cColX, y + 14.3);
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(7.6);
+        doc.setTextColor(15, 23, 42);
+        var nmLine = doc.splitTextToSize(String(stu.nama_lengkap || '-'), cValW)[0] || '-';
+        doc.text(nmLine, cValX, y + 14.3);
 
-      if (hasSigner) {
-        var sigCx = x + cardW - 20.5;
-        var sigMaxW = 36;
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(6.8);
+        doc.setTextColor(71, 85, 105);
+        doc.text(ruangSesi ? 'Kls / Rng' : 'Kelas', cLblX, y + 18.4);
+        doc.text(':', cColX, y + 18.4);
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(7.0);
+        doc.setTextColor(15, 23, 42);
+        var klsInfo = String(stu.kelas_rombel || '-') + (ruangSesi ? ('  •  ' + ruangSesi) : '');
+        doc.text(doc.splitTextToSize(klsInfo, cValW)[0] || klsInfo, cValX, y + 18.4);
+
+        // Kotak Kredensial Login (Padat)
+        boxY = y + 20.4;
+        boxH = 11.6;
+        doc.setFillColor(245, 248, 253);
+        doc.setDrawColor(191, 219, 254);
+        doc.setLineWidth(0.28);
+        doc.roundedRect(x + 3.2, boxY, cardW - 6.4, boxH, 1.5, 1.5, 'FD');
+
         doc.setFont('helvetica', 'normal');
         doc.setFontSize(6.6);
-        doc.setTextColor(51, 65, 85);
-        doc.text(doc.splitTextToSize(signer.role, sigMaxW)[0] || signer.role, sigCx, y + 63.0, { align: 'center' });
+        doc.setTextColor(71, 85, 105);
+        doc.text('Username / NISN', x + 5.2, boxY + 4.4);
+        doc.text(':', x + 27.5, boxY + 4.4);
+        doc.setFont('courier', 'bold');
+        doc.setFontSize(8.4);
+        doc.setTextColor(29, 78, 216);
+        doc.text(String(stu.username_nisn || '-'), x + 29.8, boxY + 4.4);
 
-        if (signer.name) {
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(6.6);
+        doc.setTextColor(71, 85, 105);
+        doc.text('Kata Sandi', x + 5.2, boxY + 9.4);
+        doc.text(':', x + 27.5, boxY + 9.4);
+        doc.setFont(isNotePass ? 'helvetica' : 'courier', isNotePass ? 'italic' : 'bold');
+        doc.setFontSize(isNotePass ? 6.8 : 8.4);
+        doc.setTextColor(15, 23, 42);
+        doc.text(doc.splitTextToSize(passTxt, cardW - 35)[0] || passTxt, x + 29.8, boxY + 9.4);
+
+        // Area Bawah Padat (y + 33.4 s.d. y + 53.4)
+        if (qrDataUrl) {
+          var qrSz10 = 15.0;
+          var qrY10 = y + 33.8;
+          doc.setDrawColor(203, 213, 225);
+          doc.setLineWidth(0.22);
+          doc.rect(x + 3.3, qrY10 - 0.25, qrSz10 + 0.5, qrSz10 + 0.5, 'S');
+          doc.addImage(qrDataUrl, 'PNG', x + 3.55, qrY10, qrSz10, qrSz10);
+
+          var qrTxtX10 = x + 20.5;
+          var qrTxtW10 = hasSigner ? 35.5 : (cardW - 24);
           doc.setFont('helvetica', 'bold');
-          doc.setFontSize(6.7);
-          doc.setTextColor(15, 23, 42);
-          var sNameLine = doc.splitTextToSize(signer.name, sigMaxW)[0] || signer.name;
-          doc.text(sNameLine, sigCx, y + 78.6, { align: 'center' });
-          doc.setDrawColor(148, 163, 184);
-          doc.setLineWidth(0.25);
-          doc.line(sigCx - 16, y + 79.8, sigCx + 16, y + 79.8);
+          doc.setFontSize(5.8);
+          doc.setTextColor(15, 39, 92);
+          doc.text('Scan QR Masuk:', qrTxtX10, qrY10 + 3.0);
+          doc.setFont('helvetica', 'normal');
+          doc.setFontSize(5.2);
+          doc.setTextColor(37, 99, 235);
+          var urlW10 = doc.splitTextToSize(portalUrl, qrTxtW10);
+          for (var u10 = 0; u10 < Math.min(3, urlW10.length); u10++) {
+            doc.text(urlW10[u10], qrTxtX10, qrY10 + 6.0 + u10 * 2.6);
+          }
+          doc.setFont('helvetica', 'italic');
+          doc.setFontSize(5.2);
+          doc.setTextColor(100, 116, 139);
+          doc.text('Bawa kartu ini saat ujian.', x + 3.5, y + cardH - 2.0);
         } else {
-          doc.setDrawColor(148, 163, 184);
-          doc.setLineWidth(0.25);
-          doc.line(sigCx - 16, y + 79.2, sigCx + 16, y + 79.2);
+          if (portalUrl) {
+            doc.setFont('helvetica', 'normal');
+            doc.setFontSize(5.7);
+            doc.setTextColor(37, 99, 235);
+            var pMax10 = hasSigner ? 50 : (cardW - 7);
+            var pL10 = doc.splitTextToSize('Portal: ' + portalUrl, pMax10);
+            for (var p10 = 0; p10 < Math.min(2, pL10.length); p10++) {
+              doc.text(pL10[p10], x + 3.5, y + 36.8 + p10 * 3.0);
+            }
+          }
+          doc.setFont('helvetica', 'italic');
+          doc.setFontSize(5.5);
+          doc.setTextColor(100, 116, 139);
+          doc.text('Simpan & bawa kartu saat ujian.', x + 3.5, y + cardH - 2.3);
         }
 
-        if (signer.nip) {
+        if (hasSigner) {
+          var sigCx10 = x + cardW - 18.5;
+          var sigMaxW10 = 34;
           doc.setFont('helvetica', 'normal');
-          doc.setFontSize(5.9);
+          doc.setFontSize(5.8);
+          doc.setTextColor(51, 65, 85);
+          doc.text(doc.splitTextToSize(signer.role, sigMaxW10)[0] || signer.role, sigCx10, y + 36.2, { align: 'center' });
+
+          var nameY10 = signer.nip ? (y + 46.8) : (y + 49.0);
+          var lineY10 = nameY10 + 0.9;
+          if (signer.name) {
+            doc.setFont('helvetica', 'bold');
+            doc.setFontSize(5.9);
+            doc.setTextColor(15, 23, 42);
+            doc.text(doc.splitTextToSize(signer.name, sigMaxW10)[0] || signer.name, sigCx10, nameY10, { align: 'center' });
+          }
+          doc.setDrawColor(148, 163, 184);
+          doc.setLineWidth(0.22);
+          doc.line(sigCx10 - 14, lineY10, sigCx10 + 14, lineY10);
+
+          if (signer.nip) {
+            doc.setFont('helvetica', 'normal');
+            doc.setFontSize(5.2);
+            doc.setTextColor(71, 85, 105);
+            doc.text(doc.splitTextToSize('NIP. ' + signer.nip, sigMaxW10)[0] || ('NIP. ' + signer.nip), sigCx10, y + 50.8, { align: 'center' });
+          }
+        }
+      } else {
+        // Mode 8 Kartu/Lembar (Lebih Lega untuk TTD, 95 x 66.5 mm)
+        var curY = y + 17.0;
+        var lblX = x + 4.0;
+        var colonX = x + 23.5;
+        var valX = x + 25.5;
+        var valMaxW = cardW - 29.0;
+
+        var drawField8 = function (label, val, optsF) {
+          var f = optsF || {};
+          doc.setFont('helvetica', 'normal');
+          doc.setFontSize(7.2);
           doc.setTextColor(71, 85, 105);
-          doc.text(doc.splitTextToSize('NIP. ' + signer.nip, sigMaxW)[0] || ('NIP. ' + signer.nip), sigCx, y + 83.6, { align: 'center' });
+          doc.text(label, lblX, curY);
+          doc.text(':', colonX, curY);
+
+          doc.setFont(f.mono ? 'courier' : 'helvetica', f.bold ? 'bold' : 'normal');
+          doc.setFontSize(f.size || 7.8);
+          if (f.color) doc.setTextColor(f.color[0], f.color[1], f.color[2]);
+          else doc.setTextColor(15, 23, 42);
+          var wrapped = doc.splitTextToSize(String(val || '-'), valMaxW);
+          var maxLines = f.maxLines || 1;
+          var usedLines = Math.min(maxLines, wrapped.length);
+          for (var li = 0; li < usedLines; li++) {
+            doc.text(wrapped[li], valX, curY + li * 3.6);
+          }
+          curY += (usedLines > 1 ? 8.0 : 4.7);
+        };
+
+        drawField8('Nama Peserta', stu.nama_lengkap || '-', { bold: true, size: 8.0, maxLines: ruangSesi ? 1 : 2 });
+        drawField8('Kelas / Rombel', stu.kelas_rombel || '-', { bold: true, size: 7.7 });
+        if (ruangSesi) drawField8('Ruang / Sesi', ruangSesi, { bold: false, size: 7.5 });
+
+        // Kotak Kredensial Login
+        boxY = Math.min(curY - 0.8, y + 29.2);
+        boxH = 13.0;
+        doc.setFillColor(245, 248, 253);
+        doc.setDrawColor(191, 219, 254);
+        doc.setLineWidth(0.28);
+        doc.roundedRect(x + 3.6, boxY, cardW - 7.2, boxH, 1.8, 1.8, 'FD');
+
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(7.0);
+        doc.setTextColor(71, 85, 105);
+        doc.text('Username / NISN', x + 5.8, boxY + 4.8);
+        doc.text(':', x + 29.0, boxY + 4.8);
+        doc.setFont('courier', 'bold');
+        doc.setFontSize(8.8);
+        doc.setTextColor(29, 78, 216);
+        doc.text(String(stu.username_nisn || '-'), x + 31.3, boxY + 4.8);
+
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(7.0);
+        doc.setTextColor(71, 85, 105);
+        doc.text('Kata Sandi', x + 5.8, boxY + 10.4);
+        doc.text(':', x + 29.0, boxY + 10.4);
+        doc.setFont(isNotePass ? 'helvetica' : 'courier', isNotePass ? 'italic' : 'bold');
+        doc.setFontSize(isNotePass ? 7.3 : 8.8);
+        doc.setTextColor(15, 23, 42);
+        doc.text(doc.splitTextToSize(passTxt, cardW - 37)[0] || passTxt, x + 31.3, boxY + 10.4);
+
+        // Area Bawah: Kiri = QR Code + Link Portal, Kanan = Penanda Tangan (Opsional)
+        var bottomTopY = Math.max(boxY + boxH + 2.4, y + 44.0);
+        if (qrDataUrl) {
+          var qrSize = 16.2;
+          var qrY = Math.min(bottomTopY, y + cardH - qrSize - 5.2);
+          doc.setDrawColor(203, 213, 225);
+          doc.setLineWidth(0.25);
+          doc.rect(x + 3.7, qrY - 0.3, qrSize + 0.6, qrSize + 0.6, 'S');
+          doc.addImage(qrDataUrl, 'PNG', x + 4.0, qrY, qrSize, qrSize);
+
+          var qrTxtX = x + 22.2;
+          var qrTxtW = hasSigner ? 33.5 : (cardW - 26.5);
+          doc.setFont('helvetica', 'bold');
+          doc.setFontSize(6.1);
+          doc.setTextColor(15, 39, 92);
+          doc.text('Scan QR Masuk:', qrTxtX, qrY + 3.3);
+          doc.setFont('helvetica', 'normal');
+          doc.setFontSize(5.5);
+          doc.setTextColor(37, 99, 235);
+          var urlWrapped = doc.splitTextToSize(portalUrl, qrTxtW);
+          for (var ui = 0; ui < Math.min(3, urlWrapped.length); ui++) {
+            doc.text(urlWrapped[ui], qrTxtX, qrY + 6.6 + ui * 2.8);
+          }
+          doc.setFont('helvetica', 'italic');
+          doc.setFontSize(5.6);
+          doc.setTextColor(100, 116, 139);
+          doc.text('Bawa kartu ini saat ujian.', x + 4.0, y + cardH - 2.3);
+        } else {
+          if (portalUrl) {
+            doc.setFont('helvetica', 'normal');
+            doc.setFontSize(6.1);
+            doc.setTextColor(37, 99, 235);
+            var urlMaxW = hasSigner ? 49 : (cardW - 8);
+            var pLines = doc.splitTextToSize('Portal: ' + portalUrl, urlMaxW);
+            for (var pi = 0; pi < Math.min(2, pLines.length); pi++) {
+              doc.text(pLines[pi], x + 4.0, bottomTopY + 3.0 + pi * 3.1);
+            }
+          }
+          doc.setFont('helvetica', 'italic');
+          doc.setFontSize(5.8);
+          doc.setTextColor(100, 116, 139);
+          doc.text('Simpan & bawa kartu ini saat ujian.', x + 4.0, y + cardH - 2.5);
+        }
+
+        if (hasSigner) {
+          var sigCx = x + cardW - 19.0;
+          var sigMaxW = 35;
+          doc.setFont('helvetica', 'normal');
+          doc.setFontSize(6.3);
+          doc.setTextColor(51, 65, 85);
+          doc.text(doc.splitTextToSize(signer.role, sigMaxW)[0] || signer.role, sigCx, y + 46.8, { align: 'center' });
+
+          var nameY8 = signer.nip ? (y + 59.4) : (y + 61.8);
+          var lineY8 = nameY8 + 1.0;
+          if (signer.name) {
+            doc.setFont('helvetica', 'bold');
+            doc.setFontSize(6.4);
+            doc.setTextColor(15, 23, 42);
+            doc.text(doc.splitTextToSize(signer.name, sigMaxW)[0] || signer.name, sigCx, nameY8, { align: 'center' });
+          }
+          doc.setDrawColor(148, 163, 184);
+          doc.setLineWidth(0.24);
+          doc.line(sigCx - 15, lineY8, sigCx + 15, lineY8);
+
+          if (signer.nip) {
+            doc.setFont('helvetica', 'normal');
+            doc.setFontSize(5.6);
+            doc.setTextColor(71, 85, 105);
+            doc.text(doc.splitTextToSize('NIP. ' + signer.nip, sigMaxW)[0] || ('NIP. ' + signer.nip), sigCx, y + 63.8, { align: 'center' });
+          }
         }
       }
     });
 
     var safeKls = String(o.kelasLabel || 'Semua_Kelas').replace(/[^A-Za-z0-9]+/g, '_');
     var safeSek = schoolName.replace(/[^A-Za-z0-9]+/g, '_').slice(0, 28);
-    doc.save('Kartu_Peserta_Ujian_' + safeKls + '_' + safeSek + '.pdf');
+    doc.save('Kartu_Peserta_Ujian_' + perPage + 'perLembar_' + safeKls + '_' + safeSek + '.pdf');
     return true;
   }
 
@@ -798,6 +930,8 @@ window.ReportExporter = (function () {
     if (!win) return false;
 
     var o = options || {};
+    var perPage = Number(o.cardsPerPage) === 8 ? 8 : 10;
+    var isCompact10 = (perPage === 10);
     var schoolName = String(o.schoolName || 'Sekolah Dasar').trim();
     var examTitle = String(o.examTitle || 'KARTU PESERTA UJIAN CBT TKA SD 2027').trim().toUpperCase();
     var tahunAjaran = String(o.tahunAjaran || '').trim();
@@ -809,7 +943,6 @@ window.ReportExporter = (function () {
     var signer = resolveKartuSigner(o);
     var hasSigner = !!signer.role;
 
-    var perPage = 6;
     var pages = [];
     for (var i = 0; i < list.length; i += perPage) {
       pages.push(list.slice(i, i + perPage));
@@ -845,6 +978,13 @@ window.ReportExporter = (function () {
             '</div>'
           : '';
 
+        var infoRowsHtml = isCompact10
+          ? '<tr><td class="k">Nama</td><td class="c">:</td><td class="v"><b>' + escHtmlSafe(stu.nama_lengkap || '-') + '</b></td></tr>' +
+            '<tr><td class="k">' + (ruangSesi ? 'Kls / Rng' : 'Kelas') + '</td><td class="c">:</td><td class="v">' + escHtmlSafe(stu.kelas_rombel || '-') + (ruangSesi ? (' • ' + escHtmlSafe(ruangSesi)) : '') + '</td></tr>'
+          : '<tr><td class="k">Nama Peserta</td><td class="c">:</td><td class="v"><b>' + escHtmlSafe(stu.nama_lengkap || '-') + '</b></td></tr>' +
+            '<tr><td class="k">Kelas / Rombel</td><td class="c">:</td><td class="v">' + escHtmlSafe(stu.kelas_rombel || '-') + '</td></tr>' +
+            (ruangSesi ? '<tr><td class="k">Ruang / Sesi</td><td class="c">:</td><td class="v">' + escHtmlSafe(ruangSesi) + '</td></tr>' : '');
+
         return '<div class="kp-card">' +
           '<div class="kp-head">' +
             (logoUrl ? '<img class="kp-logo" src="' + escHtmlSafe(logoUrl) + '" alt="Logo">' : '<div class="kp-logo-ph">TKA</div>') +
@@ -855,11 +995,7 @@ window.ReportExporter = (function () {
             '<div class="kp-no">#' + noUrut + '</div>' +
           '</div>' +
           '<div class="kp-body">' +
-            '<table class="kp-info">' +
-              '<tr><td class="k">Nama Peserta</td><td class="c">:</td><td class="v"><b>' + escHtmlSafe(stu.nama_lengkap || '-') + '</b></td></tr>' +
-              '<tr><td class="k">Kelas / Rombel</td><td class="c">:</td><td class="v">' + escHtmlSafe(stu.kelas_rombel || '-') + '</td></tr>' +
-              (ruangSesi ? '<tr><td class="k">Ruang / Sesi</td><td class="c">:</td><td class="v">' + escHtmlSafe(ruangSesi) + '</td></tr>' : '') +
-            '</table>' +
+            '<table class="kp-info">' + infoRowsHtml + '</table>' +
             '<div class="kp-cred">' +
               '<div class="kp-cred-row"><span>Username / NISN</span><code>' + escHtmlSafe(stu.username_nisn || '-') + '</code></div>' +
               '<div class="kp-cred-row"><span>Kata Sandi</span><code class="' + (isNotePass ? 'is-note' : 'is-pass') + '">' + escHtmlSafe(passTxt) + '</code></div>' +
@@ -868,50 +1004,63 @@ window.ReportExporter = (function () {
           '<div class="kp-foot">' + qrBlockHtml + signerBlockHtml + '</div>' +
         '</div>';
       }).join('');
-      return '<div class="sheet-page">' + cardsHtml + '</div>';
+      return '<div class="sheet-page ' + (isCompact10 ? 'is-per-10' : 'is-per-8') + '">' + cardsHtml + '</div>';
     }).join('');
 
     win.document.write(
       '<!DOCTYPE html><html lang="id"><head><meta charset="UTF-8"><title>Kartu Peserta Ujian — ' + escHtmlSafe(schoolName) + '</title>' +
       '<style>' +
-        '@page{size:A4 portrait;margin:8mm}' +
+        '@page{size:A4 portrait;margin:7mm}' +
         '*{box-sizing:border-box}' +
-        'body{font-family:Inter,Segoe UI,Arial,sans-serif;color:#0F172A;margin:0;padding:16px;background:#F1F5F9}' +
-        '.toolbar{position:sticky;top:0;z-index:10;background:#0F275C;color:#fff;padding:10px 16px;border-radius:10px;display:flex;justify-content:space-between;align-items:center;margin:0 auto 16px;max-width:210mm;gap:10px;flex-wrap:wrap}' +
+        'body{font-family:Inter,Segoe UI,Arial,sans-serif;color:#0F172A;margin:0;padding:14px;background:#F1F5F9}' +
+        '.toolbar{position:sticky;top:0;z-index:10;background:#0F275C;color:#fff;padding:10px 16px;border-radius:10px;display:flex;justify-content:space-between;align-items:center;margin:0 auto 14px;max-width:210mm;gap:10px;flex-wrap:wrap}' +
         '.toolbar button{border:0;border-radius:8px;padding:8px 14px;font-weight:700;cursor:pointer;font-size:13px}' +
         '.btn-print{background:#2563EB;color:#fff}.btn-close{background:rgba(255,255,255,.18);color:#fff}' +
-        '.sheet-page{width:194mm;min-height:276mm;margin:0 auto 16px;background:#fff;padding:4mm;display:grid;grid-template-columns:repeat(2,1fr);grid-auto-rows:86mm;gap:5mm;box-shadow:0 4px 18px rgba(15,23,42,.08);page-break-after:always;break-after:page}' +
+        '.sheet-page{width:196mm;min-height:280mm;margin:0 auto 14px;background:#fff;padding:3mm;display:grid;grid-template-columns:repeat(2,1fr);box-shadow:0 4px 18px rgba(15,23,42,.08);page-break-after:always;break-after:page}' +
+        '.sheet-page.is-per-10{grid-auto-rows:53mm;gap:3.2mm}' +
+        '.sheet-page.is-per-8{grid-auto-rows:66.5mm;gap:4mm}' +
         '.sheet-page:last-child{page-break-after:auto;break-after:auto}' +
-        '.kp-card{border:1.5px dashed #94A3B8;border-radius:8px;overflow:hidden;display:flex;flex-direction:column;background:#fff;page-break-inside:avoid;break-inside:avoid}' +
-        '.kp-head{background:#0F275C;color:#fff;padding:6px 10px;display:flex;align-items:center;gap:8px}' +
-        '.kp-logo{width:27px;height:27px;border-radius:6px;object-fit:contain;background:#fff;padding:2px;flex-shrink:0}' +
-        '.kp-logo-ph{width:27px;height:27px;border-radius:6px;background:#2563EB;color:#fff;display:grid;place-items:center;font-weight:800;font-size:10px;flex-shrink:0}' +
-        '.kp-kop{flex:1;min-width:0}.kp-title{font-size:10px;font-weight:800;line-height:1.2;letter-spacing:.02em}.kp-school{font-size:9px;color:#BFDBFE;margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}' +
-        '.kp-no{font-size:9px;font-weight:700;color:#93C5FD;align-self:flex-start}' +
-        '.kp-body{padding:7px 10px 5px;flex:1;display:flex;flex-direction:column;gap:6px}' +
-        '.kp-info{width:100%;border-collapse:collapse;font-size:10.5px}.kp-info td{padding:1.5px 0;vertical-align:top}.kp-info td.k{width:80px;color:#475569}.kp-info td.c{width:10px;color:#475569}.kp-info td.v{color:#0F172A}' +
-        '.kp-cred{background:#F5F8FD;border:1px solid #BFDBFE;border-radius:6px;padding:6px 9px;display:grid;gap:4px}' +
-        '.kp-cred-row{display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:10px;color:#475569}' +
-        '.kp-cred-row code{font-family:Consolas,monospace;font-size:12px;font-weight:800;color:#1D4ED8;letter-spacing:.03em}' +
-        '.kp-cred-row code.is-pass{color:#0F172A}.kp-cred-row code.is-note{font-family:inherit;font-size:10px;font-weight:600;font-style:italic;color:#334155}' +
-        '.kp-foot{padding:6px 10px 7px;border-top:1px solid #E2E8F0;display:flex;justify-content:space-between;align-items:flex-end;gap:8px;min-height:24mm}' +
-        '.kp-qr-wrap{display:flex;align-items:center;gap:7px;flex:1;min-width:0}' +
-        '.kp-qr{width:18mm;height:18mm;border:1px solid #CBD5E1;border-radius:4px;padding:1.5px;background:#fff;flex-shrink:0}' +
-        '.kp-qr-meta{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}' +
-        '.kp-qr-lbl{font-size:8.5px;font-weight:800;color:#0F275C}' +
-        '.kp-left-plain{flex:1;min-width:0;display:flex;flex-direction:column;gap:3px}' +
-        '.kp-portal{font-size:8px;color:#2563EB;word-break:break-all;line-height:1.25}' +
-        '.kp-note{font-size:8px;color:#64748B;font-style:italic}' +
-        '.kp-sign{text-align:center;min-width:34mm;max-width:39mm;flex-shrink:0}' +
-        '.kp-sign-role{font-size:8.5px;color:#334155;font-weight:600}' +
-        '.kp-sign-space{height:10mm}' +
-        '.kp-sign-name{font-size:8.8px;font-weight:800;color:#0F172A;border-bottom:1px solid #64748B;padding-bottom:1px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}' +
+        '.kp-card{border:1.25px dashed #94A3B8;border-radius:7px;overflow:hidden;display:flex;flex-direction:column;background:#fff;page-break-inside:avoid;break-inside:avoid}' +
+        '.kp-head{background:#0F275C;color:#fff;padding:5px 9px;display:flex;align-items:center;gap:7px;flex-shrink:0}' +
+        '.kp-logo{width:24px;height:24px;border-radius:5px;object-fit:contain;background:#fff;padding:1.5px;flex-shrink:0}' +
+        '.kp-logo-ph{width:24px;height:24px;border-radius:5px;background:#2563EB;color:#fff;display:grid;place-items:center;font-weight:800;font-size:9px;flex-shrink:0}' +
+        '.kp-kop{flex:1;min-width:0}.kp-title{font-size:9.2px;font-weight:800;line-height:1.18;letter-spacing:.02em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.kp-school{font-size:8.2px;color:#BFDBFE;margin-top:1.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}' +
+        '.kp-no{font-size:8px;font-weight:700;color:#93C5FD;align-self:flex-start;flex-shrink:0}' +
+        '.kp-body{padding:5.5px 9px 4px;flex:1;display:flex;flex-direction:column;justify-content:center;gap:5px;min-height:0}' +
+        '.kp-info{width:100%;border-collapse:collapse;font-size:9.8px;table-layout:fixed}.kp-info td{padding:1px 0;vertical-align:top}.kp-info td.k{width:72px;color:#475569}.kp-info td.c{width:8px;color:#475569}.kp-info td.v{color:#0F172A;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}' +
+        '.kp-cred{background:#F5F8FD;border:1px solid #BFDBFE;border-radius:6px;padding:5px 8px;display:grid;gap:3px}' +
+        '.kp-cred-row{display:flex;justify-content:space-between;align-items:center;gap:6px;font-size:9.2px;color:#475569}' +
+        '.kp-cred-row code{font-family:Consolas,monospace;font-size:11.2px;font-weight:800;color:#1D4ED8;letter-spacing:.02em}' +
+        '.kp-cred-row code.is-pass{color:#0F172A}.kp-cred-row code.is-note{font-family:inherit;font-size:9.2px;font-weight:600;font-style:italic;color:#334155}' +
+        '.kp-foot{padding:4.5px 9px 5.5px;border-top:1px solid #E2E8F0;display:flex;justify-content:space-between;align-items:flex-end;gap:7px;min-height:19.5mm;flex-shrink:0}' +
+        '.kp-qr-wrap{display:flex;align-items:center;gap:6px;flex:1;min-width:0}' +
+        '.kp-qr{width:16mm;height:16mm;border:1px solid #CBD5E1;border-radius:4px;padding:1.2px;background:#fff;flex-shrink:0}' +
+        '.kp-qr-meta{flex:1;min-width:0;display:flex;flex-direction:column;gap:1.5px}' +
+        '.kp-qr-lbl{font-size:8px;font-weight:800;color:#0F275C}' +
+        '.kp-left-plain{flex:1;min-width:0;display:flex;flex-direction:column;gap:2.5px}' +
+        '.kp-portal{font-size:7.4px;color:#2563EB;word-break:break-all;line-height:1.2}' +
+        '.kp-note{font-size:7.4px;color:#64748B;font-style:italic}' +
+        '.kp-sign{text-align:center;min-width:31mm;max-width:36mm;flex-shrink:0}' +
+        '.kp-sign-role{font-size:8px;color:#334155;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}' +
+        '.kp-sign-space{height:8.8mm}' +
+        '.kp-sign-name{font-size:8.2px;font-weight:800;color:#0F172A;border-bottom:1px solid #64748B;padding-bottom:1px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}' +
         '.kp-sign-line{margin-top:2px;border-bottom:1px solid #64748B}' +
-        '.kp-sign-nip{font-size:7.6px;color:#475569;margin-top:1.5px}' +
+        '.kp-sign-nip{font-size:7px;color:#475569;margin-top:1px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}' +
+        '.is-per-10 .kp-head{padding:4px 8px;gap:6px}' +
+        '.is-per-10 .kp-logo,.is-per-10 .kp-logo-ph{width:20px;height:20px;font-size:8px}' +
+        '.is-per-10 .kp-title{font-size:8.4px}.is-per-10 .kp-school{font-size:7.4px;margin-top:1px}.is-per-10 .kp-no{font-size:7.4px}' +
+        '.is-per-10 .kp-body{padding:4px 8px 3px;gap:3.5px}' +
+        '.is-per-10 .kp-info{font-size:8.8px}.is-per-10 .kp-info td{padding:0.6px 0}.is-per-10 .kp-info td.k{width:54px}' +
+        '.is-per-10 .kp-cred{padding:3.5px 7px;gap:2px;border-radius:5px}' +
+        '.is-per-10 .kp-cred-row{font-size:8.3px}.is-per-10 .kp-cred-row code{font-size:10.3px}' +
+        '.is-per-10 .kp-foot{padding:3.5px 8px 4px;min-height:16mm;gap:6px}' +
+        '.is-per-10 .kp-qr{width:14mm;height:14mm;padding:1px}' +
+        '.is-per-10 .kp-qr-lbl{font-size:7.3px}.is-per-10 .kp-portal{font-size:6.6px;line-height:1.15;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}.is-per-10 .kp-note{font-size:6.6px}' +
+        '.is-per-10 .kp-sign{min-width:29mm;max-width:34mm}.is-per-10 .kp-sign-role{font-size:7.2px}.is-per-10 .kp-sign-space{height:6.2mm}.is-per-10 .kp-sign-name{font-size:7.4px}.is-per-10 .kp-sign-nip{font-size:6.4px}' +
         '@media print{body{background:#fff;padding:0}.toolbar{display:none!important}.sheet-page{box-shadow:none;margin:0;padding:0;width:100%;min-height:auto}}' +
       '</style></head><body>' +
         '<div class="toolbar">' +
-          '<span><b>Lembar Cetak Kartu Peserta Ujian</b> • ' + list.length + ' siswa (' + pages.length + ' halaman A4, 6 kartu/lembar)</span>' +
+          '<span><b>Lembar Cetak Kartu Peserta Ujian</b> • ' + list.length + ' siswa (' + pages.length + ' halaman A4, ' + perPage + ' kartu/lembar)</span>' +
           '<div style="display:flex;gap:8px"><button class="btn-print" onclick="window.print()">Cetak / Simpan PDF</button><button class="btn-close" onclick="window.close()">Tutup</button></div>' +
         '</div>' +
         pagesHtml +

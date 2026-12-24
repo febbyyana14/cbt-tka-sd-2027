@@ -10850,7 +10850,7 @@
     openModal(
       'Cetak / Unduh Kartu Peserta Ujian Massal',
       '<div class="badge badge-info mb-12" style="padding:10px 14px;border-radius:10px;white-space:normal;display:flex">' +
-        'Buat kartu peserta ujian siap potong (<b>6 kartu per lembar A4</b>) untuk seluruh siswa atau per kelas sekaligus tanpa mengetik satu per satu.' +
+        'Buat kartu peserta ujian siap potong (<b>10 atau 8 kartu per lembar A4</b>) untuk seluruh siswa atau per kelas sekaligus tanpa mengetik satu per satu.' +
       '</div>' +
       '<div class="stack" style="gap:10px">' +
         (!isGuruMode
@@ -10867,7 +10867,15 @@
           '<div class="field" style="margin-bottom:0"><label for="kpKelasSel">Filter Kelas / Rombel</label><select class="select" id="kpKelasSel"></select></div>' +
           '<div class="field" style="margin-bottom:0"><label for="kpRuangInp">Ruang / Sesi Ujian (Opsional)</label><input class="input" id="kpRuangInp" placeholder="Mis. Ruang 1 / Sesi 1"></div>' +
         '</div>' +
-        '<div class="field" style="margin-bottom:0"><label for="kpTitleInp">Judul Kartu Ujian</label><input class="input" id="kpTitleInp" value="KARTU PESERTA UJIAN CBT TKA SD 2027"></div>' +
+        '<div class="grid-2">' +
+          '<div class="field" style="margin-bottom:0"><label for="kpPerPageSel">Jumlah Kartu / Lembar A4</label>' +
+            '<select class="select" id="kpPerPageSel">' +
+              '<option value="10" selected>10 Kartu / Lembar A4 (Default • Super Hemat)</option>' +
+              '<option value="8">8 Kartu / Lembar A4 (Lebih Lega untuk TTD)</option>' +
+            '</select>' +
+          '</div>' +
+          '<div class="field" style="margin-bottom:0"><label for="kpTitleInp">Judul Kartu Ujian</label><input class="input" id="kpTitleInp" value="KARTU PESERTA UJIAN CBT TKA SD 2027"></div>' +
+        '</div>' +
         '<div class="field" style="margin-bottom:0">' +
           '<label for="kpPortalInp">Alamat Portal Ujian (Otomatis Jadi QR Code)</label>' +
           '<input class="input" id="kpPortalInp" value="' + esc(defaultPortal) + '" placeholder="https://...">' +
@@ -10949,11 +10957,13 @@
         ? (curUser.nama_sekolah || s.identitas_sekolah || 'Sekolah Dasar')
         : (schoolMap[sid] || s.identitas_sekolah || 'Sekolah Dasar');
       var signerRole = String((document.getElementById('kpSignerRoleSel') || {}).value || '').trim();
+      var perPage = Number((document.getElementById('kpPerPageSel') || {}).value) === 8 ? 8 : 10;
       return {
         schoolName: schoolLabel,
         examTitle: String((document.getElementById('kpTitleInp') || {}).value || 'KARTU PESERTA UJIAN CBT TKA SD 2027').trim(),
         tahunAjaran: s.tahun_ajaran_aktif || '2026/2027',
         ruangSesi: String((document.getElementById('kpRuangInp') || {}).value || '').trim(),
+        cardsPerPage: perPage,
         passwordMode: 'individual',
         portalUrl: String((document.getElementById('kpPortalInp') || {}).value || '').trim(),
         showQr: !!(document.getElementById('kpShowQr') && document.getElementById('kpShowQr').checked),
@@ -10991,14 +11001,15 @@
 
     function refreshSummary() {
       var list = getMatchedStudents();
-      var pages = Math.ceil(list.length / 6);
+      var perPage = Number((document.getElementById('kpPerPageSel') || {}).value) === 8 ? 8 : 10;
+      var pages = Math.ceil(list.length / perPage);
       var missingPassCnt = list.filter(function (u) { return !String(u.sandi_kartu || '').trim(); }).length;
       var box = document.getElementById('kpSummaryBox');
       var b1 = document.getElementById('btnKpDownloadPdf');
       var b2 = document.getElementById('btnKpOpenPrint');
       if (box) {
         box.innerHTML = list.length
-          ? '<div><b>Siap dicetak:</b> ' + list.length + ' kartu peserta ujian (' + pages + ' halaman A4, 6 kartu/lembar). Kata sandi otomatis terisi sesuai sandi buatan Guru.</div>' +
+          ? '<div><b>Siap dicetak:</b> ' + list.length + ' kartu peserta ujian (' + pages + ' halaman A4, ' + perPage + ' kartu/lembar). Kata sandi otomatis terisi sesuai sandi buatan Guru.</div>' +
             (missingPassCnt ? '<div class="text-xs text-muted" style="margin-top:4px">Catatan: ' + missingPassCnt + ' siswa lama belum tercatat sandinya — edit atau reset sandinya sekali agar otomatis tercetak di kartu.</div>' : '')
           : '<span style="color:var(--danger)">Tidak ada siswa yang sesuai filter saat ini.</span>';
       }
@@ -11014,6 +11025,7 @@
       };
     }
     document.getElementById('kpKelasSel').onchange = refreshSummary;
+    document.getElementById('kpPerPageSel').onchange = refreshSummary;
     document.getElementById('kpOnlyActive').onchange = refreshSummary;
     document.getElementById('kpPortalInp').oninput = refreshQrPreview;
     document.getElementById('kpShowQr').onchange = refreshQrPreview;
@@ -11088,6 +11100,7 @@
           schoolName: schoolName || 'Sekolah Dasar',
           examTitle: 'KARTU PESERTA UJIAN CBT TKA SD 2027',
           tahunAjaran: s.tahun_ajaran_aktif || '2026/2027',
+          cardsPerPage: 10,
           passwordMode: 'individual',
           portalUrl: portalUrl,
           showQr: true,
