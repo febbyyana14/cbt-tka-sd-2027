@@ -406,10 +406,13 @@ window.ReportExporter = (function () {
 
   function downloadJson(filename, obj) {
     var blob = new Blob([JSON.stringify(obj, null, 2)], { type: 'application/json' });
+    var url = URL.createObjectURL(blob);
     var a = document.createElement('a');
-    a.href = URL.createObjectURL(blob);
+    a.href = url;
     a.download = filename;
+    document.body.appendChild(a);
     a.click();
+    setTimeout(function () { a.remove(); URL.revokeObjectURL(url); }, 1000);
   }
 
   function htmlToPlainLines(raw) {

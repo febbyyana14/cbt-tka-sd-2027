@@ -1392,6 +1392,7 @@ button, input, select, textarea { font-family: inherit; }
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
   gap: 16px;
   margin-bottom: 20px;
 }
@@ -5088,5 +5089,59 @@ button, input, select, textarea { font-family: inherit; }
 @media (max-width: 900px) {
   .lap-el-grid {
     grid-template-columns: 1fr;
+  }
+}
+
+/* ---------- Override Responsif Mobile Akhir (Cegah Tertimpa Cascade Desktop) ---------- */
+@media (max-width: 720px) {
+  .student-hero {
+    flex-direction: column;
+    align-items: stretch;
+    padding: 16px;
+  }
+  .student-hero .row {
+    width: 100%;
+  }
+  .student-hero .row .btn {
+    flex: 1 1 auto;
+  }
+}
+@media (max-width: 560px) {
+  .quick-actions-bar,
+  .dash-qa-bar {
+    padding: 10px 12px;
+  }
+  .quick-actions-list {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    width: 100%;
+  }
+  .quick-actions-label {
+    grid-column: 1 / -1;
+  }
+  .quick-actions-list .btn {
+    width: 100%;
+    font-size: 12px;
+    padding: 0 8px;
+  }
+  .dash-list-row {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .dash-list-row .btn {
+    width: 100%;
+  }
+  .login-demo-actions {
+    grid-template-columns: 1fr;
+  }
+  .rapor-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .dist-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 6px;
+  }
+  .dist-row .dist-track {
+    grid-column: 1 / -1;
   }
 }
